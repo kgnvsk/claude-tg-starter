@@ -20,6 +20,7 @@ import re
 import secrets
 import shlex
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -43,6 +44,57 @@ AGE_DIGESTS = {
     "darwin-arm64": "e2020b073c44f692685a24d6abc378817eb81ffaaf49fd0531ef8565f767f2f5",
     "darwin-amd64": "1d1e4bc66e1427edad7739ae7616157de0e79db8b6d2a1497d7d9925fb06a539",
 }
+# The installer's default exclusions (install-backup-context.py backup_exclusions). It writes them into context.json
+# only at install, and an update never rewrites that file: an agent installed before them (Захар, 30.10) failed every
+# snapshot on the root-only host marker (file-open-failed → snapshot-coverage-incomplete, 15.11–30.11.2026).
+DEFAULT_EXCLUSIONS = {
+    ".novsky-project-installation.json": "host-installation-identity",
+    **{".config/" + profile: "browser-profile-requires-reauthorization"
+       for profile in ("google-chrome-for-testing", "google-chrome-for-testing-headless")},
+    **{root + "/session.db" + suffix: "whatsapp-session-requires-relink"
+       for root in ("wa-bridge", ".claude/personal-inbox/whatsapp", ".codex/personal-inbox/whatsapp")
+       for suffix in ("", "-wal", "-shm", "-journal")
+       # The sanitizer leaves these out by itself and lists WhatsApp to relink in the restore (review of PR 570).
+       if not (root == "wa-bridge" and suffix != "-journal")},
+}
+def whatsapp_session_stores(home, excluded):
+    """WhatsApp (whatsmeow) session stores outside the kit's own places, with their sidecars. No snapshot can capture
+    one, and an agent's own second bridge or a debugging copy failed every backup (Захар, 30.11.2026: six copies in
+    ~/work/tmp). Like the kit's stores they stay out: a restore relinks WhatsApp anyway. A folder already left out is
+    not walked, and what the sanitizer leaves out by itself (wa-bridge's own session) stays its own."""
+    sanitizer = helper("agent-backup-sanitize")
+    roots = [root.rstrip("/") for root in excluded]
+    found = {}
+    for root, dirs, files in os.walk(home):
+        here = Path(root).relative_to(home).as_posix()
+        here = "" if here == "." else here + "/"
+        dirs[:] = [name for name in dirs if name not in {"node_modules", ".git"}
+                   and not any(here + name == root_ or (here + name).startswith(root_ + "/") for root_ in roots)]
+        for name in files:
+            relative = here + name
+            if (".db" not in name and ".sqlite" not in name) or "\\" in relative or sanitizer.classify_path(relative):
+                continue
+            path = Path(root, name)
+            try:
+                if not stat.S_ISREG(path.lstat().st_mode):
+                    continue
+                with path.open("rb") as stream:
+                    if stream.read(16) != b"SQLite format 3\x00":
+                        continue
+                database = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)
+                try:
+                    store = database.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='whatsmeow_device'").fetchone()
+                finally:
+                    database.close()
+            except (OSError, sqlite3.Error):
+                continue
+            if store:
+                found.update({relative + suffix: "whatsapp-session-requires-relink"
+                              for suffix in ("", "-wal", "-shm", "-journal")})
+    return found
+
+
 RECIPIENT = re.compile(r"^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$")
 ERROR_CODE = re.compile(r"^[a-z][a-z0-9-]{0,80}$")
 
@@ -287,6 +339,11 @@ class Backup:
     def context(self):
         configured = self.load(self.directory / "context.json")
         context = dict(configured)
+        declared = configured.get("excludePaths", {})
+        if isinstance(declared, dict):  # anything else the snapshot refuses by itself
+            excluded = {**DEFAULT_EXCLUSIONS, **declared}
+            context["excludePaths"] = {**DEFAULT_EXCLUSIONS, **whatsapp_session_stores(
+                self.home, {**helper("agent-full-snapshot").EXCLUDED_ROOTS, **excluded}), **declared}
         context.update(sourceHome=str(self.home), platform=platform.system(), architecture=platform.machine())
         context.setdefault("sqliteTimeoutSeconds", SQLITE_TIMEOUT_SECONDS)
         system_required = configured.get("systemContextRequired", platform.system() == "Linux" and Path("/run/systemd/system").is_dir())

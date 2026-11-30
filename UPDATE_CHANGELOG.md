@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-11-30.dcab9f0bae40`
+- Реліз: `2026-11-30.78412e7c2f38`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `dcab9f0bae406d77faa732b4cf2d8171021ada5f`
+- Ревізія вихідного комплекту: `78412e7c2f38f636d359708e1aa55769842bc6f5`
 - Дата релізу: `2026-11-30`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,18 +19,20 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    test: the standing-order notice test reads the printed text, not a result object
-    personal-inbox: review of PR 569 — honest status counts, no double posts, safer standing orders
-    test: the Instagram setup names what holds the receiver, not a person
-    Module messages no longer name the administrator to restart or install
-    wa-bridge: a status to thousands of contacts asks their devices in batches and may take minutes
-    wa-bridge: keep the status flag on the existing status line; one contact per line in the test
-    Contacts block: nobody is sent to the administrator for anything; kit texts that still did
-    personal-inbox: the owner's WhatsApp status and standing orders
-    ONBOARDING: the owner's own Google client is stored with --insecure, as in the skill
-    Installer contacts: a fault no longer sends anyone to the administrator
-    yt-channel reads the client file as gog does; the owner's own client is stored with its secret in the file
-    yt-channel: the shared Google client's secret comes from the kit when gog keeps it in its keyring
+    Рендер: тест перевіряє, що запасний шлях іде саме під Landlock, і правило сокета
+    Автозадачі: будь-який <rich>, що не йде одним повідомленням, — читабельний текст; 408 неоднозначний
+    Бекап: пошук сесій WhatsApp не заходить у виключені теки
+    Рендер у учасника компанії — під Landlock, без доступу до дому агента
+    Бекап: копія сесії WhatsApp будь-де в домі не валить знімок
+    Автозадачі: відмова rich — читабельний текст; рядок «запізнилося» всередині rich
+    Бекап: сесію wa-bridge лишає санітайзеру — з рядком «переприв'язати WhatsApp»
+    Автозадачі: результат у <rich> іде одним rich-повідомленням
+    Бекап: типові виключення підмішує agent-full-backup, знімок не змінюється
+    Рендер документів працює і в чаті учасника компанії
+    Автозадачі: запуск знає, що результат піде звичайним текстом
+    owner-send: підтвердження зараховується, коли рядок коду показано мовою власника
+    Бекап: виключена сесія WhatsApp лишає в інвентарі відновлення рядок «переприв'язати WhatsApp»
+    Бекап: типові виключення діють і для агентів, встановлених до них
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

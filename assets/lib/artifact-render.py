@@ -76,11 +76,56 @@ def offline_command(work,args,config):
  env={'PATH':'/usr/local/bin:/usr/bin:/bin','LANG':'C.UTF-8','HOME':str(work),'TMPDIR':str(work/'tmp'),'XDG_CACHE_HOME':str(work/'cache'),'SAL_USE_VCLPLUGIN':'svp','FONTCONFIG_FILE':str(config/'fonts/fonts.conf'),'FONTCONFIG_PATH':str(config/'fonts')}
  def limits():
   resource.setrlimit(resource.RLIMIT_CPU,(100,100));resource.setrlimit(resource.RLIMIT_AS,(2*1024**3,2*1024**3));resource.setrlimit(resource.RLIMIT_FSIZE,(100*1024**2,100*1024**2));resource.setrlimit(resource.RLIMIT_NOFILE,(256,256))
- child=subprocess.Popen(box+args,env=env,cwd=work,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True,preexec_fn=limits)
- try:child.communicate(timeout=120)
- except subprocess.TimeoutExpired:
-  os.killpg(child.pid,signal.SIGKILL);child.communicate(timeout=15);raise RenderError('rendering time limit exceeded')
- if child.returncode:raise RenderError('renderer failed; source retained')
+ def run(command,confined=None):
+  def prepare():
+   limits()
+   if confined:landlock(*confined)
+  child=subprocess.Popen(command,env=env,cwd=work,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True,preexec_fn=prepare)
+  try:_,err=child.communicate(timeout=120)
+  except subprocess.TimeoutExpired:
+   os.killpg(child.pid,signal.SIGKILL);child.communicate(timeout=15);raise RenderError('rendering time limit exceeded')
+  return child.returncode,err or b''
+ code,err=run(box+args)
+ # Глеб, 15.11.2026: a company member's chat runs inside Claude Code's own sandbox (bwrap with --disable-userns), where
+ # no nested namespace can be made, and every render ended «unavailable». There the same command runs under Landlock
+ # instead: it reads the system, this configuration and this folder only, writes only this folder, opens no TCP; the
+ # rest of the home stays as closed as the box keeps it. Anywhere else a failed box is never skipped.
+ if code and err.startswith(b'bwrap:') and b'namespace' in err and in_member_sandbox():
+  readable=['/usr','/bin','/sbin','/lib','/lib32','/lib64','/libx32','/etc','/proc','/sys',str(config)]
+  code,_=run(args,confined=(readable,[str(work),'/dev'],['/tmp','/var/tmp']))
+ if code:raise RenderError('renderer failed; source retained')
+
+def in_member_sandbox():
+ # A user namespace other than the host's, where the agent's own bot files are hidden: a company member's session. The
+ # main session (or an agent in a plain container) reads them.
+ try:
+  if open('/proc/self/uid_map').read().split()==['0','0','4294967295']:return False
+ except OSError:return False
+ return not os.access(pathlib.Path.home()/'.claude/channels/telegram/.env',os.R_OK)
+
+def landlock(readable,writable,sockets=()):
+ # Linux Landlock needs no namespace. Runs in the child before exec; any failure stops the render (nothing runs open).
+ import ctypes
+ libc=ctypes.CDLL(None,use_errno=True);call=libc.syscall;call.restype=ctypes.c_long
+ abi=call(444,None,ctypes.c_size_t(0),ctypes.c_uint32(1))  # landlock_create_ruleset(VERSION)
+ if abi<1:raise OSError(ctypes.get_errno(),'Landlock unavailable')
+ handled=(1<<(13 if abi==1 else 14 if abi==2 else 15 if abi<5 else 16))-1
+ attr=(ctypes.c_uint64*2)(handled,3 if abi>=4 else 0)  # no rule allows TCP bind or connect
+ ruleset=call(444,ctypes.byref(attr),ctypes.c_size_t(16 if abi>=4 else 8),ctypes.c_uint32(0))
+ if ruleset<0:raise OSError(ctypes.get_errno(),'Landlock ruleset')
+ class Beneath(ctypes.Structure):
+  _pack_=1;_fields_=[('allowed',ctypes.c_uint64),('parent',ctypes.c_int32)]
+ # read: execute, read file, read dir; sockets: LibreOffice makes its pipe in /tmp or /var/tmp (paths it has fixed),
+ # inside the member sandbox an empty folder of its own: make and remove a socket there, read nothing.
+ for paths,access in ((readable,0b1101),(writable,handled),(sockets,(1<<9)|(1<<5))):
+  for path in paths:
+   try:fd=os.open(path,os.O_PATH|os.O_CLOEXEC)
+   except OSError:continue  # a system folder this host lacks is simply not allowed
+   try:
+    if call(445,ruleset,1,ctypes.byref(Beneath(access,fd)),ctypes.c_uint32(0)):raise OSError(ctypes.get_errno(),'Landlock rule')
+   finally:os.close(fd)
+ if libc.prctl(38,1,0,0,0) or call(446,ruleset,ctypes.c_uint32(0)):raise OSError(ctypes.get_errno(),'Landlock restrict')
+ os.close(ruleset)
 
 def render(name,cwd=None,public=PUBLIC):
  if os.geteuid()==0:raise RenderError('run as the agent, never root')

@@ -919,13 +919,13 @@ $(head -c "$CHECK_INLINE_BYTES" "$view")"
       deadline=""
   fi
   if [ "$quiet" -eq 1 ]; then
-    prompt="Це автоматичне завдання планувальника. Результат доставляй сам через tg-send і tg-send-file туди, куди сказано в завданні, мовою завдання. Текст, який ти повернеш, у чат не піде.${deadline:+
+    prompt="Це автоматичне завдання планувальника. Результат доставляй сам через tg-send і tg-send-file туди, куди сказано в завданні, мовою завдання. Текст, який ти повернеш, у чат не піде. tg-send шле звичайним текстом, без розмітки: не став *, _, зворотні лапки, HTML-теги чи <rich> — у чаті їх буде видно як є; заголовки й пункти пиши окремими рядками. tg-rich у цьому запуску не працює.${deadline:+
 ${deadline} Що не надіслано до того, пропаде: якщо всього не встигаєш, завчасно надішли готове й скажи в ньому, що лишилося.}
 
 ${prompt}"
   else
     [ -z "${thread_id:-}" ] || destination="чат ${chat}, тему ${thread_id}"
-    prompt="Це автоматичне завдання планувальника. Напиши лише текст результату мовою завдання: планувальник сам доставить його в ${destination}. Якщо завдання просить кілька окремих повідомлень, розділи їх рядком <<<SPLIT>>> — кожна частина піде окремим повідомленням. Файли надсилай через tg-send-file${thread_id:+ з --thread-id ${thread_id}}.${deadline:+
+    prompt="Це автоматичне завдання планувальника. Напиши лише текст результату мовою завдання: планувальник сам доставить його в ${destination}. Розмітки *, _ і зворотних лапок тут немає: їх буде видно як є. Гарний звіт (заголовки, таблиці) поверни весь однією обгорткою <rich>…</rich> — HTML Telegram rich message, до 30 000 знаків, без тексту поза нею і без <<<SPLIT>>>: планувальник надішле його одним повідомленням. Інакше пиши звичайним текстом, заголовки й пункти — окремими рядками. tg-rich у цьому запуску не працює. Якщо завдання просить кілька окремих повідомлень, розділи їх рядком <<<SPLIT>>> — кожна частина піде окремим повідомленням. Файли надсилай через tg-send-file${thread_id:+ з --thread-id ${thread_id}}.${deadline:+
 ${deadline} Відповідь, не повернута до того, пропаде: якщо всього не встигаєш, завчасно поверни готове й допиши, що лишилося.}
 
 ${prompt}"
@@ -1109,7 +1109,7 @@ post_message() {
   local out pre
   # -q first: no ~/.curlrc (its retry options could resend a request that already left; Codex, PR 421).
   out=$(curl -q -s --connect-timeout 10 -m 30 -w '\n@pretransfer=%{time_pretransfer}' -X POST \
-        "${telegram_base}/bot${token}/sendMessage" "$@" 2>&1)
+        "${telegram_base}/bot${token}/${post_method:-sendMessage}" "$@" 2>&1)
   post_rc=$?
   case $out in
     *$'\n@pretransfer='*) pre=${out##*$'\n@pretransfer='}; resp=${out%$'\n@pretransfer='*} ;;
@@ -1192,6 +1192,96 @@ send_text() {
   fi
   printf '%s' "$resp"
   [ "$confirmed" -eq 1 ]
+}
+
+# Захар, 04.11.2026 (Борис: «в красивом удобнее читать»): a task result that is one whole <rich>…</rich> goes as one
+# Telegram rich message (headings, tables), the way the receiver sends such an answer. Prints Telegram's answer like
+# send_text and records the confirmed message, its tags taken out, in the recipient's history.
+send_rich() {
+  local chat="$1" html="$2" thread="${3:-}" resp unsent=0 post_rc=0 post_method=sendRichMessage
+  local rich_file args recorder history_task=""
+  # The JSON goes in a file: 32 768 characters of four bytes outgrow one curl argument (review of PR 572).
+  rich_file=$(mktemp "${journal:-${TMPDIR:-/tmp}}/rich.XXXXXX") || {
+    printf '%s' '{"ok":false,"not_sent":true,"description":"no file for the rich message; nothing was sent"}'
+    return 1
+  }
+  printf '%s' "$html" | python3 -c 'import json, sys; sys.stdout.write(json.dumps({"html": sys.stdin.read()}, ensure_ascii=False))' > "$rich_file"
+  args=(--data-urlencode "chat_id=${chat}" --data-urlencode "rich_message@${rich_file}")
+  [ -z "$thread" ] || args+=(--data-urlencode "message_thread_id=${thread}")
+  post_message "${args[@]}"
+  rm -f -- "$rich_file"
+  if { [ -n "$thread" ] && message_confirmed "$chat" "$thread" "$resp"; } ||
+     { [ -z "$thread" ] && delivered "$resp"; }; then
+    recorder="$(dirname "${BASH_SOURCE[0]}")/tg-send"
+    [ -f "$recorder" ] || recorder="$HOME/bin/tg-send"
+    [ "${run_mode:-}" = "1" ] && history_task="${task_id:-$(basename "$f" .rem)}"
+    if ! printf '%s\0%s' "$resp" "$(printf '%s' "$html" | rich_plain)" |
+        python3 "$recorder" --record-confirmed-outbound "$chat" "$history_task" "$epoch" 2>/dev/null; then
+      log_message "history_write_failed: confirmed Telegram response was not recorded; not resending"
+    fi
+    printf '%s' "$resp"
+    return 0
+  fi
+  [ "$unsent" -eq 1 ] &&
+    resp="{\"ok\":false,\"not_sent\":true,\"description\":\"Telegram not reached (curl exit $post_rc); nothing was sent\"}"
+  printf '%s' "$resp"
+  return 1
+}
+
+# The HTML of a result that is one whole <rich>…</rich> (at most 32 768 characters inside, as the company module keeps
+# one); anything else, text around it or a second wrapper, exits 1 and goes as plain parts.
+rich_answer() {
+  python3 -c '
+import html, re, sys
+match = re.fullmatch(r"\s*([^<]*?)\s*<rich>(.*)</rich>\s*", sys.stdin.read(), re.S)
+inner = match[2].strip() if match else ""
+if match and match[1]:  # a retried run opens with its «late» line: it goes inside, on top
+    inner = "<p>" + html.escape(match[1]).replace("\n", "<br>") + "</p>" + inner
+if not inner or "<rich>" in inner or "</rich>" in inner or len(inner) > 32768:
+    sys.exit(1)
+sys.stdout.write(inner)
+'
+}
+
+# Rich HTML as readable text, the receiver's richToPlain (telegram-server-fixed.ts): what goes when Telegram refuses
+# the rich message, and the history's copy of one it took.
+rich_plain() {
+  python3 -c '
+import re, sys
+def value(attrs, name):
+    found = re.search(r"\b" + name + r"\s*=\s*(\"[^\"]*\"|\x27[^\x27]*\x27)", attrs, re.I)
+    return found[1][1:-1] if found else ""
+def plain(text):
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    text = re.sub(r"<(?:img|video|audio|tg-document)\b([^>]*)>",
+                  lambda match: "\n" + (value(match[1], "alt") or value(match[1], "src")) + "\n", text, flags=re.I)
+    text = re.sub(r"<br\s*/?>|</(?:p|h[1-6]|li|tr|blockquote|pre|details|summary|div)>", "\n", text, flags=re.I)
+    text = re.sub(r"<li\b[^>]*>", "• ", text, flags=re.I)
+    text = re.sub(r"</t[dh]>", " | ", text, flags=re.I)
+    text = re.sub(r"<hr\b[^>]*>", "\n———\n", text, flags=re.I)
+    text = re.sub(r"</?[a-zA-Z][^<>]*>|<!--.*$", "", text, flags=re.S)
+    text = text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+    text = re.sub(r"[ \t]*\|[ \t]*\n", "\n", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip() or "…"
+parts = re.split(r"(?m)^[ \t]*<<<SPLIT>>>[ \t]*$", sys.stdin.read())
+sys.stdout.write("\n<<<SPLIT>>>\n".join(plain(part) for part in parts))
+'
+}
+
+# Telegram refused the rich message outright (a 4xx but a timeout or a rate limit): it made nothing, so the same result
+# may go as
+# plain text. A local Bot API without the method answers 404 (review of PR 572).
+rich_refused() {
+  printf '%s' "$1" | python3 -c '
+import json, sys
+try:
+    response = json.load(sys.stdin)
+    code = response.get("error_code")
+    good = response.get("ok") is False and type(code) is int and 400 <= code <= 499 and code not in (408, 429)
+except (ValueError, AttributeError):
+    good = False
+sys.exit(0 if good else 1)
+'
 }
 
 # RUN=1 may perform external actions, so it must never be re-executed just
@@ -1820,6 +1910,40 @@ deliver_saved_run() {
     log_message "scheduled run $(basename "$journal") had nothing to report; nothing to send"
     rm -rf -- "$journal"
     return 0
+  fi
+  local rich plain
+  if [ "$cursor" -eq 0 ] && [ "$(header_value "$source" RUN)" = "1" ] && grep -q '<rich>' "$result"; then
+   if rich=$(rich_answer < "$result"); then
+    atomic_text "$journal/state" sending || return 1
+    if resp=$(send_rich "$chat" "$rich" "$thread_id"); then
+      if [ "$(header_value "$source" PIN)" = "1" ]; then
+        pin_id=$(message_id_of "$resp")
+        [ -z "$pin_id" ] || pin_message "$chat" "$pin_id" ||
+          log_message "pin failed for $(basename "$journal"); the result was delivered"
+      fi
+      rm -rf -- "$journal"
+      return 0
+    fi
+    # Telegram refused the rich message outright: the same result goes below as readable plain parts, its tags taken
+    # out (nothing of it went yet). Anything else is handled as a plain part would be; an unknown outcome never goes again.
+    if ! rich_refused "$resp"; then
+      response_class=$(printf '%s' "$resp" | run_delivery_response_class)
+      if [ "$response_class" = retry ]; then
+        atomic_text "$journal/state" ready || return 1
+      else
+        atomic_text "$journal/state" "$response_class" || return 1
+        alert_owner_issue "$journal"
+      fi
+      log_message "FAILED saved scheduled result $(basename "$journal") rich status=$response_class: $(printf '%s' "$resp" | tr '\n' ' ' | cut -c1-180)"
+      return 0
+    fi
+    log_message "rich result of $(basename "$journal") refused by Telegram; sending it as plain text"
+   fi
+    # Not one whole rich message (parts or text around it), or refused: readable plain parts, never raw tags.
+    if plain=$(rich_plain < "$result") && [ -n "$plain" ]; then
+      atomic_text "$result" "$plain" || return 1
+    fi
+    atomic_text "$journal/state" ready || return 1
   fi
   index=0
   while IFS= read -r -d '' chunk || [ -n "$chunk" ]; do
