@@ -1,9 +1,9 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-11-28.1119cc114771`
+- Реліз: `2026-11-30.c6a83ef99603`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `1119cc114771a9005916749eb83a54c2aa18d6dd`
-- Дата релізу: `2026-11-28`
+- Ревізія вихідного комплекту: `c6a83ef99603773ef9ad8a4be92f94223cd9795a`
+- Дата релізу: `2026-11-30`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
 
@@ -19,12 +19,9 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    A person's own Telegram: a rerun's two stops are each once
-    A person's own Telegram: the tool's new pins, and the rerun test reads a refusal as text
-    A person's own Telegram: the points of the second review
-    A person's own Telegram: the points of the rework's review
-    A person's own Telegram: forwards alone are not their word, a token never goes
-    A person's own Telegram sends by the owner's rules, with no confirmation step
+    A person's own Telegram: the small points of the second code-delivery review
+    A person's own Telegram: the points of the code-delivery review
+    A person's own Telegram: the person hears where Telegram sent the login code
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не
