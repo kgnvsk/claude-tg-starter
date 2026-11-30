@@ -1,7 +1,7 @@
 {
   "schema": "claude-kit-release/v1",
-  "releaseId": "2026-11-30.c6a83ef99603",
-  "sourceKitRevision": "c6a83ef99603773ef9ad8a4be92f94223cd9795a",
+  "releaseId": "2026-11-30.476acbac2e31",
+  "sourceKitRevision": "476acbac2e31600961204773a3994f7aece9941a",
   "releaseDate": "2026-11-30",
   "productId": "starter",
   "displayName": "Novsky Starter",

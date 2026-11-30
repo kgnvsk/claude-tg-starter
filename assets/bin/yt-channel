@@ -39,6 +39,8 @@ CHUNK = 8 * 1024 * 1024
 THUMBNAIL_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024
 MAX_TAGS_CHARS = 500
+# The kit folder: the main agent's /opt/claude-tg-starter, every other agent's /opt/claude-tg-starter@<user>.
+KIT = Path("/opt/claude-tg-starter")
 
 
 class CliError(Exception):
@@ -46,20 +48,40 @@ class CliError(Exception):
     status: int | None = None
 
 
+def oauth_client(path: Path) -> tuple[str, str]:
+    """The client id and secret of a Google OAuth client file; an empty string for what it does not hold."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "", ""
+    block = (raw.get("installed") or raw.get("web") or raw) if isinstance(raw, dict) else None
+    if not isinstance(block, dict):
+        return "", ""
+    client_id, secret = block.get("client_id"), block.get("client_secret")
+    return (client_id if isinstance(client_id, str) else "", secret if isinstance(secret, str) else "")
+
+
 def client_credentials(client: str) -> tuple[str, str]:
     name = "credentials.json" if client in ("", "default") else f"credentials-{client}.json"
     roots = (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"),
              Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"))
-    for root in roots:
-        try:
-            raw = json.loads((root / "gogcli" / name).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        block = raw.get("installed") or raw.get("web") or raw
-        client_id, secret = block.get("client_id"), block.get("client_secret")
-        if isinstance(client_id, str) and isinstance(secret, str) and client_id and secret:
+    # As gog reads it: the data folder's file, the older config folder's only when the first does not exist.
+    path = next((root / "gogcli" / name for root in roots if (root / "gogcli" / name).exists()), None)
+    stored, secret = oauth_client(path) if path else ("", "")
+    if stored and secret:
+        return stored, secret
+    if not stored:
+        raise CliError("Google OAuth client credentials are not configured for gog")
+    # gog 0.34 keeps a client's secret in its keyring and writes only the id to this file (Clone, 30.11.2026: every write
+    # failed). The install stores the kit's shared client in gog, and the kit carries that client with its secret. Only
+    # an exact id match is taken, so reading the main agent's kit folder as well is safe.
+    for kit in (Path(f"{KIT}@{Path.home().name}"), KIT):
+        client_id, secret = oauth_client(kit / "assets/product/google-oauth-client.json")
+        if client_id == stored and secret:
             return client_id, secret
-    raise CliError("Google OAuth client credentials are not configured for gog")
+    named = "" if client in ("", "default") else f" --client {client}"
+    raise CliError("gog keeps this Google client's secret in its keyring, where yt-channel cannot read it; store the same "
+                   f"client's JSON again with the secret in its file: gog auth credentials set <client.json>{named} --insecure")
 
 
 def access_token(account: str, scopes: set[str]) -> str:

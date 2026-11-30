@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-11-30.c6a83ef99603`
+- Реліз: `2026-11-30.476acbac2e31`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `c6a83ef99603773ef9ad8a4be92f94223cd9795a`
+- Ревізія вихідного комплекту: `476acbac2e31600961204773a3994f7aece9941a`
 - Дата релізу: `2026-11-30`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,9 +19,13 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    A person's own Telegram: the small points of the second code-delivery review
-    A person's own Telegram: the points of the code-delivery review
-    A person's own Telegram: the person hears where Telegram sent the login code
+    test: the Instagram setup names what holds the receiver, not a person
+    Module messages no longer name the administrator to restart or install
+    Contacts block: nobody is sent to the administrator for anything; kit texts that still did
+    ONBOARDING: the owner's own Google client is stored with --insecure, as in the skill
+    Installer contacts: a fault no longer sends anyone to the administrator
+    yt-channel reads the client file as gog does; the owner's own client is stored with its secret in the file
+    yt-channel: the shared Google client's secret comes from the kit when gog keeps it in its keyring
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не
