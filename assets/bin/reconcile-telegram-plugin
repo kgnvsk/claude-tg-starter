@@ -28,10 +28,12 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "e3b170a01a482cba64568f6c2418abbf3eb7b1452e9344b40c71a8426fe89d18"
+    "88cc727033599c5345e83e98e6f929ea62b26262879c74c1a149e15489ed0085"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # 8242338933b1 Merge pull request #552 from kgnvsk/fix/reply-schema-slack-status-2026
+        "e3b170a01a482cba64568f6c2418abbf3eb7b1452e9344b40c71a8426fe89d18",
         # ebc97413766a Merge pull request #549 from kgnvsk/feat/personal-slack-20261125
         "aa47e2eabfb6515f5c8ec658e0f46eb61f0265a89ebf70d3433b9fe002430c3f",
         # ff29d7f1f007 Merge pull request #538 from kgnvsk/fix/human-resource-card

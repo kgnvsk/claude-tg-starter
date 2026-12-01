@@ -9230,7 +9230,9 @@ bot.on('edited_message', async ctx => {
       WHERE delivery_runtime.updated_at <= ?`)
       .run(`edit_notice:${ctx.chat.id}:${ctx.from.id}`, String(edited.message_id), now, now - EDIT_NOTICE_COOLDOWN_MS).changes
     if (claimed !== 1) return
-    await ctx.reply('Бачу правку. Щоб я її врахував, надішли новим повідомленням.', {
+    // Worded without the agent's gender, in the owner's notice language (Кнопа, 01.12.2026: she rewrote
+    // «врахував» in her plugin cache, and the byte check of the plugin stopped her automatic restarts).
+    await ctx.reply(await ownerNotice('queue.edit_resend', 'Бачу правку. Щоб її було враховано, надішли новим повідомленням.'), {
       ...inboundTopicOptions(ctx),
       reply_parameters: { message_id: edited.message_id, allow_sending_without_reply: true },
     })
