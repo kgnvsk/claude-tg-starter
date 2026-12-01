@@ -403,6 +403,8 @@ RUSSIAN_NOTICES.update({
     'auth.transport_failed': '⚠️ Авторизация Claude восстановлена, но Telegram-канал не запустился после двух безопасных перезапусков. Восстановление не отмечено завершённым — нужна проверка канала.',
     'auth.code_rejected': '❌ Код не подошёл (или прислан с лишним текстом). Напиши /relogin — пришлю новую ссылку, попробуем ещё раз.',
     'auth.code_rejected_switch': '❌ Код не подошёл (или прислан с лишним текстом). Остаюсь на {who}. Напиши /relogin — пришлю новую ссылку, попробуем ещё раз.',
+    'auth.renew_link': '🔐 Обновляю мой вход в Claude. Текущий вход{current} действует до {when} и до тех пор работает:\n1) Открой ссылку ниже и войди в ТОТ ЖЕ аккаунт Claude.\n2) Скопируй код со страницы.\n3) Пришли мне сюда код ОДНИМ сообщением (только код, без слов).\n\n{url}\n\n⏳ Жду код 10 минут. Не успеешь — напиши /relogin, пришлю свежую ссылку.',
+    'auth.renewed': '✅ Вход в Claude обновлён: теперь действует до {when}. ',
 })
 POLISH_NOTICES.update({
     'auth.link': '🔐 Moje logowanie do Claude wygasło. Przywróć je w minutę, bez SSH:\n1) Otwórz link poniżej i zaloguj się do swojego konta Claude.\n2) Skopiuj kod ze strony.\n3) Wyślij mi tutaj kod JEDNĄ wiadomością (tylko kod, bez słów).\n\n{url}\n\n⏳ Czekam na kod 10 minut. Jeśli nie zdążysz albo link przestanie działać — po prostu napisz mi /relogin, a od razu wyślę nowy (dowolną liczbę razy).',
@@ -423,6 +425,8 @@ POLISH_NOTICES.update({
     'auth.transport_failed': '⚠️ Logowanie do Claude przywrócone, ale kanał Telegram nie uruchomił się po dwóch bezpiecznych restartach. Przywrócenia nie oznaczono jako zakończonego — trzeba sprawdzić kanał.',
     'auth.code_rejected': '❌ Kod nie pasuje (albo wysłano go z dodatkowym tekstem). Napisz /relogin — wyślę nowy link, spróbujemy jeszcze raz.',
     'auth.code_rejected_switch': '❌ Kod nie pasuje (albo wysłano go z dodatkowym tekstem). Zostaję przy {who}. Napisz /relogin — wyślę nowy link, spróbujemy jeszcze raz.',
+    'auth.renew_link': '🔐 Odnawiam moje logowanie do Claude. Obecne logowanie{current} jest ważne do {when} i do tego czasu działa:\n1) Otwórz link poniżej i zaloguj się do TEGO SAMEGO konta Claude.\n2) Skopiuj kod ze strony.\n3) Wyślij mi tutaj kod JEDNĄ wiadomością (tylko kod, bez słów).\n\n{url}\n\n⏳ Czekam na kod 10 minut. Nie zdążysz — napisz /relogin, wyślę nowy link.',
+    'auth.renewed': '✅ Logowanie do Claude odnowione: teraz ważne do {when}. ',
 })
 ENGLISH_NOTICES.update({
     'auth.link': "🔐 My Claude login has expired. Restore it in a minute, no SSH needed:\n1) Open the link below and sign in to your Claude account.\n2) Copy the code from the page.\n3) Send me the code here in ONE message (just the code, no words).\n\n{url}\n\n⏳ I'll wait 10 minutes for the code. If you miss it or the link stops working, just write /relogin and I'll send a fresh one right away (as many times as needed).",
@@ -443,6 +447,8 @@ ENGLISH_NOTICES.update({
     'auth.transport_failed': '⚠️ The Claude login is restored, but the Telegram channel did not start after two safe restarts. The recovery is not marked complete — the channel needs a check.',
     'auth.code_rejected': "❌ The code did not work (or came with extra text). Write /relogin and I'll send a fresh link; we'll try again.",
     'auth.code_rejected_switch': "❌ The code did not work (or came with extra text). I stay on {who}. Write /relogin and I'll send a fresh link; we'll try again.",
+    'auth.renew_link': "🔐 Renewing my Claude sign-in. The current sign-in{current} is valid until {when} and keeps working until then:\n1) Open the link below and sign in to the SAME Claude account.\n2) Copy the code from the page.\n3) Send me the code here in ONE message (just the code, no words).\n\n{url}\n\n⏳ I'll wait 10 minutes for the code. Not in time? Send /relogin and I'll send a fresh link.",
+    'auth.renewed': '✅ Claude sign-in renewed: now valid until {when}. ',
 })
 # The status a chat sees while the native session compacts (tg-compaction-notice). AALL's Polish team
 # had the kit text translated by hand on 25.09.2026; the profile now says it.
@@ -535,6 +541,16 @@ _LATER_NOTICES = {
         "Меня разлогинило — нужен новый вход. Напиши /relogin, и я пришлю ссылку.",
         "Zostałem wylogowany — potrzebne jest ponowne logowanie. Napisz /relogin, a wyślę link.",
         "I've been signed out — a new sign-in is needed. Send /relogin and I'll send a link."),
+    "health.login_ending": (
+        "Мой вход в Claude действует до {when}. Потом я замолчу, пока владелец аккаунта Claude не войдёт снова. Чтобы "
+        "не было перерыва, напиши мне /relogin заранее и войди по ссылке в тот же аккаунт: пока не закончишь, работает "
+        "текущий вход.",
+        "Moje logowanie do Claude jest ważne do {when}. Potem zamilknę, dopóki właściciel konta Claude nie zaloguje się "
+        "ponownie. Żeby nie było przerwy, napisz mi wcześniej /relogin i zaloguj się przez link do tego samego konta: "
+        "dopóki nie skończysz, działa obecne logowanie.",
+        "My Claude sign-in is valid until {when}. After that I'll go quiet until the Claude account owner signs in "
+        "again. To avoid a gap, send me /relogin in advance and sign in through the link to the same account: the "
+        "current sign-in keeps working until you finish."),
     "health.anthropic_down": (
         "Это сбой на стороне Anthropic, не у меня: модели отвечают ошибкой. Я вернусь сам, когда их починят — статус "
         "на status.anthropic.com.",

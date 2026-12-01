@@ -201,6 +201,28 @@ def _login_near_end() -> bool:
         return False
 
 
+def login_ends_ms() -> int | None:
+    """The fixed end of the live login (refreshTokenExpiresAt, ms), None without one. A Claude login lives about 30 days
+    from its sign-in and renewing the token never moves that end (Менни, 01.12.2026)."""
+    try:
+        login = json.loads((CLAUDE_CONFIG_DIR / ".credentials.json").read_text(encoding="utf-8")).get("claudeAiOauth") or {}
+        ends = login.get("refreshTokenExpiresAt")
+        if login.get("accessToken") and login.get("refreshToken") and type(ends) in (int, float):
+            return int(ends)
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    return None
+
+
+def ends_text(ends_ms: int) -> str:
+    """A login's end in the owner's words and the agent's zone; "" when it cannot be worded."""
+    try:
+        return _NOTICE_MODULE.reset_time_text(AGENT_ROOT, ends_ms, int(time.time() * 1000),
+                                              _NOTICE_MODULE.owner_notice_locale(AGENT_ROOT))
+    except Exception:
+        return ""
+
+
 def _auth_status() -> dict | None:
     """`claude auth status` as JSON; None when blocked, malformed or timed out. A live login near its end is read
     from the files instead: the login itself, and the account from the record the bot reads (CLI_CONFIG_ENV)."""
@@ -777,11 +799,16 @@ def wait_code_from_owner(chat: str, since_ms: int, state: str = "",
 
 
 def login_outcome(switching_from: str, switched_to: str, warn: str,
-                  show_identity: bool = True, switching: bool | None = None) -> tuple[str, str]:
+                  show_identity: bool = True, switching: bool | None = None,
+                  renewed_until: str = "") -> tuple[str, str]:
     """The owner's message and the log line for a login that landed. Only a distinct account
     is a switch: the same one, or one we could not identify, keeps its limit (Codex, task 48 P2).
-    Only the owner's chat sees account identities, as everywhere else in this flow."""
+    Only the owner's chat sees account identities, as everywhere else in this flow. A renewal
+    (renewed_until: the new end, worded) says when the new login ends."""
     queued = say("auth.queued", "Службу перезапущено, збережені запити залишаються в черзі.") + warn
+    if renewed_until:
+        return (say("auth.renewed", "✅ Вхід у Claude оновлено: тепер діє до {when}. ", when=renewed_until) + queued,
+                "login renewed, transport verified")
     if not (bool(switching_from) if switching is None else switching):
         return say("auth.restored", "✅ Вхід у Claude відновлено. ") + queued, "rescue OK, transport verified"
     if distinct_account(switching_from, switched_to):
@@ -887,7 +914,13 @@ def main(force: bool = False, chat_override: str | None = None) -> int:
     # check ended it as «restored by another flow»: the link died three seconds after it was
     # sent, the service restarted, and the pasted code was never read.
     switching = bool(switching_from) or (force and logged_in() is True)
-    log("account switch requested — starting login flow" if switching
+    # Менни, 01.12.2026: /relogin in the last three days of a login is its renewal, the one the healthcheck asks for
+    # (health.login_ending). The same flow, worded as a renewal: the same account, and its new end said after it.
+    ends_before = login_ends_ms() if switching else None
+    renew_when = (ends_text(ends_before) if ends_before is not None
+                  and ends_before <= (time.time() + 72 * 3600) * 1000 else "")
+    log("login renewal requested — starting login flow" if renew_when
+        else "account switch requested — starting login flow" if switching
         else "auth dead — starting rescue flow")
     pid, fd = pty.fork()
     if pid == 0:
@@ -926,7 +959,18 @@ def main(force: bool = False, chat_override: str | None = None) -> int:
         log("manual relogin recipient revoked before link delivery")
         return 1
     publish_auth_input(chat, state, since_ms)
-    if switching:
+    if renew_when:
+        current = (f" ({switching_from if show_account_identity else say('auth.hidden', 'приховано')})"
+                   if switching_from else "")
+        outcome = send(token, chat, say("auth.renew_link",
+             "🔐 Оновлюю мій вхід у Claude. Поточний вхід{current} діє до {when} і до того працює далі:\n"
+             "1) Відкрий посилання нижче та увійди до ТОГО САМОГО облікового запису Claude.\n"
+             "2) Скопіюй код зі сторінки.\n"
+             "3) Надішли мені сюди код ОДНИМ повідомленням (лише код, без слів).\n\n"
+             "{url}\n\n"
+             "⏳ Чекаю код 10 хвилин. Не встигнеш — напиши /relogin, надішлю свіже посилання.",
+             current=current, when=renew_when, url=url))
+    elif switching:
         current = (f" ({switching_from if show_account_identity else say('auth.hidden', 'приховано')})"
                    if switching_from else "")
         outcome = send(token, chat, say("auth.switch_link",
@@ -1056,8 +1100,11 @@ def main(force: bool = False, chat_override: str | None = None) -> int:
                     where=str(ENV_FILE) if show_account_identity else say("auth.settings", "налаштуваннях"),
                     zombies=zombies)
                 if zombies else "")
+        # A renewal is proven by a later end in the new login file; otherwise the usual same/unknown wording stays.
+        ends_after = login_ends_ms() if renew_when and not distinct_account(switching_from, switched_to) else None
+        renewed_until = ends_text(ends_after) if ends_after and ends_after > ends_before else ""
         success_message, success_log = login_outcome(switching_from, switched_to, warn, show_account_identity,
-                                                     switching=switching)
+                                                     switching=switching, renewed_until=renewed_until)
         return finish_recovery(
             token,
             chat,

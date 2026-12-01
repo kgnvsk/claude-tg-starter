@@ -356,6 +356,56 @@ claude_auth_status() {
         timeout 20 env HOME="$H" ATARAX_SUPPRESS_TELEGRAM=1 "$H/.local/bin/claude" auth status 2>/dev/null || true
     fi
 }
+# A Claude login lives a fixed term from its sign-in (about 30 days: refreshTokenExpiresAt in the login file), and
+# renewing it never moves that end. Past it the next renewal is refused, Claude Code wipes the login and the bot is
+# silent until the account holder signs in again (Менни 01.12.2026, Bobby 05.11; every bot about once a month, often
+# at night). The notice says so ahead, while /relogin can still replace the live login without a gap: printed when
+# the end is under 72 hours away and it is 09:00–21:00 in the agent's zone. Exit 1: nothing to say (also for a model
+# reached by an API key or an env token, where no Claude login is used); exit 2: the check itself failed.
+login_ending_text() {
+    python3 - "$(dirname "${BASH_SOURCE[0]}")/agent_notice_locale.py" "$H" \
+        "${CLAUDE_CONFIG_DIR:-$H/.claude}/.credentials.json" "$H/.claude/channels/telegram/.env" "$(date +%s)" \
+        <<'PY' 2>/dev/null
+import importlib.util
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+try:
+    helper, home, credentials, env_file, now = sys.argv[1:]
+    home, now_ms = Path(home), int(now) * 1000
+    try:
+        login = json.loads(Path(credentials).read_text(encoding="utf-8")).get("claudeAiOauth") or {}
+    except (OSError, ValueError):
+        sys.exit(1)
+    ends = login.get("refreshTokenExpiresAt")
+    if not (login.get("accessToken") and login.get("refreshToken") and type(ends) in (int, float)
+            and now_ms < ends <= now_ms + 72 * 3600 * 1000):
+        sys.exit(1)
+    spec = importlib.util.spec_from_file_location("agent_notice_locale", helper)
+    locale = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(locale)
+    # A key from apiKeyHelper (or settings that cannot be read) and a token in .env override the login file: the
+    # model never uses this login, and /relogin there answers that no sign-in is needed (Nooman, 13.11.2026).
+    try:
+        env_lines = Path(env_file).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        env_lines = []
+    if locale.api_key_access(home) is not False or any(
+            line.startswith(("CLAUDE_CODE_OAUTH_TOKEN=", "ANTHROPIC_API_KEY=")) for line in env_lines):
+        sys.exit(1)
+    if not 9 <= datetime.fromtimestamp(now_ms / 1000, ZoneInfo(locale.agent_time_zone(home))).hour < 21:
+        sys.exit(1)
+    when = locale.reset_time_text(home, int(ends), now_ms, locale.owner_notice_locale(home))
+    print(locale.notice_text("health.login_ending", "Мій вхід у Claude діє до {when}. Потім я замовкну, доки власник "
+          "акаунта Claude не увійде знову. Щоб не було перерви, напиши мені /relogin заздалегідь і увійди за посиланням "
+          "у той самий акаунт: поки не завершиш, працює поточний вхід.", home=home).format(when=when), end="")
+except Exception:
+    sys.exit(2)
+PY
+}
 if [ ! -f "$AUTH_ESTABLISHED" ]; then
     INITIAL_AUTH_STATUS=$(claude_auth_status)
     if printf '%s' "$INITIAL_AUTH_STATUS" | grep -Fq '"loggedIn": true'; then
@@ -572,7 +622,9 @@ alert() {
     # learned it from a stopped broadcast).
     # whatsapp-offline: the server is still linked, but its bridge has had no WhatsApp for a quarter of an hour and
     # did not come back by itself (Арти, 06–07.11.2026: 13.5 hours, nobody told).
-    case "$key" in browser-down|crash-loop|low-disk|service-down|stuck-escalate|corporate-paused|corporate-unavailable|limit-detector-silent|api-error-turns|answered-unsettled|malformed-tool|vault-sync-failing|whatsapp-unlinked|whatsapp-offline) ;; *) return 0 ;; esac
+    # login-ending: the Claude login reaches its fixed end within three days; only the account holder can sign in
+    # again, and doing it before the end keeps the bot answering (Менни, 01.12.2026: silent from 06:22 local).
+    case "$key" in browser-down|crash-loop|low-disk|service-down|stuck-escalate|corporate-paused|corporate-unavailable|limit-detector-silent|api-error-turns|answered-unsettled|malformed-tool|vault-sync-failing|login-ending|whatsapp-unlinked|whatsapp-offline) ;; *) return 0 ;; esac
     if [ -n "$scope" ] && ! [[ "$scope" =~ ^-?[0-9]+_[0-9]+$ ]]; then
         return 0
     fi
@@ -588,12 +640,22 @@ alert() {
         echo "[$(date -u +%FT%TZ)] ALERT [${key}]: recipient resolution failed" >> "$LOG"
         return 0
     fi
+    # Only the account holder can sign in again, so the owner hears it as he hears the rescue link, also when technical
+    # alerts go to the developer only (OWNER_TECHNICAL_ALERTS=off); the copies get it too. The line above stays as it
+    # is: the update recognises the kit's routing by it (managed_runtime_update.replace_health_alert_routing).
+    if [ "$key" = login-ending ]; then
+        recipients="$(alert_recipients owner)" || recipients=""
+    fi
     if [ -z "$recipients" ]; then
         echo "[$(date -u +%FT%TZ)] ALERT [${key}]: no valid recipient configured" >> "$LOG"
         return 0
     fi
     local chat_id delivered=0 first=1 telegram_base prefix
-    prefix=$(notice health.prefix '🚨 {agent}, перевірка стану: ' agent="{{AGENT_NAME}}")
+    if [ "$key" = login-ending ]; then
+        prefix="🔐 {{AGENT_NAME}}: "  # a reminder ahead, not an incident
+    else
+        prefix=$(notice health.prefix '🚨 {agent}, перевірка стану: ' agent="{{AGENT_NAME}}")
+    fi
     telegram_base=$(telegram_api_base) || { echo "Telegram endpoint configuration unavailable" >> "$LOG"; return 0; }
     while IFS= read -r chat_id; do
         [ -n "$chat_id" ] || continue
@@ -892,6 +954,13 @@ if printf '%s' "$AUTH_STATUS" | grep -Fq '"loggedIn": true'; then
     # A live login ends the outage its automatic link belonged to, however it came back
     # (link, /relogin, Novsky): the next outage gets a link of its own (AALL, Лилу 03.10).
     rm -f "$H/.claude/auth-rescue-auto-attempts"
+    # 47 hours apart: told about three days ahead, and once more on the last day if nobody signed in again.
+    LOGIN_ENDING=$(login_ending_text)
+    case $? in
+        0) alert "login-ending" "$LOGIN_ENDING" 169200 ;;
+        1) ;;
+        *) echo "[$(date -u +%FT%TZ)] login end check failed" >> "$LOG" ;;
+    esac
 else
     CLAUDE_AUTHENTICATED=false
     # No preamble: claude-auth-rescue below sends the login link itself, and the
