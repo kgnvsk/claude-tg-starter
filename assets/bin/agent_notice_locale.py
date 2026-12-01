@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import stat
 
@@ -1226,7 +1227,7 @@ def accepted_line(home: Path, reset_epoch_ms: int | None, now_ms: int) -> str:
     and the zone named only when the profile sets none.
     """
     locale = owner_notice_locale(home)
-    later, after = LIMIT_REACHED[locale]
+    later, after = (feminine_words(text, LIMIT_FEMININE_SWAPS.get(locale, ()), home) for text in LIMIT_REACHED[locale])
     if not reset_epoch_ms:
         return later
     return f"{after} {reset_time_text(home, reset_epoch_ms, now_ms, locale)}"
@@ -1245,11 +1246,86 @@ def reset_time_text(home: Path, reset_epoch_ms: int, now_ms: int, locale: str) -
     return f"{at:%H:%M}{day}" + ("" if named else f" ({zone})")
 
 
+def agent_feminine(home: Path) -> bool:
+    """AGENT_GENDER=female in the agent's live profile (install-core keeps only male or female there)."""
+    profile = home / ".agent-profile.env"
+    try:
+        metadata = profile.lstat()
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1 or metadata.st_size > 65536:
+            return False
+        lines = profile.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return False
+    # The receiver and the company module read it the same way: one line, female, quoted or not.
+    found = [line.strip() for line in lines if line.startswith("AGENT_GENDER=")]
+    return len(found) == 1 and re.fullmatch(r"""AGENT_GENDER=(['"]?)female\1""", found[0]) is not None
+
+
+# Owner, 01.12.2026 («по роду агента»): an agent with AGENT_GENDER=female speaks of herself in the feminine. Each notice
+# that speaks of the agent in a gendered form lists its own swaps per language, so a word about someone else in the same
+# text («Він сам відпустить» of the limit, «Глянь сам» to the owner) stays as it is; the Ukrainian copy at each call site
+# stays the only one. (Кнопа rewrote a masculine word in her plugin cache, and its byte check stopped her restarts.)
+FEMININE_SWAPS: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
+    "queue.accepted": {"uk": (("Прийняв", "Прийняла"),), "ru": (("Принял", "Приняла"),),
+                       "pl": (("Przyjąłem", "Przyjęłam"),)},
+    "queue.hung_stopped": {"uk": (("зупинив", "зупинила"),), "ru": (("остановил", "остановила"),),
+                           "pl": (("zatrzymałem", "zatrzymałam"),)},
+    "queue.restarted": {"uk": (("продовжу його сам", "продовжу його сама"),)},
+    "health.limit": {"uk": (("Уперся", "Уперлася"),), "ru": (("Упёрся", "Упёрлась"),),
+                     "pl": (("Wyczerpałem", "Wyczerpałam"), ("Trafiłem", "Trafiłam"))},
+    "health.crash_stopped": {"uk": (("зупинився", "зупинилася"),), "ru": (("остановился", "остановилась"),),
+                             "pl": (("zatrzymałem", "zatrzymałam"),)},
+    "health.crash_running": {"uk": (("не зміг сам", "не змогла сама"),), "ru": (("не смог сам", "не смогла сама"),),
+                             "pl": (("samemu", "samej"),)},
+    "health.malformed_tool": {"uk": (("не зміг сам", "не змогла сама"),), "ru": (("не смог сам", "не смогла сама"),),
+                              "pl": (("samemu", "samej"),)},
+    "health.answered_unsettled": {"uk": (("відповів", "відповіла"),), "ru": (("ответил", "ответила"),),
+                                  "pl": (("Odpowiedziałem", "Odpowiedziałam"),)},
+    "health.corporate_unavailable": {"uk": (("відповів", "відповіла"),), "ru": (("ответил", "ответила"),),
+                                     "pl": (("odpowiedziałem", "odpowiedziałam"),)},
+    "health.logged_out": {"pl": (("Zostałem wylogowany", "Zostałam wylogowana"),)},
+    "health.relogin_needed": {"pl": (("Zostałem wylogowany", "Zostałam wylogowana"),)},
+    "health.subscription": {"uk": (("запрацюю сам", "запрацюю сама"),), "ru": (("заработаю сам", "заработаю сама"),),
+                            "pl": (("zacznę działać sam", "zacznę działać sama"),)},
+    "health.billing": {"uk": (("запрацюю сам", "запрацюю сама"),), "ru": (("заработаю сам", "заработаю сама"),),
+                       "pl": (("zacznę działać sam", "zacznę działać sama"),)},
+    "queue.billing": {"uk": (("запрацюю сам", "запрацюю сама"),), "ru": (("заработаю сам", "заработаю сама"),),
+                      "pl": (("zacznę działać sam", "zacznę działać sama"),)},
+    "health.anthropic_down": {"uk": (("повернусь сам", "повернусь сама"),), "ru": (("вернусь сам", "вернусь сама"),),
+                              "pl": (("Wrócę sam", "Wrócę sama"),)},
+    "unstick.restart_failed": {"uk": (("не зміг", "не змогла"),), "ru": (("не смог", "не смогла"),)},
+    "auth.queued": {"ru": (("перезапустил", "перезапустила"),)},
+    "backup.chat_github_login": {"uk": (("я сам створю", "я сама створю"),), "ru": (("я сам создам", "я сама создам"),),
+                                 "pl": (("sam utworzę", "sama utworzę"),)},
+    "backup.chat_device_code": {"uk": (("я сам створю", "я сама створю"),), "ru": (("я сам создам", "я сама создам"),),
+                                "pl": (("sam utworzę", "sama utworzę"),)},
+    "secretary.new_lead": {"uk": (("Відповідаю сам", "Відповідаю сама"),), "ru": (("Отвечаю сам", "Отвечаю сама"),),
+                           "pl": (("Odpowiadam sam", "Odpowiadam sama"),)},
+    "secretary.what_dialog": {"uk": (("я сам відповідаю", "я сама відповідаю"),)},
+    "secretary.gave_up": {"uk": (("не відповідав", "не відповідала"),)},
+}
+# The limit line of accepted_line (LIMIT_REACHED); Polish and English say it without a gender.
+LIMIT_FEMININE_SWAPS = {"uk": (("Уперся", "Уперлася"),), "ru": (("Упёрся", "Упёрлась"),)}
+
+
+def feminine_words(text: str, swaps: tuple[tuple[str, str], ...], home: Path) -> str:
+    """The text with these masculine words of the agent in the feminine when the profile says female; else as it is."""
+    if not swaps or not agent_feminine(home):
+        return text
+    for masculine, feminine in swaps:
+        text = re.sub(rf"(?<!\w){re.escape(masculine)}(?!\w)", feminine, text)
+    return text
+
+
 def notice_text(key: str, ukrainian: str, *, home: Path) -> str:
     locale = owner_notice_locale(home)
+    words = locale  # the language the returned text is in: Ukrainian when a locale has no copy of the key
     if key in API_KEY_NOTICES and api_key_access(home):
-        return API_KEY_NOTICES[key][("uk", "ru", "pl", "en").index(locale)]
-    return LOCALE_NOTICES.get(locale, {}).get(key, ukrainian)
+        text = API_KEY_NOTICES[key][("uk", "ru", "pl", "en").index(locale)]
+    else:
+        table = LOCALE_NOTICES.get(locale, {})
+        text, words = (table[key], locale) if key in table else (ukrainian, "uk")
+    return feminine_words(text, FEMININE_SWAPS.get(key, {}).get(words, ()), home)
 
 
 if __name__ == "__main__":

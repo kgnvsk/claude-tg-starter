@@ -28,10 +28,14 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "88cc727033599c5345e83e98e6f929ea62b26262879c74c1a149e15489ed0085"
+    "38f394e526b239094c74994be049c33efa0f880a5f005e3d14213cc94d57c197"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # a28dab2ef18a Агентка говорить про себе в жіночому роді (AGENT_GENDER=female)
+        "7b24b015d73150a4cf47d67533cc702582269fa58a198d88f858226b5cd1b538",
+        # 4394e38c9463 Merge pull request #575 from kgnvsk/fix/edit-notice-neutral-20261201
+        "88cc727033599c5345e83e98e6f929ea62b26262879c74c1a149e15489ed0085",
         # 8242338933b1 Merge pull request #552 from kgnvsk/fix/reply-schema-slack-status-2026
         "e3b170a01a482cba64568f6c2418abbf3eb7b1452e9344b40c71a8426fe89d18",
         # ebc97413766a Merge pull request #549 from kgnvsk/feat/personal-slack-20261125

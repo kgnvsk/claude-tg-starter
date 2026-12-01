@@ -99,6 +99,7 @@ const HELD_UNAVAILABLE: Record<string, string> = {
 const CORPORATE_FILE_INSPECTION_DISABLED =
   '⚠️ Такий тип повідомлення я не відкриваю. Напиши текстом або надішли файлом.'
 const CORPORATE_VOICE_UNRECOGNIZED = 'Не розчув запис. Надішли голосове ще раз або напиши запит текстом — і я відповім.'
+const CORPORATE_VOICE_UNRECOGNIZED_FEMININE = 'Не розчула запис. Надішли голосове ще раз або напиши запит текстом — і я відповім.'
 const CORPORATE_FILE_TOO_LARGE =
   '⚠️ Файл більший за 20 МБ — Telegram не передає такі файли ботам. Надішли коротший запис, частину файлу або текст.'
 // Files a company job could not take are named in its text, with the reason when it is known, so the worker
@@ -4642,9 +4643,15 @@ const LIMIT_REACHED: Record<string, readonly [later: string, after: string, tag:
   pl: ['Wyczerpał się limit Claude w planie — odpowiem, gdy tylko się odnowi', 'Wyczerpał się limit Claude w planie — odpowiem po', 'pl-PL'],
   en: ["I've hit my Claude plan limit — I'll reply as soon as it resets", "I've hit my Claude plan limit — I'll reply after", 'en-GB'],
 }
+// A female agent (AGENT_GENDER=female; owner, 01.12.2026); Polish and English say it without a gender.
+const LIMIT_REACHED_FEMININE: Record<string, readonly [later: string, after: string]> = {
+  uk: ['Уперлася в ліміт Claude за тарифом — відповім, щойно він скинеться', 'Уперлася в ліміт Claude за тарифом — відповім після'],
+  ru: ['Упёрлась в лимит Claude по тарифу — отвечу, как только он сбросится', 'Упёрлась в лимит Claude по тарифу — отвечу после'],
+}
 
 function limitNoticeText(resetAt: number): string {
   let locale = 'uk'
+  let feminine = false
   let zone: string | null = null
   try {
     // The per-agent profile, not VAULT_LOCALE or the process environment,
@@ -4659,9 +4666,11 @@ function limitNoticeText(resetAt: number): string {
       }
       locale = /^OWNER_NOTICE_LOCALE=(['"]?)(uk|ru|pl|en)\1$/.exec(setting('OWNER_NOTICE_LOCALE'))?.[2] ?? locale
       zone = /^TIMEZONE=(['"]?)([A-Za-z0-9_+\/-]+)\1$/.exec(setting('TIMEZONE'))?.[2] ?? null
+      feminine = /^AGENT_GENDER=(['"]?)female\1$/.test(setting('AGENT_GENDER'))
     }
   } catch { /* Existing agents keep Ukrainian notices without a valid profile. */ }
-  const [later, after, tag] = LIMIT_REACHED[locale]!
+  const [masculineLater, masculineAfter, tag] = LIMIT_REACHED[locale]!
+  const [later, after] = (feminine ? LIMIT_REACHED_FEMININE[locale] : undefined) ?? [masculineLater, masculineAfter]
   if (!resetAt) return later
   // The reset in the agent's zone, its date only when that is not today there, the zone
   // named only when the profile sets none.
@@ -5738,20 +5747,21 @@ const FORGOTTEN_WORDS_MAX = 3600
 // restart or a network failure. What may be lost, that it is not sent again, what to do (B4 review P0).
 function unsureForgottenReplyNotice(kind: string, words: string, id: string, russian: boolean): string {
   const toOwner = kind === 'alert' || kind === 'forwarded'
+  const feminine = agentFeminine()
   if (russian) {
-    const lost = ({ line: `до человека строка «Принял, отвечу чуть позже» на сообщение ${words}`,
+    const lost = ({ line: `до человека строка «${feminine ? 'Приняла, отвечу чуть позже' : 'Принял, отвечу чуть позже'}» на сообщение ${words}`,
       answer: `до человека последний текст бота как ответ на сообщение ${words}`,
       alert: `до тебя уведомление: бот не ответил на сообщение ${words}`,
-      forwarded: `до тебя уведомление: я отправил человеку последний текст бота как ответ на сообщение ${words}` } as Record<string, string>)[kind]
+      forwarded: `до тебя уведомление: я ${feminine ? 'отправила' : 'отправил'} человеку последний текст бота как ответ на сообщение ${words}` } as Record<string, string>)[kind]
     return `Не знаю, дошло ли ${lost}. `
       + (toOwner ? 'Если ты его уже получил, это повтор. ' : 'Отправка оборвалась, поэтому повторно не отправляю. ')
       + (kind === 'forwarded' ? 'Проверь, что это действительно ответ. ' : 'Если ответа нет, попроси бота здесь ответить на этот запрос. ')
       + `Код запроса: ${id}.`
   }
-  const lost = ({ line: `до людини рядок «Прийняв, відповім трохи згодом» на повідомлення ${words}`,
+  const lost = ({ line: `до людини рядок «${feminine ? 'Прийняла, відповім трохи згодом' : 'Прийняв, відповім трохи згодом'}» на повідомлення ${words}`,
     answer: `до людини останній текст бота як відповідь на повідомлення ${words}`,
     alert: `до тебе сповіщення: бот не відповів на повідомлення ${words}`,
-    forwarded: `до тебе сповіщення: я надіслав людині останній текст бота як відповідь на повідомлення ${words}` } as Record<string, string>)[kind]
+    forwarded: `до тебе сповіщення: я ${feminine ? 'надіслала' : 'надіслав'} людині останній текст бота як відповідь на повідомлення ${words}` } as Record<string, string>)[kind]
   return `Не знаю, чи дійшло ${lost}. `
     + (toOwner ? 'Якщо ти його вже отримав, це повтор. ' : 'Надсилання обірвалося, тож удруге не надсилаю. ')
     + (kind === 'forwarded' ? 'Перевір, чи це справді відповідь. ' : 'Якщо відповіді немає, попроси бота тут відповісти на цей запит. ')
@@ -5775,6 +5785,7 @@ function russianNotices(): boolean {
 
 async function noticeForgottenReply(request: HeldRequest & { kind: string }): Promise<SendOutcome> {
   const russian = russianNotices()
+  const feminine = agentFeminine()
   if (request.kind === 'alert' || request.kind === 'forwarded' || request.kind.startsWith('unsure-')) {
     if (!/^[1-9][0-9]*$/.test(OWNER_CHAT_ID)) return 'refused'
     // Who asked and what, what happened and what to do; the code lets the bot find the request
@@ -5783,8 +5794,8 @@ async function noticeForgottenReply(request: HeldRequest & { kind: string }): Pr
     const alert = request.kind.startsWith('unsure-') ? unsureForgottenReplyNotice(request.kind.slice(7), words, request.delivery_id, russian)
       : request.kind === 'forwarded'
       ? (russian
-        ? `Бот дважды не отправил ответ на сообщение ${words}, поэтому я отправил человеку его последний текст как ответ. Проверь, что это действительно ответ. Код запроса: ${request.delivery_id}.`
-        : `Бот двічі не надіслав відповідь на повідомлення ${words}, тож я надіслав людині його останній текст як відповідь. Перевір, чи це справді відповідь. Код запиту: ${request.delivery_id}.`)
+        ? `Бот дважды не отправил ответ на сообщение ${words}, поэтому я ${feminine ? 'отправила' : 'отправил'} человеку его последний текст как ответ. Проверь, что это действительно ответ. Код запроса: ${request.delivery_id}.`
+        : `Бот двічі не надіслав відповідь на повідомлення ${words}, тож я ${feminine ? 'надіслала' : 'надіслав'} людині його останній текст як відповідь. Перевір, чи це справді відповідь. Код запиту: ${request.delivery_id}.`)
       : (russian
         ? `Бот не ответил на сообщение ${words}: он дважды закончил работу, не отправив ответ. Запрос сохранён: чтобы ответить, попроси бота здесь ответить на этот запрос. Код запроса: ${request.delivery_id}.`
         : `Бот не відповів на повідомлення ${words}: він двічі завершив роботу, не надіславши відповідь. Запит збережено: щоб відповісти, попроси бота тут відповісти на цей запит. Код запиту: ${request.delivery_id}.`)
@@ -5792,7 +5803,8 @@ async function noticeForgottenReply(request: HeldRequest & { kind: string }): Pr
     catch (error) { return sendOutcome(error) }
     return 'sent'
   }
-  const text = russian ? 'Принял, отвечу чуть позже' : 'Прийняв, відповім трохи згодом'
+  const text = russian ? (feminine ? 'Приняла, отвечу чуть позже' : 'Принял, отвечу чуть позже')
+    : (feminine ? 'Прийняла, відповім трохи згодом' : 'Прийняв, відповім трохи згодом')
   const threadId = request.thread_id != null && /^[1-9][0-9]*$/.test(request.thread_id) ? Number(request.thread_id) : undefined
   // In a busy group the line answers the person's own message (B4v2 review L2).
   let asked = NaN
@@ -6103,6 +6115,7 @@ const INACTIVITY_WARNING =
 const STOP_DONE = 'Перериваю поточну роботу.'
 const STOP_NOTHING = 'Нема чого переривати.'
 const STOP_BACKGROUND = 'Прийняв /stop для фонових задач. Запит на зупинку збережено; повідомлю результат після квитанції інструмента.'
+const STOP_BACKGROUND_FEMININE = 'Прийняла /stop для фонових задач. Запит на зупинку збережено; повідомлю результат після квитанції інструмента.'
 const STOP_FAILED = 'Не вдалося перервати роботу: сесія недоступна. Якщо бот не відповідає, надішли /fix.'
 const STOP_INACTIVE = 'Команда /stop на цій установці ще не ввімкнена. Якщо бот не відповідає, надішли /fix.'
 type LadderTurn = { turn_id: number; session_id: string; transcript_path: string | null; opened_at: number }
@@ -6392,7 +6405,7 @@ async function stopLiveTurn(ctx: Context): Promise<void> {
   let background = false
   try { background = queueOwnerBackgroundStop(ctx) }
   catch (error) { throw new RetryableInboundDeliveryError(error) }
-  if (background) await say(STOP_BACKGROUND)
+  if (background) await say(agentFeminine() ? STOP_BACKGROUND_FEMININE : STOP_BACKGROUND)
   if (!open.length && background) { void drainPendingInboundDeliveries(); return }
   // Cancellation is a durable owner decision, even during a quota pause or
   // if the process dies before it consumes the Escape byte.
@@ -7786,6 +7799,14 @@ const OWNER_UNCERTAIN_NOTICE: Record<string, (count: number) => string> = {
   en: count => `Messages whose handling could not be confirmed: ${count}. I can't tell for sure whether I did any of them, ` +
     "so I won't repeat them automatically and risk doing something twice. Send them again if needed.",
 }
+const OWNER_UNCERTAIN_NOTICE_FEMININE: Record<string, (count: number) => string> = {
+  uk: count => `Повідомлень, обробку яких не вдалося підтвердити: ${count}. Я не знаю напевно, чи встигла щось із них ` +
+    'зробити, тому автоматично не повторюю, щоб не зробити двічі. Якщо потрібно, надішли їх ще раз.',
+  ru: count => `Сообщений, обработку которых не удалось подтвердить: ${count}. Я не знаю точно, успела ли что-то из них ` +
+    'сделать, поэтому автоматически не повторяю, чтобы не сделать дважды. Если нужно, отправь их ещё раз.',
+  pl: count => `Wiadomości, których obsługi nie udało się potwierdzić: ${count}. Nie wiem na pewno, czy coś z nich ` +
+    'zrobiłam, więc nie powtarzam ich automatycznie, żeby nie zrobić tego dwa razy. W razie potrzeby wyślij je ponownie.',
+}
 
 // The owner's notice language from the agent profile, as the limit notice reads it.
 function ownerNoticeLocale(): string {
@@ -7797,6 +7818,20 @@ function ownerNoticeLocale(): string {
     return found.length === 1 ? /^OWNER_NOTICE_LOCALE=(['"]?)(uk|ru|pl|en)\1$/.exec(found[0]!.trim())?.[2] ?? 'uk' : 'uk'
   } catch {
     return 'uk'
+  }
+}
+
+// The agent's grammatical gender from the same profile (install-core keeps AGENT_GENDER as male or female). Owner,
+// 01.12.2026: a female agent speaks of herself in the feminine; the catalog's notices follow it in agent_notice_locale.
+function agentFeminine(): boolean {
+  try {
+    const profile = join(process.env.AGENT_ROOT || homedir(), '.agent-profile.env')
+    const metadata = lstatSync(profile)
+    if (!metadata.isFile() || metadata.nlink !== 1 || metadata.size > 64 * 1024) return false
+    const found = readFileSync(profile, 'utf8').split(/\r?\n/).filter(line => line.startsWith('AGENT_GENDER='))
+    return found.length === 1 && /^AGENT_GENDER=(['"]?)female\1$/.test(found[0]!.trim())
+  } catch {
+    return false
   }
 }
 
@@ -7825,7 +7860,9 @@ async function ownerNoticeUncertain(): Promise<void> {
   const count = MSG_DB.query(`UPDATE owner_submissions SET notice_at=? WHERE state='uncertain' AND notice_at IS NULL`).run(reservation).changes
   if (!count) return
   try {
-    await bot.api.sendMessage(OWNER_CHAT_ID, OWNER_UNCERTAIN_NOTICE[ownerNoticeLocale()]!(count), undefined, AbortSignal.timeout(5000))
+    const locale = ownerNoticeLocale()
+    const notice = (agentFeminine() ? OWNER_UNCERTAIN_NOTICE_FEMININE[locale] : undefined) ?? OWNER_UNCERTAIN_NOTICE[locale]!
+    await bot.api.sendMessage(OWNER_CHAT_ID, notice(count), undefined, AbortSignal.timeout(5000))
     MSG_DB.query(`UPDATE owner_submissions SET notice_at=? WHERE notice_at=?`).run(Date.now(), reservation)
     MSG_DB.query(`DELETE FROM delivery_runtime WHERE key=?`).run(OWNER_NOTICE_RETRY_KEY)
   } catch (error) {
@@ -8307,7 +8344,7 @@ bot.on('my_chat_member', async ctx => {
       const what = channel ? 'каналу' : 'групи'
       await bot.api.sendMessage(
         OWNER_CHAT_ID,
-        `Мене додали до ${what} «${title}» (${groupId}), але не ти, тому я ${channel ? 'його' : 'її'} не підключив. ` +
+        `Мене додали до ${what} «${title}» (${groupId}), але не ти, тому я ${channel ? 'його' : 'її'} ${agentFeminine() ? 'не підключила' : 'не підключив'}. ` +
         `Щоб підключити, видали мене звідти й додай сам від свого імені, не анонімно` +
         `${channel ? ', адміністратором' : ''}.`,
         undefined,
@@ -9662,7 +9699,8 @@ async function routeInbound(
       if (!transcript) {
         // Addressed: the author hears it and the refusal is recorded (parity G12); group
         // chatter that never asked the bot hears nothing (message kinds).
-        if (addressesBot(ctx, loadAccess())) await refuse('transcription_failed', CORPORATE_VOICE_UNRECOGNIZED)
+        if (addressesBot(ctx, loadAccess())) await refuse('transcription_failed',
+          agentFeminine() ? CORPORATE_VOICE_UNRECOGNIZED_FEMININE : CORPORATE_VOICE_UNRECOGNIZED)
         return
       }
       // A forwarded recording is someone else's voice: its author comes first.
