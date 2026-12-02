@@ -55,6 +55,11 @@ RESET_MARGIN_MS = 120_000
 # prints no date. The allowance covers only the CLI rounding to the minute.
 RESET_CLOCK_SKEW_MS = 90_000
 INCIDENT_TTL_MS = 86_400_000
+# Transcripts written to within this time are followed. An older one has nothing new; written to again, it is read from
+# its start and its old rows are judged by their own time (stale limits, answers and notices are no news). The state
+# then holds checkpoints of recent transcripts only, not of every one Claude Code keeps for 30 days. Longer than the
+# longest incident window (incident_expires_at: a weekly reset plus the TTL), and an incident's own transcript stays.
+IDLE_TRANSCRIPT_MS = 10 * INCIDENT_TTL_MS
 # A session limit resets within five hours; a dated reset (weekly, credits)
 # lies at most about a month ahead.
 LIMIT_HOLD_MS = 5 * 3_600_000
@@ -1705,9 +1710,17 @@ def scan_incremental(projects_dir: Path, state: dict) -> tuple[dict, list[dict]]
         _confirm_checkpoint_absent(projects_dir, relative)
         # A kept checkpoint took a later file under that name for the old one damaged, and grew the state to its limit.
         del current["transcripts"][relative]
+    followed_since_ns = (_now_ms() - IDLE_TRANSCRIPT_MS) * 1_000_000
+    live_transcript = incident["transcript"] if incident is not None and not incident["resolved"] else None
+    followed = {
+        relative for relative, (_transcript, transcript_stat) in discovered.items()
+        if transcript_stat.st_mtime_ns >= followed_since_ns or relative == live_transcript
+    }
+    for relative in sorted(set(current["transcripts"]) - followed):
+        del current["transcripts"][relative]  # idle: written to again, it is read from its start
 
     batches: list[dict] = []
-    for relative in sorted(discovered):
+    for relative in sorted(followed):
         transcript, transcript_stat = discovered[relative]
         metadata = current["transcripts"].get(relative)
         if metadata is None:
@@ -3667,7 +3680,12 @@ def notification_tick(mode: str) -> int:
         state = load_state(state_path)
         retry_state = copy.deepcopy(state)
         state, batches = scan_incremental(projects_dir, state)
+        now_ms = _now_ms()
         success_at = _account_success_at(batches)
+        if success_at and now_ms - success_at >= IDLE_TRANSCRIPT_MS:
+            # Only a transcript read again from its start brings an answer this old: it ends no limit of today. An answer
+            # read late after an outage of the notices (Codex on PR 580) still ends the limits told before it.
+            success_at = 0
         _clear_account_notices_before(state, success_at)
         _clear_account_notices_before(retry_state, success_at)
         if success_at:
@@ -3692,6 +3710,11 @@ def notification_tick(mode: str) -> int:
                     continue
                 event_uuid = classified["event_uuid"]
                 if event_uuid in handled:
+                    continue
+                if now_ms >= incident_expires_at(classified):
+                    # Past its own window (a transcript read again from its start): no notice, and no latch that would
+                    # silence a fresh one (Codex on PR 579). Not kept as handled either: its time says so again on any
+                    # later read, and the 512 kept identifiers stay for notices still being delivered.
                     continue
                 reserved.append(classified)
         if not reserved:
