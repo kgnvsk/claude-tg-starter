@@ -1045,9 +1045,8 @@ def without_word_keys(payload: bytes) -> bytes:
     return payload if defused is None else bytes(defused)
 
 
-def saved_literal_in(backup: ModuleType, data: bytes) -> bool:
-    """agent-backup's saved-connection half of contains_secret, on the bytes as they are: a value the
-    owner saved is caught whatever it looks like, before any defusing (re-review of d0585b36 P1-3)."""
+def saved_store(backup: ModuleType) -> tuple | None:
+    """(device, inode, size, mtime, ctime) of the owner's saved-connection store, None when there is none."""
     private = backup.HOME / ".config/novsky/secrets.json"
     for candidate in (private, private.parent, private.parent.parent):
         if candidate.is_symlink():
@@ -1055,10 +1054,18 @@ def saved_literal_in(backup: ModuleType, data: bytes) -> bool:
     try:
         info = private.stat()
     except FileNotFoundError:
-        return False
+        return None
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise ValueError("unsafe connection store")
-    fingerprint = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def saved_literal_in(backup: ModuleType, data: bytes) -> bool:
+    """agent-backup's saved-connection half of contains_secret, on the bytes as they are: a value the
+    owner saved is caught whatever it looks like, before any defusing (re-review of d0585b36 P1-3)."""
+    fingerprint = saved_store(backup)
+    if fingerprint is None:
+        return False
     return any(value in data for value in backup.connection_literals(str(backup.HOME), fingerprint))
 
 
@@ -1120,25 +1127,188 @@ def note_unsafe_place(detail: str) -> None:
         pass
 
 
+# Every scan used to read all objects reachable from the revision: the Yashas' shared vault (2.1 GB, ~9.8k
+# objects) took ~140 s a run on two cores, and three bots syncing every 5 minutes held the load near 4
+# (02.12.2026). Commits whose whole history passed are kept here, and a scan reads only what they do not
+# reach. No cache, a damaged or foreign one, another scanner or saved-secret store, or no listed commit left
+# in the repository means a full scan, as before. Callers hold lock_run, so writes never race.
+HISTORY_CACHE_PATH = STATE_DIR / "history-checked.json"
+HISTORY_CACHE_VERSION = 1
+HISTORY_CACHE_TIPS = 16
+
+
+def scanner_digest() -> str | None:
+    """This tool, agent-backup and its sanitizer as they are on disk now (a missing sanitizer counts as one)."""
+    digest = hashlib.sha256(b"history-scan-%d\0" % HISTORY_CACHE_VERSION)
+    backup = Path(__file__).with_name("agent-backup")
+    for path in (Path(__file__), backup, backup.with_name("agent-backup-sanitize")):
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError:
+            data = b"\0absent"
+        except OSError:
+            return None
+        digest.update(b"%d\0" % len(data) + data)
+    return digest.hexdigest()
+
+
+# Read as this tool loads: a kit update in the middle of a run must not lend its digest to the code still running.
+LOADED_SCANNER = scanner_digest()
+
+
+def history_cache_identity(backup: ModuleType) -> tuple[str, str] | None:
+    """(this repository, the scanner this process runs and the saved-secret store), or None to rely on nothing."""
+    try:
+        if (
+            LOADED_SCANNER is None
+            or Path(backup.__file__) != Path(__file__).with_name("agent-backup")
+            or scanner_digest() != LOADED_SCANNER
+        ):
+            return None
+        # The store by inode and times, never its values: a saved secret can make old notes unsafe.
+        store = repr(saved_store(backup)).encode()
+        repository = decoded(require_success(git("rev-parse", "--absolute-git-dir"), "history-unverifiable"))
+    except (AttributeError, BackupError, OSError, TypeError, ValueError):
+        return None
+    return repository, hashlib.sha256(LOADED_SCANNER.encode() + b"\0" + store).hexdigest()
+
+
+def history_is_shallow() -> bool:
+    shallow = require_success(git("rev-parse", "--is-shallow-repository"), "history-unverifiable")
+    return decoded(shallow) != "false"
+
+
+def read_history_cache(identity: tuple[str, str] | None) -> list[str]:
+    """The cached commits for identity, oldest first; [] when anything about the cache is in doubt."""
+    if identity is None:
+        return []
+    try:
+        # O_NONBLOCK: a FIFO in its place must not hold the run lock waiting for a writer.
+        descriptor = os.open(HISTORY_CACHE_PATH, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return []
+    try:
+        metadata = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_nlink != 1
+            or metadata.st_uid != os.geteuid()
+            or stat.S_IMODE(metadata.st_mode) != 0o600
+            or metadata.st_size > 64 * 1024
+        ):
+            return []
+        with os.fdopen(descriptor, "rb") as handle:
+            descriptor = -1
+            raw = handle.read(64 * 1024 + 1)
+        if len(raw) > 64 * 1024:
+            return []
+        cache = json.loads(raw)
+    except (OSError, ValueError, RecursionError):
+        return []
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+    if (
+        not isinstance(cache, dict)
+        or set(cache) != {"version", "repository", "scanner", "tips"}
+        or type(cache["version"]) is not int
+        or cache["version"] != HISTORY_CACHE_VERSION
+        or [cache["repository"], cache["scanner"]] != list(identity)
+        or not isinstance(cache["tips"], list)
+        or len(cache["tips"]) > HISTORY_CACHE_TIPS
+        or any(not isinstance(tip, str) or not SHA.fullmatch(tip) for tip in cache["tips"])
+    ):
+        return []
+    return cache["tips"]
+
+
+def present_commits(identifiers: list[str]) -> list[str]:
+    if not identifiers:
+        return []
+    found = git("cat-file", "--batch-check", input_bytes=("\n".join(identifiers) + "\n").encode())
+    if found.returncode != 0:
+        return []
+    lines = found.stdout.decode("ascii", "replace").splitlines()
+    if len(lines) != len(identifiers):
+        return []
+    return [tip for tip, line in zip(identifiers, lines) if line.split()[:2] == [tip, "commit"]]
+
+
+def remember_safe_commit(identity: tuple[str, str] | None, revision: str, rebuild: bool) -> None:
+    """Add revision, once its whole history passed, to the cached commits. Trees from write-tree stay out.
+    rebuild: the cached commits could not be excluded, so they are dropped rather than failing every run."""
+    if identity is None:
+        return
+    cached = [] if rebuild else read_history_cache(identity)
+    present = present_commits(cached + [revision])
+    if present[-1:] != [revision]:
+        return
+    tips = [tip for tip in present if tip != revision][-(HISTORY_CACHE_TIPS - 1):] + [revision]
+    if tips == cached:
+        return
+    cache = {"version": HISTORY_CACHE_VERSION, "repository": identity[0], "scanner": identity[1], "tips": tips}
+    try:
+        ensure_state_dir()
+        descriptor, temporary_name = tempfile.mkstemp(prefix=".history-checked.json.", dir=STATE_DIR)
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                json.dump(cache, handle, sort_keys=True)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, HISTORY_CACHE_PATH)
+        finally:
+            temporary.unlink(missing_ok=True)
+    except (BackupError, OSError):
+        pass  # An unwritten cache only means the next run scans everything again.
+
+
 def require_safe_history(
     backup: ModuleType, revision: str, checked: set[str] | None = None,
 ) -> set[str]:
     checked = set() if checked is None else checked
-    shallow = require_success(
-        git("rev-parse", "--is-shallow-repository"), "history-unverifiable"
-    )
-    if decoded(shallow) != "false":
+    for _attempt in range(3):
+        identity = history_cache_identity(backup)
+        rebuild = scan_new_history(backup, revision, checked, identity)
+        # A verdict is kept only if one scanner and one saved-secret store held for the whole scan of a full
+        # history; otherwise the scan runs again under what holds now.
+        if history_cache_identity(backup) == identity and not history_is_shallow():
+            remember_safe_commit(identity, revision, rebuild)
+            return checked
+    raise BackupError("history-unverifiable")
+
+
+def scan_new_history(
+    backup: ModuleType, revision: str, checked: set[str], identity: tuple[str, str] | None,
+) -> bool:
+    """Scan what revision reaches beyond the cached commits; True when they could not be excluded."""
+    if history_is_shallow():
         raise BackupError("history-unverifiable")
-    reachable = require_success(
-        git("rev-list", "--objects", "--no-object-names", revision),
-        "history-unverifiable",
-    )
+    # What an earlier call of this run checked counts only under the same scanner and saved-secret store,
+    # or a store saved mid-run would let objects checked without its values into the cache.
+    scanner = "scanner:" + identity[1] if identity else None
+    if scanner is None or scanner not in checked:
+        checked.clear()
+        if scanner is not None:
+            checked.add(scanner)
+    tips = present_commits(read_history_cache(identity))
+    # Each cached commit and its tree are excluded: everything they reach already passed this scanner. The walk ignores
+    # shallow boundaries, so one that appears between the checks around it fails the walk instead of hiding ancestors.
+    reachable = git("--shallow-file", "", "rev-list", "--objects", "--no-object-names", revision,
+                    *(f"^{tip}{suffix}" for tip in tips for suffix in ("", "^{tree}")))
+    rebuild = bool(tips) and reachable.returncode != 0
+    if rebuild:
+        tips = []
+        reachable = git("--shallow-file", "", "rev-list", "--objects", "--no-object-names", revision)
+    reachable = require_success(reachable, "history-unverifiable")
     identifiers = decoded(reachable).splitlines()
-    if not identifiers or any(not SHA.fullmatch(value) for value in identifiers):
+    if (not identifiers and not tips) or any(not SHA.fullmatch(value) for value in identifiers):
         raise BackupError("history-unverifiable")
     identifiers = sorted(set(identifiers) - checked)
     if not identifiers:
-        return checked
+        return rebuild
     metadata = require_success(
         git("cat-file", "--batch-check", input_bytes=("\n".join(identifiers) + "\n").encode()),
         "history-unverifiable",
@@ -1187,7 +1357,7 @@ def require_safe_history(
             offset += size + 1
         if offset != len(result.stdout):
             raise BackupError("history-unverifiable")
-    return checked
+    return rebuild
 
 
 def remote_head(remote: str, environment: dict[str, str]) -> str | None:
