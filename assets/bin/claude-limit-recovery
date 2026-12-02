@@ -13,10 +13,12 @@ import importlib.machinery
 import json
 import os
 from pathlib import Path, PurePosixPath
+import platform
 import re
 import signal
 import sqlite3
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -100,6 +102,20 @@ STATE_KEYS = frozenset(
     }
 )
 TRANSCRIPT_METADATA_KEYS = frozenset({"offset", "device", "inode", "ordinal"})
+# The inode's generation (FS_IOC_GETVERSION). ext4 and XFS give a reused inode number a new one, so a transcript that
+# a company worker recreates on the number of the one Claude Code has just deleted is a new file, not damage of the
+# old one (Codex on PR 578). A file system without generations leaves the checkpoint without one: device and inode
+# decide, as before. It costs every checkpoint one key; a test keeps the worst agent's state under MAX_STATE_BYTES.
+TRANSCRIPT_GENERATION_KEY = "generation"
+# _IOR('v', 1, long) in the generic Linux ioctl layout (x86_64, arm64: 0x80087601), which agents run on. ext4, XFS and
+# btrfs write a native 32-bit value; tmpfs and overlayfs answer ENOTTY, and the probe then gives no generation.
+FS_IOC_GETVERSION = (2 << 30) | (struct.calcsize("l") << 16) | (ord("v") << 8) | 1
+# Generations live beside the state file, in "<state>-generations.json" ({path: [inode, generation, offset, ordinal]}),
+# never in it. An entry counts only for a checkpoint with that inode, offset and ordinal: one left behind by a crash
+# between the two writes, or by an older watcher that moved the state on, is no longer that checkpoint's (Codex):
+# the state keeps the form every released watcher reads, so a rollback or a kit downgrade that brings an older
+# watcher back (Novsky restores ~/bin, not ~/logs) still reads it, and the state does not grow toward its limit.
+GENERATIONS_SUFFIX = "-generations.json"
 INCIDENT_KEYS = frozenset(
     {
         "event_uuid",
@@ -1038,12 +1054,14 @@ def _validate_state(state: object) -> dict:
     for relative, metadata in transcripts.items():
         if not _valid_relative_transcript(relative):
             raise StateError("invalid transcript identity")
-        if not isinstance(metadata, dict) or set(metadata) != TRANSCRIPT_METADATA_KEYS:
+        if not isinstance(metadata, dict) or set(metadata) - {TRANSCRIPT_GENERATION_KEY} != TRANSCRIPT_METADATA_KEYS:
             raise StateError("invalid transcript metadata")
-        for field in TRANSCRIPT_METADATA_KEYS:
+        for field in metadata:
             value = metadata.get(field)
             if not _nonnegative_int(value):
                 raise StateError("invalid transcript metadata")
+        if metadata.get(TRANSCRIPT_GENERATION_KEY, 0) >= 1 << 32:
+            raise StateError("invalid transcript metadata")
 
     for field in ("handled_event_uuids", "handled_reset_keys"):
         values = state.get(field)
@@ -1126,15 +1144,74 @@ def load_state(path: Path) -> dict:
         raise
     except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as error:
         raise StateError("state is corrupt") from error
-    return _validate_state(state)
+    if isinstance(state, dict) and isinstance(state.get("transcripts"), dict):
+        for metadata in state["transcripts"].values():
+            # A generation is never part of the state file: one found there is not this watcher's.
+            if isinstance(metadata, dict) and TRANSCRIPT_GENERATION_KEY in metadata:
+                raise StateError("invalid transcript metadata")
+    state = _validate_state(state)
+    for relative, (inode, generation, offset, ordinal) in _read_generations(path, file_stat.st_uid).items():
+        metadata = state["transcripts"].get(relative)
+        if metadata is not None and (metadata["inode"], metadata["offset"], metadata["ordinal"]) == (inode, offset, ordinal):
+            metadata[TRANSCRIPT_GENERATION_KEY] = generation
+    return state
+
+
+def _generations_path(path: Path) -> Path:
+    return path.with_name(path.stem + GENERATIONS_SUFFIX)
+
+
+def _read_generations(path: Path, owner: int) -> dict[str, tuple[int, int, int, int]]:
+    """The generations beside a state file owned by `owner`. Best effort: any trouble means none are known."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        descriptor = os.open(_generations_path(path), flags)
+    except OSError:
+        return {}
+    try:
+        opened = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(opened.st_mode) or stat.S_IMODE(opened.st_mode) != 0o600
+            or opened.st_uid != owner or opened.st_size > MAX_STATE_BYTES
+        ):
+            return {}
+        chunks, remaining = [], MAX_STATE_BYTES + 1
+        while remaining:
+            chunk = os.read(descriptor, remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        if not remaining:
+            return {}
+        payload = json.loads(b"".join(chunks).decode("utf-8"), object_pairs_hook=_reject_duplicate_keys)
+    except Exception:  # noqa: BLE001 - nothing in this optional file may fail a tick
+        return {}
+    finally:
+        os.close(descriptor)
+    if not isinstance(payload, dict):
+        return {}
+    entries = {}
+    for relative, entry in payload.items():
+        if not (
+            isinstance(relative, str) and isinstance(entry, list) and len(entry) == 4
+            and all(_nonnegative_int(value) for value in entry) and entry[1] < 1 << 32
+        ):
+            return {}  # one entry that is not ours makes the whole file untrusted
+        entries[relative] = tuple(entry)
+    return entries
 
 
 def _encoded_state(state: dict) -> bytes:
     validated = _validate_state(state)
+    on_disk = {**validated, "transcripts": {
+        relative: {field: metadata[field] for field in TRANSCRIPT_METADATA_KEYS}
+        for relative, metadata in validated["transcripts"].items()
+    }}
     try:
         payload = (
             json.dumps(
-                validated,
+                on_disk,
                 ensure_ascii=False,
                 separators=(",", ":"),
                 sort_keys=True,
@@ -1150,9 +1227,23 @@ def _encoded_state(state: dict) -> bytes:
 
 
 def atomic_write_state(path: Path, state: dict) -> None:
-    """Atomically replace state from a same-directory private temporary file."""
+    """Atomically replace state from a same-directory private temporary file, then the generations beside it."""
     path = Path(path)
-    payload = _encoded_state(state)
+    _replace_private_file(path, _encoded_state(state))
+    generations = {
+        relative: [metadata["inode"], metadata[TRANSCRIPT_GENERATION_KEY], metadata["offset"], metadata["ordinal"]]
+        for relative, metadata in state["transcripts"].items() if TRANSCRIPT_GENERATION_KEY in metadata
+    }
+    payload = (json.dumps(generations, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+               + "\n").encode("utf-8")
+    try:
+        if len(payload) <= MAX_STATE_BYTES:
+            _replace_private_file(_generations_path(path), payload)
+    except (StateError, OSError):
+        pass  # without them the next scans know no generations, as before generations: never a failed tick
+
+
+def _replace_private_file(path: Path, payload: bytes) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary_name = tempfile.mkstemp(
@@ -1226,9 +1317,25 @@ def _baseline_transcript(
             "device": opened_stat.st_dev,
             "inode": opened_stat.st_ino,
             "ordinal": 0,
+            **_generation_field(descriptor),
         }
     finally:
         os.close(descriptor)
+
+
+def _file_generation(descriptor: int) -> int | None:
+    if platform.machine().lower().startswith(("ppc", "powerpc", "mips", "sparc", "alpha")):
+        return None  # another ioctl layout: FS_IOC_GETVERSION is not this number there
+    try:
+        reply = fcntl.ioctl(descriptor, FS_IOC_GETVERSION, bytes(struct.calcsize("l")))
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+    return struct.unpack("=I", reply[:4])[0]
+
+
+def _generation_field(descriptor: int) -> dict[str, int]:
+    generation = _file_generation(descriptor)
+    return {} if generation is None else {TRANSCRIPT_GENERATION_KEY: generation}
 
 
 def initialize_state(projects_dir: Path, state_path: Path) -> int:
@@ -1425,17 +1532,8 @@ def _scan_transcript(
     transcript: Path,
     expected_stat: os.stat_result,
     metadata: dict,
-) -> tuple[dict, list[dict]]:
-    if (
-        expected_stat.st_dev != metadata["device"]
-        or expected_stat.st_ino != metadata["inode"]
-    ):
-        # Another file under the name: Claude Code deletes a transcript idle for 30 days and a company worker starts
-        # the same session id again (Менни, 29.11.2026). It is read from its start; the ordinal goes on.
-        metadata = {**metadata, "offset": 0}
-    offset = metadata["offset"]
-    if expected_stat.st_size < offset:
-        raise StateError("transcript was truncated")
+) -> tuple[dict, list[dict], bool]:
+    """The checkpoint after the new complete rows, the rows, and whether another file took the name."""
     flags = os.O_RDONLY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
@@ -1449,18 +1547,45 @@ def _scan_transcript(
             not stat.S_ISREG(opened_stat.st_mode)
             or opened_stat.st_dev != expected_stat.st_dev
             or opened_stat.st_ino != expected_stat.st_ino
-            or opened_stat.st_size < offset
         ):
             raise StateError("transcript changed while opening")
-        if offset and _read_range(descriptor, offset - 1, 1) != b"\n":
-            raise StateError("transcript checkpoint is not a row boundary")
+        generation = _file_generation(descriptor)
+        known = metadata.get(TRANSCRIPT_GENERATION_KEY)
+        same_inode = (opened_stat.st_dev, opened_stat.st_ino) == (metadata["device"], metadata["inode"])
+        if generation is None and same_inode:
+            # A probe that fails keeps the generation the checkpoint had: dropped, the next reading would be taken
+            # for a checkpoint from before generations and a replacement skipped (Codex on PR 579).
+            generation = known
+        replaced = not same_inode or (generation is not None and known is not None and generation != known)
+        offset = 0 if replaced else metadata["offset"]
+        damage = None
+        if opened_stat.st_size < offset:
+            damage = "transcript was truncated"
+        elif offset and _read_range(descriptor, offset - 1, 1) != b"\n":
+            damage = "transcript checkpoint is not a row boundary"
+        if damage is not None and known is None and generation is not None:
+            # A checkpoint from before generations cannot tell damage from a new file on the reused inode number.
+            # Claude Code only appends to a transcript, so it is read as a new file, once (Codex on PR 578).
+            replaced, offset, damage = True, 0, None
+        if damage is not None:
+            # The same file shorter than its checkpoint, or without a row boundary at it: stop, don't guess.
+            raise StateError(damage)
+        if replaced:
+            # Another file under the name: Claude Code deletes a transcript idle for 30 days and a company worker
+            # starts the same session id again (Менни, 29.11.2026), maybe on the freed inode number. It is read from
+            # its start; the ordinal goes on.
+            metadata = {**metadata, "offset": 0}
+        identity = {
+            "device": opened_stat.st_dev,
+            "inode": opened_stat.st_ino,
+            **({} if generation is None else {TRANSCRIPT_GENERATION_KEY: generation}),
+        }
         if opened_stat.st_size == offset:
             return {
                 "offset": offset,
-                "device": opened_stat.st_dev,
-                "inode": opened_stat.st_ino,
+                **identity,
                 "ordinal": metadata["ordinal"],
-            }, []
+            }, [], replaced
 
         context_start = max(0, offset - MAX_CONTEXT_BYTES)
         new_payload = _read_range(
@@ -1529,11 +1654,10 @@ def _scan_transcript(
             raise StateError("transcript changed while reading")
         next_metadata = {
             "offset": offset + len(complete_new),
-            "device": opened_stat.st_dev,
-            "inode": opened_stat.st_ino,
+            **identity,
             "ordinal": metadata["ordinal"] + len(new_events),
         }
-        return next_metadata, context_events + new_events
+        return next_metadata, context_events + new_events, replaced
     finally:
         os.close(descriptor)
 
@@ -1568,8 +1692,9 @@ def scan_incremental(projects_dir: Path, state: dict) -> tuple[dict, list[dict]]
         and not incident["resolved"]
         and incident["transcript"] not in discovered
     ):
-        if not incident["expired"]:
-            # A live incident's history vanishing is not normal: stop, don't guess.
+        if not incident["expired"] and _now_ms() < incident_expires_at(incident):
+            # A live incident's history vanishing is not normal: stop, don't guess. Past its deadline it is retried
+            # no more, even if no tick could mark it expired while this scan failed (Codex on PR 578).
             raise StateError("unresolved incident transcript is unavailable")
         # An expired incident is never retried again. Claude Code deletes
         # transcripts untouched for 30 days, and keeping the incident then failed
@@ -1592,7 +1717,7 @@ def scan_incremental(projects_dir: Path, state: dict) -> tuple[dict, list[dict]]
                 "inode": transcript_stat.st_ino,
                 "ordinal": 0,
             }
-        next_metadata, events = _scan_transcript(
+        next_metadata, events, replaced = _scan_transcript(
             transcript,
             transcript_stat,
             metadata,
@@ -1601,7 +1726,7 @@ def scan_incremental(projects_dir: Path, state: dict) -> tuple[dict, list[dict]]
             incident is not None
             and not incident["resolved"]
             and incident["transcript"] == relative
-            and (next_metadata["device"], next_metadata["inode"]) != (metadata["device"], metadata["inode"])
+            and replaced
         ):
             # Its queue was counted in the replaced file: the new file's dequeue would settle another's request.
             incident["unknown_queue_operation"] = True
@@ -2102,6 +2227,7 @@ def _start_incident_if_new(
     transcript: str,
     event: dict,
     events_by_uuid: dict[str, dict],
+    now_ms: int | None = None,
 ) -> bool:
     classified = classify_limit(event, events_by_uuid)
     if classified is None:
@@ -2118,7 +2244,12 @@ def _start_incident_if_new(
         and _reset_key_is_handled(state["handled_reset_keys"], reset_key)
     ):
         return False
-    state["incident"] = _new_incident(classified, transcript)
+    incident = _new_incident(classified, transcript)
+    if now_ms is not None and now_ms >= incident_expires_at(incident):
+        # A limit past its window (a transcript read again from its start) opens nothing and claims no reset key a
+        # fresh limit may need (Codex on PR 578).
+        return False
+    state["incident"] = incident
     state["handled_event_uuids"].append(event_uuid)
     if reset_key is not None:
         state["handled_reset_keys"].append(reset_key)
@@ -2199,6 +2330,7 @@ def _apply_batch_in_place(
                 transcript,
                 event,
                 events_by_uuid,
+                now_ms,
             )
             continue
         if incident is None:
@@ -2207,6 +2339,7 @@ def _apply_batch_in_place(
                 transcript,
                 event,
                 events_by_uuid,
+                now_ms,
             )
             continue
 
@@ -2756,7 +2889,8 @@ def refused_request(state: dict, now_ms: int) -> str | None:
     restart would drop the started head and ask the person to resend.
     """
     incident = state["incident"]
-    if incident is None or incident["resolved"] or incident["expired"]:
+    if incident is None or incident["resolved"] or incident["expired"] or now_ms >= incident_expires_at(incident):
+        # Past its deadline nothing is offered again, even before a tick has marked it expired (Codex on PR 578).
         return None
     # No reset read: the limit holds LIMIT_HOLD_MS after the error, as limit_until says.
     due = incident["reset_epoch_ms"]
@@ -3744,7 +3878,7 @@ def tick(mode: str) -> int:
 
         # On the ledger the receiver owns the head; see ledger_decision.
         ledger = durable_scheduler_owns_recovery(messages_db)
-        refused = None if ledger else refused_request(state, now_ms)
+        refused = None if ledger else refused_request(state, _now_ms())  # the quota lookup may have crossed the deadline
         if refused is not None and _restart_hold_status(agent_root) is None:
             # Reserved before the queue changes: a crash may skip the replay,
             # never repeat it over the request's new turn.
