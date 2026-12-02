@@ -98,8 +98,21 @@ const HELD_UNAVAILABLE: Record<string, string> = {
 // Every file reaches a company chat (owner, 18.10.2026); only a message that is no file and no text is refused.
 const CORPORATE_FILE_INSPECTION_DISABLED =
   '⚠️ Такий тип повідомлення я не відкриваю. Напиши текстом або надішли файлом.'
-const CORPORATE_VOICE_UNRECOGNIZED = 'Не розчув запис. Надішли голосове ще раз або напиши запит текстом — і я відповім.'
-const CORPORATE_VOICE_UNRECOGNIZED_FEMININE = 'Не розчула запис. Надішли голосове ще раз або напиши запит текстом — і я відповім.'
+// In the owner's notice language (Volchenko, 28.11.2026: a Russian-speaking admin got it in Ukrainian), in the agent's gender.
+const CORPORATE_VOICE_UNRECOGNIZED: Record<string, readonly [masculine: string, feminine: string]> = {
+  uk: ['Не розчув запис. Надішли голосове ще раз або напиши запит текстом — і я відповім.',
+    'Не розчула запис. Надішли голосове ще раз або напиши запит текстом — і я відповім.'],
+  ru: ['Не расслышал запись. Пришли голосовое ещё раз или напиши запрос текстом — и я отвечу.',
+    'Не расслышала запись. Пришли голосовое ещё раз или напиши запрос текстом — и я отвечу.'],
+  pl: ['Nie dosłyszałem nagrania. Wyślij głosówkę jeszcze raz albo napisz prośbę tekstem — a odpowiem.',
+    'Nie dosłyszałam nagrania. Wyślij głosówkę jeszcze raz albo napisz prośbę tekstem — a odpowiem.'],
+  en: ["I couldn't make out the recording. Send the voice message again or type your request, and I'll answer.",
+    "I couldn't make out the recording. Send the voice message again or type your request, and I'll answer."],
+}
+function corporateVoiceUnrecognized(): string {
+  const [masculine, feminine] = CORPORATE_VOICE_UNRECOGNIZED[ownerNoticeLocale()] ?? CORPORATE_VOICE_UNRECOGNIZED.uk!
+  return agentFeminine() ? feminine : masculine
+}
 const CORPORATE_FILE_TOO_LARGE =
   '⚠️ Файл більший за 20 МБ — Telegram не передає такі файли ботам. Надішли коротший запис, частину файлу або текст.'
 // Files a company job could not take are named in its text, with the reason when it is known, so the worker
@@ -9699,8 +9712,7 @@ async function routeInbound(
       if (!transcript) {
         // Addressed: the author hears it and the refusal is recorded (parity G12); group
         // chatter that never asked the bot hears nothing (message kinds).
-        if (addressesBot(ctx, loadAccess())) await refuse('transcription_failed',
-          agentFeminine() ? CORPORATE_VOICE_UNRECOGNIZED_FEMININE : CORPORATE_VOICE_UNRECOGNIZED)
+        if (addressesBot(ctx, loadAccess())) await refuse('transcription_failed', corporateVoiceUnrecognized())
         return
       }
       // A forwarded recording is someone else's voice: its author comes first.

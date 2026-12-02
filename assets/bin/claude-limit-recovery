@@ -1426,14 +1426,16 @@ def _scan_transcript(
     expected_stat: os.stat_result,
     metadata: dict,
 ) -> tuple[dict, list[dict]]:
-    offset = metadata["offset"]
-    if expected_stat.st_size < offset:
-        raise StateError("transcript was truncated")
     if (
         expected_stat.st_dev != metadata["device"]
         or expected_stat.st_ino != metadata["inode"]
     ):
-        raise StateError("transcript identity changed")
+        # Another file under the name: Claude Code deletes a transcript idle for 30 days and a company worker starts
+        # the same session id again (Менни, 29.11.2026). It is read from its start; the ordinal goes on.
+        metadata = {**metadata, "offset": 0}
+    offset = metadata["offset"]
+    if expected_stat.st_size < offset:
+        raise StateError("transcript was truncated")
     flags = os.O_RDONLY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
@@ -1576,10 +1578,8 @@ def scan_incremental(projects_dir: Path, state: dict) -> tuple[dict, list[dict]]
     missing = set(current["transcripts"]) - set(discovered)
     for relative in sorted(missing):
         _confirm_checkpoint_absent(projects_dir, relative)
-    # Keep unreferenced missing checkpoints as immutable tombstones. Existing
-    # offsets/dedupe/incident state are not reset, and a reappearing file must
-    # still pass the original inode, offset and JSONL checks below. Legacy
-    # checkpoints have no age field, so this is not an age-based exemption.
+        # A kept checkpoint took a later file under that name for the old one damaged, and grew the state to its limit.
+        del current["transcripts"][relative]
 
     batches: list[dict] = []
     for relative in sorted(discovered):
@@ -1597,6 +1597,14 @@ def scan_incremental(projects_dir: Path, state: dict) -> tuple[dict, list[dict]]
             transcript_stat,
             metadata,
         )
+        if (
+            incident is not None
+            and not incident["resolved"]
+            and incident["transcript"] == relative
+            and (next_metadata["device"], next_metadata["inode"]) != (metadata["device"], metadata["inode"])
+        ):
+            # Its queue was counted in the replaced file: the new file's dequeue would settle another's request.
+            incident["unknown_queue_operation"] = True
         current["transcripts"][relative] = next_metadata
         if any(event["is_new"] for event in events):
             batches.append({"transcript": relative, "events": events})
@@ -2326,7 +2334,8 @@ def recovery_confirmed(state: dict, db: Path) -> bool:
     except (StateError, TypeError, ValueError):
         return False
     incident = current["incident"]
-    if incident is None:
+    # An expired incident is final: resolving it too would fail state validation on every tick.
+    if incident is None or incident["expired"]:
         return False
     for chat_id, reply_epoch_ms in sorted(incident["reply_evidence"].items()):
         if native_outbound_after(db, chat_id, reply_epoch_ms):
@@ -3356,6 +3365,7 @@ def _refresh_transcripts(agent_root: Path, state: dict, now_ms: int) -> dict:
     if (
         incident is not None
         and not incident["resolved"]
+        and not incident["expired"]  # resolved and expired at once fails validation on every tick (Codex, PR 578)
         and incident["limit_origin"] == {"chat_id": None, "message_id": None}
         and _account_success_at(batches) > incident["event_epoch_ms"]
     ):
