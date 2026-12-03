@@ -28,10 +28,22 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "02ad3574a5465bdc6221dd37ec4171d54f3bfd92fe6e8bfb8e08111002cecc28"
+    "e92184e2d2e155c75c72d4fc25dc5c4bfa22bbf7abe48d77a2e06823c5ea8547"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # The golden before handle ambiguous legacy confirmations when upgrading.
+        "1c88ce0b3f1479e189528fa6cf97814834ab44d3c4cacf7fac50877a49d3cba8",
+        # The golden before recover a confirmation after a lost send receipt.
+        "1f3d235a6129353260616cdea7265a075936c156b4a750046373615c99ac2d00",
+        # The golden before separate legacy button presses from reactions.
+        "b03e965ad28aaaa42d3050bf4197f97f585f1ade078083243c67cd476da0b9f3",
+        # The golden before thread-bound confirmation receipts.
+        "cd564e5056967c33517bc9e6dbc811b5c6bb9c379d3f80f056063adcd301677d",
+        # bc310d612010 Натиск «✅» власника — окремий запит confirm_press: будить агента, але
+        "538551278859e29b6c986afe4452e1683127911f00c71fa544ad5cffafa5573f",
+        # 6c596bad8a26 Merge pull request #577 from kgnvsk/fix/voice-unrecognized-owner-langu
+        "02ad3574a5465bdc6221dd37ec4171d54f3bfd92fe6e8bfb8e08111002cecc28",
         # af679a958a6b Merge pull request #576 from kgnvsk/fix/receiver-agent-gender-20261201
         "38f394e526b239094c74994be049c33efa0f880a5f005e3d14213cc94d57c197",
         # a28dab2ef18a Агентка говорить про себе в жіночому роді (AGENT_GENDER=female)

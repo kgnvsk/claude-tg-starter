@@ -2,13 +2,14 @@
 """Shared receipts for messages sent by tools, never proof that the human typed a message."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import sqlite3
 import time
 from zoneinfo import ZoneInfo
 
@@ -169,3 +170,84 @@ def bridge_settled(folder: Path) -> bool:
         except OSError:
             return False  # the log is there but unreadable: the fresh start may be in it
     return bool(starts) and time.time() - max((int(run), int(at)) for run, at in starts)[1] >= SETTLE
+
+
+# The bridge's whatsmeow store pairs a person's two WhatsApp addresses: table whatsmeow_lid_map (lid, pn), bare user parts
+# (store/sqlstore/upgrades/08-lid-mapping.sql at the whatsmeow the bridge's go.mod pins; a test holds that pin).
+PAIRED = {'s.whatsapp.net': ('pn', 'lid', 'lid'), 'lid': ('lid', 'pn', 's.whatsapp.net')}
+
+
+class PairUnknown(Exception):
+    """The bridge's store cannot say whether this address has another one: it cannot be read (busy, damaged, a schema
+    without the pairs) or names more than one pair. Restrictions then hold and what depends on the pair waits."""
+
+
+def wa_aliases(folder: Path, jid: str) -> list[str]:
+    """Paired archive addresses for reading and restrictions only. They never identify an outbound recipient."""
+    user, _, server = str(jid).partition('@')
+    if server not in PAIRED:
+        return [jid]
+    known, other, where = PAIRED[server]
+    store = Path(folder) / 'session.db'
+    try:
+        store.stat()
+    except FileNotFoundError:
+        return [jid]
+    except OSError as error:
+        raise PairUnknown(str(error)) from None
+    try:
+        with closing(sqlite3.connect(store.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as db:
+            # One statement, one snapshot: every pair with this address and every pair of the address it names.
+            pairs = set(db.execute(f'SELECT lid, pn FROM whatsmeow_lid_map WHERE {known}=? OR {other} IN '
+                                   f'(SELECT {other} FROM whatsmeow_lid_map WHERE {known}=?)', (user, user)).fetchall())
+    except sqlite3.Error as error:
+        raise PairUnknown(f'{type(error).__name__}: {error}') from None
+    if len(pairs) > 1 or any(not lid or not pn for lid, pn in pairs):
+        raise PairUnknown(f'{len(pairs)} pairs for one address' if len(pairs) > 1 else 'an empty pair')
+    if not pairs:
+        return [jid]
+    lid, pn = pairs.pop()
+    return [jid, f'{lid if where == "lid" else pn}@{where}']
+
+
+def wa_restriction_keys(folder: Path, jid: str, plain: str = "", *, names=None) -> set[str]:
+    """Current addresses and archive names that may restrict this destination."""
+    peers = wa_aliases(folder, jid)
+    if names is not None:
+        labels = [names.get(peer) for peer in peers]
+    else:
+        try:
+            with closing(sqlite3.connect((folder / "archive.db").resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+                labels = [name for name, in db.execute(
+                    f"SELECT name FROM chats WHERE jid IN ({','.join('?' * len(peers))})", peers)]
+        except sqlite3.Error as error:
+            raise PairUnknown(str(error)) from None
+    return {value.strip().casefold() for value in [*peers, plain, *labels] if value}
+
+
+def matches_ask_first(keys: set[str], listed: set[str]) -> bool:
+    parts = {item[1:].strip() for item in listed if item.startswith("~") and item[1:].strip()}
+    return bool(keys & listed) or any(part in key for part in parts for key in keys)
+
+
+def wa_read_matches(folder: Path, names: dict, query: str, blocked: set) -> list:
+    """Group search results by a bridge mapping, retaining each actual archive chat as a separate result."""
+    query = query.strip()
+    digits = re.sub(r"[\s()+-]", "", query)
+    address = f"{digits}@s.whatsapp.net" if digits.isdigit() else query
+    requested = wa_aliases(folder, address)
+    exact = [jid for jid, name in names.items()
+             if jid in requested or (name and name.strip().casefold() == query.casefold())]
+    candidates = exact or [jid for jid, name in names.items()
+                           if query and not digits.isdigit() and name and query.casefold() in name.casefold()]
+    groups = []
+    visited = set()
+    for jid in candidates:
+        if jid in visited:
+            continue
+        peers = wa_aliases(folder, jid)
+        visited.update(peers)
+        keys = {value.strip().casefold() for peer in peers for value in (peer, names.get(peer)) if value}
+        if not blocked.intersection(keys):
+            groups.append([peer for peer in peers if peer in names])
+    return groups

@@ -1028,17 +1028,23 @@ _LATER_NOTICES = {
         "it is. For what the person needs: look at the ways to connect you have (your skill or program that connects "
         "this service, the connection's state), and either connect it yourself or give one exact step — the link or "
         "command you just got, and what happens after it. Then send the reply again."),
+    # Арти, 02.12.2026: told the messages would come again and to close them with a line, the model started a helper
+    # for them in the turn of the earlier message; now it answers them, and starts their work, in their own turn.
     "answer.lock": (
         "Ответ не отправлен: пока ты его готовил, от этого же человека в этот чат пришло новое (ниже целиком, по "
-        "порядку). Прочитай, учти и отправь ответ заново. Эти сообщения придут тебе ещё раз отдельным запросом; если "
-        "новый ответ их уже покрывает, закрой тот запрос одной короткой строкой.",
+        "порядку). Эти сообщения придут тебе отдельным запросом после этого хода, и ответишь на них там. Здесь на них "
+        "не отвечай и не начинай для них работу (ни помощников, ни фоновых задач). Если они меняют или отменяют то, что "
+        "ты собирался отправить на текущий запрос, исправь ответ; иначе отправь его как есть.",
         "Odpowiedź nie została wysłana: kiedy ją przygotowywałeś, od tej samej osoby przyszło na ten czat coś nowego "
-        "(poniżej w całości, po kolei). Przeczytaj, uwzględnij i wyślij odpowiedź od nowa. Te wiadomości przyjdą do "
-        "ciebie jeszcze raz jako osobna prośba; jeśli nowa odpowiedź już je obejmuje, zamknij tamtą prośbę jednym krótkim "
-        "wierszem.",
+        "(poniżej w całości, po kolei). Te wiadomości przyjdą do ciebie jako osobna prośba po tej turze i tam na nie "
+        "odpowiesz. Tutaj na nie nie odpowiadaj i nie zaczynaj dla nich pracy (żadnych pomocników ani zadań w tle). "
+        "Jeśli zmieniają lub odwołują to, co zamierzałeś wysłać na bieżącą prośbę, popraw odpowiedź; w przeciwnym razie "
+        "wyślij ją bez zmian.",
         "The reply was not sent: while you were preparing it, the same person sent something new to this chat (below, "
-        "whole, in order). Read it, take it into account and send the reply anew. These messages will come to you again "
-        "as a separate request; if the new reply already covers them, close that request with one short line."),
+        "whole, in order). These messages come to you as a request of their own after this turn, and you answer them "
+        "there. Do not answer them here and start no work for them now (no helpers, no background tasks). If they "
+        "change or cancel what you were about to send for the current request, correct the reply; otherwise send it as "
+        "it is."),
     "answer.who.owner": ("владелец", "właściciel", "the owner"),
     "answer.who.other": ("другой человек в этом чате, не владелец", "inna osoba w tym czacie, nie właściciel",
                          "another person in this chat, not the owner"),

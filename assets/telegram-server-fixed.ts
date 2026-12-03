@@ -1126,7 +1126,8 @@ function inboundBurstWaitMs(row: PendingInboundRow, now: number): number {
   let meta: Record<string, string> | undefined
   try { meta = (JSON.parse(row.payload) as InboundNotification).params?.meta }
   catch { return 0 }
-  if (!meta || meta.sender_chat_id) return 0
+  // A press of the confirm button folds with nothing (coalesceInboundBurst), so it has no neighbour to wait for.
+  if (!meta || meta.sender_chat_id || meta.kind === 'confirm_press') return 0
   const waited = now - row.created_at
   if (!String(meta.chat_id ?? '').startsWith('-') && ['voice', 'audio'].includes(meta.transcribed_from ?? '')) {
     if (waited >= INBOUND_VOICE_MAX_WAIT_MS) return 0
@@ -1159,8 +1160,10 @@ function coalesceInboundBurst(row: PendingInboundRow): PendingInboundRow {
   catch { return row }
   if (head.method !== 'notifications/claude/channel') return row
   const meta = head.params?.meta
-  // Anonymous admins and channels post under one shared sender: never folded.
-  if (!meta || meta.delivery_id !== row.delivery_id || meta.recovery_attempt || meta.sender_chat_id) return row
+  // Anonymous admins and channels post under one shared sender: never folded. A press of the confirm button is an
+  // answer to one question, not words: it takes no message of the owner into its turn (Codex, 03.12.2026).
+  if (!meta || meta.delivery_id !== row.delivery_id || meta.recovery_attempt || meta.sender_chat_id
+    || meta.kind === 'confirm_press') return row
   // Once offered, a request owns its original payload. Recovery and later
   // messages must remain separate obligations even when the author is the same.
   const obligation = MSG_DB.query(`SELECT state FROM delivery_results WHERE delivery_id = ?`).get(row.delivery_id) as { state: string } | null
@@ -1228,6 +1231,9 @@ function coalesceInboundBurst(row: PendingInboundRow): PendingInboundRow {
     // not split this person's burst (an owner's private message between a group
     // mention and its photo had answered the person twice).
     if (nextMeta.chat_id !== meta.chat_id || nextMeta.thread_id !== meta.thread_id) continue
+    // A press of the confirm button keeps its own turn, and what was written after it waits behind it: folded into
+    // the owner's earlier message it lost its identity and its question (Codex, 03.12.2026).
+    if (nextMeta.kind === 'confirm_press') break
     // One person, one chat, one topic: a group must never merge two people, and
     // a reply that names a different message keeps its own turn.
     if (nextMeta.user_id !== meta.user_id || nextMeta.conversation_key !== meta.conversation_key) break
@@ -1381,6 +1387,18 @@ const reactionInsert = MSG_DB.prepare(
   `INSERT INTO reactions (chat_id,message_id,user_id,username,emoji,action,ts)
    VALUES (?,?,?,?,?,?,?)`,
 )
+// Each confirm button the reply tool issues, by the token in its callback data (Codex, 03.12.2026: Telegram lets a
+// callback name any message of the chat, so a press counts only under the button issued for that message, and a
+// second press of it is known by this row across restarts). message_id is filled once Telegram accepted the message.
+MSG_DB.run(`CREATE TABLE IF NOT EXISTS confirm_buttons (
+  token TEXT PRIMARY KEY, chat_id TEXT NOT NULL, message_id INTEGER, issued_at INTEGER NOT NULL, pressed_at INTEGER
+)`)
+// Older receivers stored button presses and ordinary reactions in the same rows. Only rows already present on
+// upgrade are ambiguous. A restart must not turn a later ordinary emoji into an old unverified press.
+MSG_DB.query(`INSERT OR IGNORE INTO delivery_runtime (key, value, updated_at)
+  SELECT 'legacy_confirm_reaction_cutoff', COALESCE(MAX(id), 0), ? FROM reactions`).run(Date.now())
+const legacyConfirmReactionCutoff = Number((MSG_DB.query(
+  "SELECT value FROM delivery_runtime WHERE key = 'legacy_confirm_reaction_cutoff'").get() as { value: string }).value)
 function logReaction(r: {
   chat_id: string
   message_id: number
@@ -6746,7 +6764,10 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
           },
           confirm_button: {
             type: 'boolean',
-            description: 'Set true to add one inline «yes» button under the message, worded in the owner\'s notice language («✅ Так», «✅ Да», «✅ Tak» or «✅ Yes»). A press is recorded as that person\'s ✅ reaction on the message and reaches the session that sent the message with that session\'s next incoming message; in a group only the owner\'s press counts. Ignored when the reply carries files.',
+            // Under the receiver the owner's press in his private chat is a request of its own (queueConfirmPress).
+            description: DELIVERY_AUTHORITY === 'receiver' && process.env.TG_TRANSPORT !== 'daemon'
+              ? 'Set true to add one inline «yes» button under the message, worded in the owner\'s notice language («✅ Так», «✅ Да», «✅ Tak» or «✅ Yes»). A press is recorded as that person\'s ✅ reaction on the message. The owner\'s press in the owner\'s private chat comes to you as a request of its own with the message\'s text, after the turn running at that moment ends; any other person\'s press, and in a group (where only the owner\'s press counts) the owner\'s too, reaches the session that sent the message with that session\'s next incoming message. A press is a «yes» to the message, not the owner\'s own words: it never authorises a lasting rule, access or settings, a backup or a message sent as the owner. Ignored when the reply carries files.'
+              : 'Set true to add one inline «yes» button under the message, worded in the owner\'s notice language («✅ Так», «✅ Да», «✅ Tak» or «✅ Yes»). A press is recorded as that person\'s ✅ reaction on the message and reaches the session that sent the message with that session\'s next incoming message; in a group only the owner\'s press counts. Ignored when the reply carries files.',
           },
           format: {
             type: 'string',
@@ -7328,6 +7349,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         // Owner, 10.11.2026: a one-tap «да» under a question, so the answer cannot get lost among voice messages.
         // Text only: with files the reply ends on a file or travels as its caption.
         const confirmButton = args.confirm_button === true && !files.length
+        const confirmToken = confirmButton ? randomBytes(8).toString('hex') : null
         // Default to markdownv2 + always-on tg-escape (2026-06-23): forces hard
         // rendering of *bold*/_italic_/`code` even when the model forgets to set
         // `format`. Mirrors n8n's "parse_mode ON by default" behaviour but adds
@@ -7417,6 +7439,12 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
           }
         }
 
+        if (confirmToken) {
+          // Saved before the send: a press of a button that left can always be checked against it.
+          MSG_DB.query(`DELETE FROM confirm_buttons WHERE issued_at < ? AND token NOT LIKE 'legacy:%'`).run(Date.now() - 60 * 86_400_000)
+          MSG_DB.query(`INSERT INTO confirm_buttons (token, chat_id, issued_at) VALUES (?, ?, ?)`)
+            .run(confirmToken, chat_id, Date.now())
+        }
         let rejectedFile = false
         let sentFiles = 0
         try {
@@ -7429,8 +7457,8 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
               ...topicParams,
               ...(shouldReplyTo ? { reply_parameters: { message_id: reply_to! } } : {}),
               // Under the last part, and on every retry of it: the Markdown fallbacks below resend the same message.
-              ...(confirmButton && i === chunks.length - 1
-                ? { reply_markup: new InlineKeyboard().text(confirmButtonWords()[0], 'ask:yes') } : {}),
+              ...(confirmToken && i === chunks.length - 1
+                ? { reply_markup: new InlineKeyboard().text(confirmButtonWords()[0], `ask:yes:${confirmToken}`) } : {}),
             }
             // Pre-escape for MarkdownV2 (2026-06-23): always run through tg-escape
             // before send so reserved chars are escaped even when the model wrote
@@ -7470,6 +7498,14 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
             // Receipt validation/storage is outside every Markdown retry catch:
             // an acknowledged chunk can never be resent to repair its history.
             recordOutgoingReceipt(sent, chat_id, threadId, outText, undefined, sentIds, delivered)
+            if (confirmToken && i === chunks.length - 1) {
+              try {
+                MSG_DB.query(`UPDATE confirm_buttons SET message_id = ? WHERE token = ?`)
+                  .run((sent as { message_id: number }).message_id, confirmToken)
+              } catch (error) {
+                process.stderr.write(`telegram channel: confirm button not bound to its message: ${error}\n`)
+              }
+            }
           }
 
           // Files go as separate messages (Telegram doesn't mix text+file in one
@@ -7850,14 +7886,23 @@ function agentFeminine(): boolean {
 
 // The reply tool's confirm button in that language (owner, 10.11.2026): what it asks, what it shows once pressed,
 // and the answer to a press that could not be saved.
-const CONFIRM_BUTTON: Record<string, readonly [yes: string, accepted: string, unsaved: string]> = {
-  uk: ['✅ Так', '✅ Так · прийнято', 'Не записалося, натисни ще раз.'],
-  ru: ['✅ Да', '✅ Да · принято', 'Не записалось, нажми ещё раз.'],
-  pl: ['✅ Tak', '✅ Tak · przyjęto', 'Nie zapisało się, naciśnij jeszcze raz.'],
-  en: ['✅ Yes', '✅ Yes · accepted', 'Not saved, press again.'],
+type ConfirmButtonWords = readonly [yes: string, accepted: string, unsaved: string, reissue: string, checkOld: string]
+const CONFIRM_BUTTON: Record<string, ConfirmButtonWords> = {
+  uk: ['✅ Так', '✅ Так · прийнято', 'Не записалося, натисни ще раз.',
+    'Підтвердження не записано. Натисни ще раз. Якщо це повідомлення повториться, відповідай на початкове запитання: «Надішли нову кнопку».',
+    'Під цим запитанням вже є стара позначка ✅. Уточни результат у бота. Якщо підтвердження ще потрібне, попроси нову кнопку.'],
+  ru: ['✅ Да', '✅ Да · принято', 'Не записалось, нажми ещё раз.',
+    'Подтверждение не записано. Нажми ещё раз. Если сообщение повторится, ответь на исходный вопрос: «Пришли новую кнопку».',
+    'Под этим вопросом уже есть старая отметка ✅. Уточни результат у бота. Если подтверждение ещё нужно, попроси новую кнопку.'],
+  pl: ['✅ Tak', '✅ Tak · przyjęto', 'Nie zapisało się, naciśnij jeszcze raz.',
+    'Nie zapisano potwierdzenia. Naciśnij ponownie. Jeśli komunikat się powtórzy, odpowiedz na pierwotne pytanie: „Wyślij nowy przycisk”.',
+    'Pod tym pytaniem jest już wcześniejszy znak ✅. Zapytaj bota o wynik. Jeśli nadal potrzebujesz potwierdzenia, poproś o nowy przycisk.'],
+  en: ['✅ Yes', '✅ Yes · accepted', 'Not saved, press again.',
+    'The confirmation was not saved. Press again. If this message returns, reply to the original question with “Send a new button”.',
+    'There is already an older ✅ on this question. Ask the bot for the outcome. If confirmation is still needed, ask for a new button.'],
 }
 
-function confirmButtonWords(): readonly [yes: string, accepted: string, unsaved: string] {
+function confirmButtonWords(): ConfirmButtonWords {
   return CONFIRM_BUTTON[ownerNoticeLocale()] ?? CONFIRM_BUTTON.uk!
 }
 
@@ -8750,6 +8795,55 @@ function keepsCorporateActionCard(result: { ok: boolean; reason?: string }): boo
   return !result.ok && (result.reason === 'busy' || result.reason === 'retry')
 }
 
+// Under the receiver's authority the owner's ✅ under a question in his private chat is a request of its own,
+// «chat:question» (Арти 02.12.2026: «Нажми — начинаю», the press at 15:49 reached the agent with his next message at
+// 16:52). kind confirm_press: never his own words, so no check that lets his words change access, settings, rules, his
+// backup or send as him takes it, nor a turn that holds it; never folded with his messages (coalesceInboundBurst);
+// never shown by the reply lock (tg-answer-check). It waits in the queue like any request, so a turn running at the
+// press ends first. It is the whole note of the press: the question's text travels with it, so a session started
+// since the question still knows what was confirmed, and the kit's hook adds nothing to it. Guard and shadow keep the
+// passive row: their queue does not wait for a turn to end (Codex, 03.12.2026). Run inside the transaction that saves
+// the press.
+function queueConfirmPress(chat: string, messageId: number, username: string | undefined): void {
+  const deliveryId = `${chat}:${messageId}`
+  const question = MSG_DB.query(`SELECT text, thread_id FROM messages WHERE chat_id = ? AND direction = 'out' AND message_id = ?`)
+    .get(chat, messageId) as { text: string | null; thread_id: number | null } | null
+  if (!question?.text?.trim()) throw new Error('the outgoing question is not available yet')
+  const thread = question.thread_id
+  queueInboundDelivery(deliveryId, {
+    method: 'notifications/claude/channel',
+    params: {
+      content: `The owner pressed «✅» under your message ${messageId} in this chat: the owner's «yes» to the question in `
+        + 'it. Act on it now and tell the result here in one line. A press is not the owner\'s own words: a lasting rule, '
+        + 'access or settings, a backup or a message sent as the owner still need the owner\'s own request (or that '
+        + 'tool\'s confirmation card); this delivery_id authorises none of them.'
+        + `\n<confirmed-message chat_id="${chat}" message_id="${messageId}">\n${question.text}\n</confirmed-message>`,
+      meta: { chat_id: chat, delivery_id: deliveryId, message_id: String(messageId),
+        conversation_key: thread == null ? `user:${chat}` : `topic:${chat}:${thread}`,
+        ...(thread == null ? {} : { thread_id: String(thread) }),
+        user: username ?? chat, user_id: chat, ts: new Date().toISOString(), kind: 'confirm_press' },
+    },
+  })
+}
+
+// Telegram's own copy of the message, delivered with the callback, shows a button with exactly this callback data.
+function showsButton(message: unknown, data: string): boolean {
+  const rows = (message as { reply_markup?: { inline_keyboard?: unknown } } | undefined)?.reply_markup?.inline_keyboard
+  return Array.isArray(rows) && rows.some(row => Array.isArray(row)
+    && row.some(button => (button as { callback_data?: unknown } | null)?.callback_data === data))
+}
+
+// Whether the order of this access card already went to the owner's session: its «chat:card» request is in the queue
+// or the ledger. Never a press of the confirm button that shares the key (Codex, 03.12.2026): a refusal must not turn
+// into a grant because of it.
+function accessOrderHandedOver(deliveryId: string): boolean {
+  return MSG_DB.query(`SELECT 1 FROM pending_inbound_deliveries WHERE delivery_id = ?
+      AND coalesce(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.params.meta.kind') END, '') <> 'confirm_press'
+    UNION ALL SELECT 1 FROM delivery_results WHERE delivery_id = ? AND coalesce(CASE WHEN json_valid(request_payload)
+      THEN json_extract(request_payload, '$.params.meta.kind') END, '') <> 'confirm_press'
+    LIMIT 1`).get(deliveryId, deliveryId) != null
+}
+
 // Inline-button handler for corporate confirmations, the reply confirm button
 // and legacy permission requests. Actor/chat authority always comes from the
 // verified callback, never from callback data.
@@ -8771,8 +8865,7 @@ bot.on('callback_query:data', async ctx => {
     const access = action === 'grant' || action === 'deny'
     const card = message.message_id, deliveryId = `${OWNER_CHAT_ID}:${card}`
     // «Ні» after this card's order already reached the owner's session (the process died before the decision was written) cannot take it back: the module records what happened and the card ends as granted (Codex review, 10.11.2026).
-    const handedOver = action === 'deny' && !!(pendingInboundExists.get(deliveryId)
-      || MSG_DB.query(`SELECT 1 FROM delivery_results WHERE delivery_id = ?`).get(deliveryId))
+    const handedOver = action === 'deny' && accessOrderHandedOver(deliveryId)
     const decision = access
       ? corporate?.decideAccessRequest
         ? await corporate.decideAccessRequest(held[2]!, handedOver ? 'grant' : action, OWNER_CHAT_ID, card, order => {
@@ -8916,24 +9009,66 @@ bot.on('callback_query:data', async ctx => {
   }
 
   // The button under a reply sent with confirm_button (owner, 10.11.2026). A press is that person's ✅ reaction
-  // on the message: the passive row a real reaction leaves, never a request of its own. The kit's tg-confirm-press
-  // hook hands it to the session that asked with that session's next prompt. The accepted button's ask:done is
-  // answered below like any unknown button.
-  if (data === 'ask:yes') {
+  // on the message, the row a real reaction leaves. Under the receiver the owner's press in his own private chat is
+  // also a request of its own (queueConfirmPress); any other press stays that passive row, which the kit's
+  // tg-confirm-press hook hands to the session that asked with that session's next prompt. The accepted button's
+  // ask:done is answered below like any unknown button.
+  const confirm = /^ask:yes(?::([0-9a-f]{16}))?$/.exec(data)
+  if (confirm) {
     const message = ctx.callbackQuery.message
     const userId = String(ctx.from.id)
+    const token = confirm[1]
     // A private chat answers for itself; a group's question waits for the owner.
     const allowed = message?.chat.type === 'private' ? userId === String(message.chat.id)
       : (message?.chat.type === 'group' || message?.chat.type === 'supergroup') && userId === OWNER_CHAT_ID
-    if (!message || !allowed) {
+    // Only under the button issued for this very message (Codex, 03.12.2026: a callback may name any message of the
+    // chat): its token's row, or, for a button sent before tokens («ask:yes»), Telegram's own copy of the message
+    // still showing that button.
+    const button = token && message ? MSG_DB.query(`SELECT message_id FROM confirm_buttons WHERE token = ? AND chat_id = ?`)
+      .get(token, String(message.chat.id)) as { message_id: number | null } | null : null
+    const issued = token ? button != null && button.message_id === message?.message_id
+      : showsButton(message, data)
+    if (allowed && message && button && button.message_id == null && 'from' in message
+      && message.from?.id === ctx.me.id && showsButton(message, data)) {
+      // Telegram may have delivered the question just before the process lost its receipt. A replacement gets a
+      // fresh token. This card never authorises work until its own exact receipt is present.
+      await ctx.answerCallbackQuery({ text: confirmButtonWords()[3], show_alert: true }).catch(() => {})
+      return
+    }
+    if (!message || !allowed || !issued) {
       await ctx.answerCallbackQuery({ text: 'Немає доступу.' }).catch(() => {})
       return
     }
+    const chat = String(message.chat.id)
+    const wake = message.chat.type === 'private' && userId === OWNER_CHAT_ID
+      && DELIVERY_AUTHORITY === 'receiver' && process.env.TG_TRANSPORT !== 'daemon'
     try {
-      // Not logReaction(), which swallows a failed insert: a press that was not saved must not look accepted.
-      reactionInsert.run(
-        String(message.chat.id), message.message_id, userId, ctx.from.username ?? null, '✅', 'add', Date.now(),
-      )
+      // Not logReaction(), which swallows a failed insert: a press that was not saved must not look accepted. The
+      // press and its request are saved together before Telegram hears of either, so a refusal of one keeps the
+      // button for another press (Codex, 03.12.2026). A press of this button already saved (a second tap, or the
+      // answer to the first one lost) is confirmed again and saved nowhere twice.
+      const needsOwnerCheck = MSG_DB.transaction(() => {
+        if (token && MSG_DB.query(`UPDATE confirm_buttons SET pressed_at = ?
+          WHERE token = ? AND chat_id = ? AND message_id = ? AND pressed_at IS NULL`)
+          .run(Date.now(), token, chat, message.message_id).changes !== 1) return
+        if (!token) {
+          // Old cards have no token to expire. Keep their first callback distinct from an ordinary emoji reaction.
+          const now = Date.now()
+          const legacyKey = `legacy:${chat}:${message.message_id}`
+          if (MSG_DB.query(`SELECT 1 FROM reactions WHERE chat_id = ? AND message_id = ? AND user_id = ?
+            AND emoji = '✅' AND action = 'add' AND id <= ? AND NOT EXISTS (SELECT 1 FROM confirm_buttons WHERE token = ?)
+            LIMIT 1`).get(chat, message.message_id, userId, legacyConfirmReactionCutoff, legacyKey)) return true
+          if (MSG_DB.query(`INSERT INTO confirm_buttons (token, chat_id, message_id, issued_at, pressed_at)
+            VALUES (?, ?, ?, ?, ?) ON CONFLICT(token) DO NOTHING`)
+            .run(legacyKey, chat, message.message_id, now, now).changes !== 1) return
+        }
+        reactionInsert.run(chat, message.message_id, userId, ctx.from.username ?? null, '✅', 'add', Date.now())
+        if (wake) queueConfirmPress(chat, message.message_id, ctx.from.username)
+      }).immediate()
+      if (needsOwnerCheck) {
+        await ctx.answerCallbackQuery({ text: confirmButtonWords()[4], show_alert: true }).catch(() => {})
+        return
+      }
     } catch (e) {
       process.stderr.write(`telegram channel: confirm button: press not saved: ${e}\n`)
       await ctx.answerCallbackQuery({ text: confirmButtonWords()[2] }).catch(() => {})
@@ -8944,6 +9079,7 @@ bot.on('callback_query:data', async ctx => {
     await ctx.editMessageReplyMarkup({
       reply_markup: new InlineKeyboard().text(confirmButtonWords()[1], 'ask:done'),
     }).catch(() => {})
+    if (wake) void drainPendingInboundDeliveries()
     return
   }
 

@@ -13,7 +13,11 @@ on two live agents (their own reply-send-lock):
   giveup  «не можу / не могу / I can't / не вийшло…» with no attempt since the request (nor in the 10 minutes before
           it), or after one or two tries by one route with no look at the error, no repair and no second route; and
           «у мене немає X — підключи / надішли» with no attempt and no exact step (a link or a command);
-  lock    a newer message from the same person waits in the receiver's queue: the reply goes back with it, once.
+  lock    a newer message from the same person waits in the receiver's queue: the reply goes back with it, once. The
+          message stays queued and comes as a request of its own; the hold says so, and that it gets its answer and
+          its work there, not in this turn (Арти 02.12.2026: told it would come again and to close it with a line, the
+          model started a helper for it here, the helper could not be bound to it, and the owner got three fillers).
+          A press of the confirm button is no such message: it is a request of its own and is never shown.
 
 Claims are matched in Ukrainian, Russian and English whatever the agent's language; the reply that goes back is in the
 owner's notice language (agent_notice_locale.py, Ukrainian by default) and says whose request it is: the owner's, or
@@ -237,8 +241,9 @@ HOLD = {
                  "крок — посилання чи команду, яку ти щойно отримав, і що буде після нього. Потім надішли відповідь ще раз."),
     "lock": ("answer.lock",
              "Відповідь не надіслана: поки ти її готував, від цієї ж людини в цей чат прийшло нове (нижче повністю, по "
-             "черзі). Прочитай, врахуй і надішли відповідь заново. Ці повідомлення прийдуть тобі ще раз окремим запитом; "
-             "якщо нова відповідь їх уже покриває, закрий той запит одним коротким рядком."),
+             "черзі). Ці повідомлення прийдуть тобі окремим запитом після цього ходу, і відповіси на них там. Тут на них "
+             "не відповідай і не починай для них роботи (ні помічників, ні фонових задач). Якщо вони змінюють чи "
+             "скасовують те, що ти збирався надіслати на поточний запит, виправ відповідь; інакше надішли її як є."),
 }
 WHO = {"owner": ("answer.who.owner", "власник"),
        "other": ("answer.who.other", "інша людина в цьому чаті, не власник"),
@@ -658,6 +663,8 @@ def send_lock(db, inp: dict, chat: str, now: float, shown: dict, held: dict, bas
         meta, content = payload_of(payload)
         if not same(meta.get("chat_id"), chat) or not same(meta.get("thread_id"), thread):
             continue
+        if meta.get("kind") == "confirm_press":
+            continue  # a press of the confirm button is no message: a request of its own (Арти 02.12.2026)
         sender = str(meta.get("user_id") or "")
         if (user and sender and sender != user) or (not user and chat.startswith("-")):
             continue

@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-03.ad8af5e66400`
+- Реліз: `2026-12-03.588f428d4bef`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `ad8af5e664006989c682405248e5daa28d40ede4`
+- Ревізія вихідного комплекту: `588f428d4bef3d7cadd32fc9dd8abed0a4652ee1`
 - Дата релізу: `2026-12-03`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,12 +19,24 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    README помічників: історія правок — у файлів помічників, не навичок
-    README помічників: навичка — звичайний файл, не посилання на нотатку
-    Помічник отримує свої навички цілими на старті, а не «прочитай перед роботою»
-    Бот без нагадування Claude Code «скажи, що робиш»; помічник бере слова власника, а не чернетку головного агента
-    Сторож лімітів: зауваження Codex до PR 582 — ще три випадки, що зупиняють сторож
-    Сторож лімітів: копію вкладення порівнюємо лише за тим, що сторож із неї читає
+    Preserve WhatsApp audience and missed-device counts on the original draft
+    Keep imported outbound sends on their actual transport
+    Preserve ambiguous legacy confirmations when upgrading the receiver
+    Show how to replace a delivered confirmation card after a lost receipt
+    Track legacy button presses independently of emoji reactions
+    Bind confirmation presses to the saved question and its Telegram topic
+    Keep an exact archived WhatsApp address before name lookup
+    Keep WhatsApp contact restrictions and address selection on reviewed drafts
+    personal-inbox: пошук за парою адрес читає окремі чати й поширює лише обмеження
+    personal-inbox: ревью Codex PR 584 — дозвіл лише за адресою, куди йде, обмеження за обома
+    tg-answer-check: замок не бере повідомлення в хід, а каже не відповідати й не починати роботи (Codex до PR 585)
+    Натиск «✅»: лише під виданою кнопкою, запит — тільки під приймачем, без нотатки хука (Codex до PR 585)
+    owner-send: прохання власника, передане фоновому помічникові, — згода, доки результат не доставлено
+    tg-answer-check: нове повідомлення тієї ж людини береться в поточний хід
+    inbox-secretary: людина під номером і під …@lid — одна розмова
+    Натиск «✅» власника — окремий запит confirm_press: будить агента, але не його слова
+    тести: номери вкладень у перевірці …@lid — щонайменше 4 знаки, як приймає wa-media
+    personal-inbox: номер знаходить людину й під прихованою адресою …@lid
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

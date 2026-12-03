@@ -339,17 +339,19 @@ def request_context(delivery: str) -> dict:
             chat, thread, payload = row[:3]
             meta = json.loads(payload).get("params", {}).get("meta", {})
             sender = meta.get("user_id") if isinstance(meta, dict) else None
+            # A press of the confirm button is a request of its own, not the person's words (as access-update).
             if (not isinstance(sender, str) or not ID.fullmatch(sender) or meta.get("chat_id") != chat
                     or meta.get("delivery_id") != delivery or str(meta.get("message_id")) != delivery.rsplit(":", 1)[1]
                     or delivery.rsplit(":", 1)[0] != chat
-                    or meta.get("forward_from") is not None or meta.get("sender_chat_id") is not None):
+                    or meta.get("forward_from") is not None or meta.get("sender_chat_id") is not None
+                    or meta.get("kind") == "confirm_press"):
                 raise Refused("request_unverified")
             for (other,) in db.execute(
                     "SELECT r.request_payload FROM delivery_turn_messages m "
                     "LEFT JOIN delivery_results r ON r.delivery_id=m.delivery_id WHERE m.turn_id IN (?,?)", row[3:]):
                 peer = json.loads(other).get("params", {}).get("meta", {})
                 if (peer.get("user_id") != sender or peer.get("forward_from") is not None
-                        or peer.get("sender_chat_id") is not None):
+                        or peer.get("sender_chat_id") is not None or peer.get("kind") == "confirm_press"):
                     raise Refused("request_unverified")
     except Refused:
         raise

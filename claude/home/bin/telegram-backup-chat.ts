@@ -59,12 +59,15 @@ export function ownerPrivateRequest(db: Database, ownerId: string, stamp: string
       .all(row.turn_id, row.current_turn) as Array<{ request_payload: string | null }>;
     const own = (payload: string | null) => {
       const meta = JSON.parse(payload ?? 'null')?.params?.meta;
-      return meta?.user_id === ownerId && meta.forward_from == null && meta.sender_chat_id == null;
+      return meta?.user_id === ownerId && meta.forward_from == null && meta.sender_chat_id == null
+        && meta.kind !== 'confirm_press';
     };
     if (!turns.length || !turns.every(turn => own(turn.request_payload))) return false;
     const meta = JSON.parse(row.request_payload)?.params?.meta;
+    // His press of the confirm button is a request, not his words (chat-policy.ts).
     if (!meta || meta.user_id !== ownerId || meta.chat_id !== ownerId || meta.delivery_id !== deliveryId
-      || meta.forward_from != null || meta.sender_chat_id != null || meta.thread_id != null) return false;
+      || meta.forward_from != null || meta.sender_chat_id != null || meta.thread_id != null
+      || meta.kind === 'confirm_press') return false;
     const messageId = Number(meta.message_id);
     return Number.isSafeInteger(messageId) && messageId > 0;
   } catch { return false; }

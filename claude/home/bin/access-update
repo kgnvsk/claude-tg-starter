@@ -645,17 +645,20 @@ def current_owner_request(path: Path, data: dict, delivery: str) -> str:
                         "WHERE m.turn_id IN (?,?)", row[3:]):
                     sender = json.loads(payload).get('params', {}).get('meta', {})
                     if (sender.get('user_id') != owner or sender.get('forward_from') is not None
-                            or sender.get('sender_chat_id') is not None):
+                            or sender.get('sender_chat_id') is not None or sender.get('kind') == 'confirm_press'):
                         raise ValueError('mixed turn')
         if row is None:
             raise ValueError("carrier")
         chat, thread, payload = row[:3]
         meta = json.loads(payload).get("params", {}).get("meta", {})
+        # The owner's press of the confirm button is a request, not his words: one tap changes no role or setting
+        # without its card (Codex, 03.12.2026; chat-policy.ts keeps the same rule).
         if (not isinstance(meta, dict) or meta.get("user_id") != owner
                 or meta.get("chat_id") != chat or meta.get("delivery_id") != delivery
                 or str(meta.get("message_id")) != delivery.rsplit(":", 1)[1]
                 or delivery.rsplit(":", 1)[0] != chat
-                or meta.get("forward_from") is not None or meta.get("sender_chat_id") is not None):
+                or meta.get("forward_from") is not None or meta.get("sender_chat_id") is not None
+                or meta.get("kind") == "confirm_press"):
             raise ValueError("identity")
         if chat == owner:
             if thread is not None or meta.get("thread_id") is not None:

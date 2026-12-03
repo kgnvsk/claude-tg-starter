@@ -3,12 +3,18 @@
 
 Owner, 10.11.2026: an agent asks its person «записать правило?»-type questions, and in a stream of voice messages the
 «да» got lost (19 of 88 such questions in five days). The question now carries a one-tap button (`reply` with
-confirm_button). The receiver records a press as that person's ✅ reaction row and starts no turn, and nothing else in
-the kit reads that table. This hook hands the press over with the next prompt of the session that sent the
-question: its transcript holds the `reply` call into that chat whose result names the message. A live agent runs a
-hundred other sessions a day on the same hooks; without that check the first of them would swallow the press. A task
-run (ATARAX_SUPPRESS_TELEGRAM=1) never opens the database. A press nobody took for a day (the asking session is gone)
-goes to the session whose prompt is a Telegram message from the same chat.
+confirm_button). The receiver records a press as that person's ✅ reaction row, and nothing else in the kit reads that
+table. This hook hands the press over with the next prompt of the session that sent the question: its transcript
+holds the `reply` call into that chat whose result names the message. A live agent runs a hundred other sessions a
+day on the same hooks; without that check the first of them would swallow the press. A task run
+(ATARAX_SUPPRESS_TELEGRAM=1) never opens the database. A press nobody took for a day (the asking session is gone) goes
+to the session whose prompt is a Telegram message from the same chat.
+
+Under the receiver the owner's press in his own private chat is a request of its own instead (Арти 02.12.2026: pressed
+at 15:49, heard of at 16:52): «chat:message», kind confirm_press, written in the same transaction as the row and
+carrying the question. That request is the press's whole note, so this hook gives such a press none, in any session
+(Codex, 03.12.2026: a note of its own raced the request's take and could reach another prompt). A ledger this hook
+cannot read gives no note either: only a press the ledger shows as passive is handed over here.
 
 A printed note is not a delivered one: the CLI drops what a hook printed when it stops the hook at its timeout, and a
 prompt another hook blocks never reaches the model. The proof is the session's own transcript: there the CLI writes
@@ -70,6 +76,18 @@ def prompt_chat(prompt):
     chat = attrs.get("chat_id", "")
     verified = attrs.get("source") == "plugin:telegram:telegram" and re.fullmatch(r"-?[1-9]\d{0,19}", chat)
     return chat if verified else None
+
+
+def passive(db, key):
+    """Whether the ledger shows this press as the row alone: False when the receiver made it a request of its own
+    (kind confirm_press) or the ledger cannot be read."""
+    try:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='delivery_results'").fetchone():
+            return True  # a receiver from before the ledger makes no such request
+        row = db.execute("SELECT request_payload FROM delivery_results WHERE delivery_id=?", (key,)).fetchone()
+        return row is None or row[0] is None or json.loads(row[0])["params"]["meta"].get("kind") != "confirm_press"
+    except Exception:
+        return False
 
 
 def sent_here(transcript, chat, message_id):
@@ -207,6 +225,8 @@ def main():
     now, transcript, me = time.time(), data.get("transcript_path") or "", str(data.get("session_id") or "")[:8]
     with contextlib.closing(sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=1.0)) as db:
         rows = db.execute(WAITING, ((now - WINDOW) * 1000,)).fetchall()  # a double tap is two rows and one press
+        # The row and the press's own request are one transaction: a row with no request is passive.
+        rows = [row for row in rows if passive(db, f"{row[0]}:{row[1]}")]
     state = records() if rows else {}  # the records are read only when there is a press to look up
     mine = []
     for chat, message_id, pressed, user_id, username, text, sent in rows:
