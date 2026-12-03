@@ -198,7 +198,43 @@ const PID_FILE = join(STATE_DIR, 'bot.pid')
 // `claude -p` (auto-publisher rewrites) loads this same user-scope plugin and (a)
 // SIGTERMs the real channel bot's poller via the shared bot.pid below, and (b) can
 // DM the owner through the reply tool. The real channel bot has the env unset.
-const SUPPRESS = process.env.ATARAX_SUPPRESS_TELEGRAM === '1'
+//
+// A side session started without that variable (a script's own `claude -p`) took the poller the same way and left the
+// bot deaf for 19 minutes (Knopa, 03.12.2026). Its copy runs inert as well, on what /proc shows: the Claude Code
+// process that launched this copy was started without a channel, so its session cannot hear Telegram at all. A Claude
+// Code process that one with a channel started directly is that session's own, unless it runs in print mode: a
+// `claude -p` is a session of its own whoever started it (`exec claude -p` leaves no shell between). Anything else
+// is no evidence and the takeover below stands: a launcher that is not Claude Code (the owner's live host, a shell,
+// a test), a wrapper that already left this copy to init, a command line that shows no flags, no /proc.
+function launchingClaude(): { pid: number; channel: boolean } | undefined {
+  let side: { pid: number; channel: boolean } | undefined
+  try {
+    let pid = process.pid
+    for (let depth = 0; depth < 8; depth++) {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+      pid = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1])
+      if (!(pid > 1)) break
+      const argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0')
+      const name = basename(argv[0] ?? '')
+      if (name === 'bun' && !side) continue  // `bun run … start`, the plugin manifest's way to start this file
+      if (!/^claude(\.exe)?$/.test(name)) break
+      // A process that wrote its title over its command line shows the name and padding: its flags are unknown.
+      if (argv.length > 2 && argv.slice(1).every(arg => arg === '')) return undefined
+      if (argv.some(arg => /^--(dangerously-load-development-)?channels(=|$)/.test(arg))) return { pid, channel: true }
+      if (!side && argv.some(arg => arg === '-p' || arg === '--print')) return { pid, channel: false }
+      side ??= { pid, channel: false }
+    }
+  } catch {
+    return undefined
+  }
+  return side
+}
+const LAUNCHED_BY = process.env.ATARAX_SUPPRESS_TELEGRAM === '1' ? undefined : launchingClaude()
+const SIDE_SESSION = LAUNCHED_BY !== undefined && !LAUNCHED_BY.channel
+if (SIDE_SESSION) {
+  process.stderr.write(`telegram channel: Claude Code pid=${LAUNCHED_BY!.pid} started this copy without a channel; it stays inert\n`)
+}
+const SUPPRESS = process.env.ATARAX_SUPPRESS_TELEGRAM === '1' || SIDE_SESSION
 
 // Telegram allows exactly one getUpdates consumer per token. If a previous
 // session crashed (SIGKILL, terminal closed) its server.ts grandchild can
@@ -1739,6 +1775,15 @@ function requestTransportRestart(reason: string): void {
   }
 }
 
+// The request a session leaves for its own restart (STARTED_AGAIN_IN_SESSION) is taken back; any other stays.
+function withdrawSessionRestart(): void {
+  try {
+    if (JSON.parse(readFileSync(MCP_INBOUND_RESTART_MARKER, 'utf8')).reason === 'channel_reconnected_in_session') {
+      rmSync(MCP_INBOUND_RESTART_MARKER)
+    }
+  } catch {}
+}
+
 async function sendPermissionResponse(request_id: string, behavior: string): Promise<void> {
   try {
     await deliverInboundNotification({
@@ -2739,6 +2784,39 @@ if (!SUPPRESS) {
     }
   }).immediate()
   process.stderr.write(`telegram channel: delivery authority ${DELIVERY_AUTHORITY}\n`)
+}
+
+// A copy that Claude Code starts again inside a running session answers that session's tool calls, but the session
+// no longer receives channel messages from it, and nothing tells the plugin so. It happens when the previous copy dies
+// while the model's answer with a plugin tool call is on its way: the call reconnects the plugin. Knopa stayed deaf
+// for 19 minutes with a living poller (03.12.2026; the same on Claude Code 2.1.288 and 2.1.316 on the test server).
+// Such a copy knows itself by its session: the Claude Code process that launched it, started with a channel, is the
+// one an earlier copy finished the MCP handshake with (written down at that handshake). While no turn of a bound
+// session is open it keeps a request for the clean restart the health check gives a dead poller. The restart is a new
+// Claude Code process: its first copy asks for nothing and drops a request an earlier session left for itself.
+// A launcher that /proc does not name is no session, and nothing is asked.
+const POLLER_SESSION = ((): string | undefined => {
+  if (SUPPRESS || !LAUNCHED_BY?.channel || DELIVERY_AUTHORITY !== 'receiver' || process.env.TG_TRANSPORT === 'daemon') return undefined
+  try {
+    const stat = readFileSync(`/proc/${LAUNCHED_BY.pid}/stat`, 'utf8')
+    // Boot, process and its start in clock ticks: a later process with the same number is another session.
+    const life = [readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(), LAUNCHED_BY.pid,
+      stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]].join(':')
+    return /^[0-9a-f-]{36}:\d+:\d+$/.test(life) ? life : undefined
+  } catch {
+    return undefined
+  }
+})()
+const STARTED_AGAIN_IN_SESSION = POLLER_SESSION !== undefined && ((): boolean => {
+  try {
+    return (MSG_DB.query(`SELECT value FROM delivery_runtime WHERE key = 'poller_session'`).get() as { value: string } | null)
+      ?.value === POLLER_SESSION
+  } catch {
+    return false
+  }
+})()
+if (STARTED_AGAIN_IN_SESSION) {
+  process.stderr.write('telegram channel: started again inside a running session, which no longer hears this channel; a clean restart is asked for once its turn ends\n')
 }
 if (!SUPPRESS && !DELIVERY_STAMP) {
   process.stderr.write('telegram channel: TG_DELIVERY_STAMP is not set; shell receipts disabled\n')
@@ -4172,7 +4250,7 @@ async function deliverInboundNotification(
 // closes, and a turn whose end never came keeps the pause until the inactivity
 // ladder closes it. The drain body runs standalone in the reliability tests,
 // which is why it looks this function up before calling it.
-function ledgerHoldsDrain(): boolean {
+function ledgerHoldsDrain(unreadable = false): boolean {
   if (DELIVERY_AUTHORITY !== 'receiver') return false
   // A message written to the owner's live session and not yet acknowledged holds the queue (v5 §3).
   if (OWNER_LIVE && ownerSubmissionOpen()) return true
@@ -4185,8 +4263,8 @@ function ledgerHoldsDrain(): boolean {
        LIMIT 1`,
     ).get() != null
   } catch (error) {
-    process.stderr.write(`telegram channel: ledger hold check failed; queue not held: ${error}\n`)
-    return false
+    process.stderr.write(`telegram channel: ledger hold check failed; queue ${unreadable ? 'taken as' : 'not'} held: ${error}\n`)
+    return unreadable
   }
 }
 
@@ -8295,6 +8373,15 @@ if (OWNER_LIVE) {
   void ownerStart()
 } else {
   mcp.oninitialized = () => {
+    if (POLLER_SESSION !== undefined) {
+      // This session is connected: written down for a copy it may start again (STARTED_AGAIN_IN_SESSION), and a
+      // request an earlier session left for its own restart is out of date.
+      try {
+        MSG_DB.query(`INSERT INTO delivery_runtime (key, value, updated_at) VALUES ('poller_session', ?, ?)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).run(POLLER_SESSION, Date.now())
+        if (!STARTED_AGAIN_IN_SESSION) withdrawSessionRestart()
+      } catch {}
+    }
     if (!SUPPRESS && process.env.TG_TRANSPORT !== 'daemon') {
       if (inboundDrainStarted) return
       inboundDrainStarted = true
@@ -8303,7 +8390,8 @@ if (OWNER_LIVE) {
   }
   await mcp.connect(new StdioServerTransport())
   // Claims a live engine left behind (backout): decided and told as there, never left busy (v10 code review).
-  if (MSG_DB.query(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_submissions'`).get()) {
+  // An inert copy is no engine: beside a running live host every open claim is that host's own.
+  if (!SUPPRESS && MSG_DB.query(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_submissions'`).get()) {
     ownerSettleEndedLives()
     setInterval(() => { ownerSettleEndedLives(); void ownerNoticeUncertain() }, 5000).unref()
   }
@@ -8321,6 +8409,8 @@ function shutdown(reason: string = 'signal'): void {
   try {
     if (parseInt(readFileSync(PID_FILE, 'utf8'), 10) === process.pid) rmSync(PID_FILE)
   } catch {}
+  // The request lives as long as the copy that keeps it: a restart that came anyway must not be followed by another.
+  if (STARTED_AGAIN_IN_SESSION) withdrawSessionRestart()
   try { ownerMcpConfig?.remove() } catch {}
   // bot.stop() signals the poll loop to end; the current getUpdates request
   // may take up to its long-poll timeout to return. Corporate workers get one
@@ -8365,6 +8455,16 @@ if (!OWNER_LIVE) setInterval(() => {
   if (process.stdin.destroyed || process.stdin.readableEnded) {
     shutdown('orphan-watchdog')
   }
+}, 5000).unref()
+
+// The request of a copy its session started again (STARTED_AGAIN_IN_SESSION) is kept while the copy lives and no turn
+// is open, not written once: a write that failed, or a request that was taken and brought no restart, is made again.
+// The health check restarts on any request, whatever the session is doing, so one that a later turn finds standing
+// is taken back until that turn ends, and a ledger that cannot be read counts as an open turn.
+if (STARTED_AGAIN_IN_SESSION) setInterval(() => {
+  if (shuttingDown) return
+  if (ledgerHoldsDrain(true)) withdrawSessionRestart()
+  else if (!existsSync(MCP_INBOUND_RESTART_MARKER)) requestTransportRestart('channel_reconnected_in_session')
 }, 5000).unref()
 
 // Register a group as soon as an existing owner adds the bot. This keeps the

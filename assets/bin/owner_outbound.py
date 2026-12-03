@@ -182,6 +182,10 @@ class PairUnknown(Exception):
     without the pairs) or names more than one pair. Restrictions then hold and what depends on the pair waits."""
 
 
+class LegacyPairStore(PairUnknown):
+    """A store of a bridge built before the pairs existed: it keeps no pairs table at all."""
+
+
 def wa_aliases(folder: Path, jid: str) -> list[str]:
     """Paired archive addresses for reading and restrictions only. They never identify an outbound recipient."""
     user, _, server = str(jid).partition('@')
@@ -201,7 +205,8 @@ def wa_aliases(folder: Path, jid: str) -> list[str]:
             pairs = set(db.execute(f'SELECT lid, pn FROM whatsmeow_lid_map WHERE {known}=? OR {other} IN '
                                    f'(SELECT {other} FROM whatsmeow_lid_map WHERE {known}=?)', (user, user)).fetchall())
     except sqlite3.Error as error:
-        raise PairUnknown(f'{type(error).__name__}: {error}') from None
+        legacy = isinstance(error, sqlite3.OperationalError) and str(error) == 'no such table: whatsmeow_lid_map'
+        raise (LegacyPairStore if legacy else PairUnknown)(f'{type(error).__name__}: {error}') from None
     if len(pairs) > 1 or any(not lid or not pn for lid, pn in pairs):
         raise PairUnknown(f'{len(pairs)} pairs for one address' if len(pairs) > 1 else 'an empty pair')
     if not pairs:

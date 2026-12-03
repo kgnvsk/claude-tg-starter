@@ -28,10 +28,12 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "e92184e2d2e155c75c72d4fc25dc5c4bfa22bbf7abe48d77a2e06823c5ea8547"
+    "ed8411ecffc05ecb0c003a656ac2415b3af681aa77781438b6e123f0ae8eb3c3"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # The golden before The golden before a side session's copy stays inert and a copy its session starts again asks for a clean restart.
+        "e92184e2d2e155c75c72d4fc25dc5c4bfa22bbf7abe48d77a2e06823c5ea8547",
         # The golden before handle ambiguous legacy confirmations when upgrading.
         "1c88ce0b3f1479e189528fa6cf97814834ab44d3c4cacf7fac50877a49d3cba8",
         # The golden before recover a confirmation after a lost send receipt.

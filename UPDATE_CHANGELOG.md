@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-03.588f428d4bef`
+- Реліз: `2026-12-03.d5ce9fa81a30`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `588f428d4bef3d7cadd32fc9dd8abed0a4652ee1`
+- Ревізія вихідного комплекту: `d5ce9fa81a30da42de78f251a62d1530a7d787dc`
 - Дата релізу: `2026-12-03`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,24 +19,15 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Preserve WhatsApp audience and missed-device counts on the original draft
-    Keep imported outbound sends on their actual transport
-    Preserve ambiguous legacy confirmations when upgrading the receiver
-    Show how to replace a delivered confirmation card after a lost receipt
-    Track legacy button presses independently of emoji reactions
-    Bind confirmation presses to the saved question and its Telegram topic
-    Keep an exact archived WhatsApp address before name lookup
-    Keep WhatsApp contact restrictions and address selection on reviewed drafts
-    personal-inbox: пошук за парою адрес читає окремі чати й поширює лише обмеження
-    personal-inbox: ревью Codex PR 584 — дозвіл лише за адресою, куди йде, обмеження за обома
-    tg-answer-check: замок не бере повідомлення в хід, а каже не відповідати й не починати роботи (Codex до PR 585)
-    Натиск «✅»: лише під виданою кнопкою, запит — тільки під приймачем, без нотатки хука (Codex до PR 585)
-    owner-send: прохання власника, передане фоновому помічникові, — згода, доки результат не доставлено
-    tg-answer-check: нове повідомлення тієї ж людини береться в поточний хід
-    inbox-secretary: людина під номером і під …@lid — одна розмова
-    Натиск «✅» власника — окремий запит confirm_press: будить агента, але не його слова
-    тести: номери вкладень у перевірці …@lid — щонайменше 4 знаки, як приймає wa-media
-    personal-inbox: номер знаходить людину й під прихованою адресою …@lid
+    Keep a side session's plugin copy inert; restart a session that reconnected its plugin
+    A ledger that is not a regular file is unreadable, not opened
+    One address for every reader of the ledger; a status read over a locked ledger fails
+    Keep a refusal for the next tick while the receiver's record cannot be read
+    Judge the account notice test by its fixtures' own time
+    Know a live owner's message by the receiver's record, so its limit opens an incident
+    Hold an answer when the address pair cannot be told; lock both addresses
+    Answer and lock a WhatsApp chat by both addresses; keep a status mark true
+    Read a WhatsApp chat under both of its addresses and share one status mark
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

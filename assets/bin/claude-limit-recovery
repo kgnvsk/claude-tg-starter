@@ -239,6 +239,10 @@ class StateError(RuntimeError):
     """A state file could not be used without weakening fail-closed behavior."""
 
 
+class LedgerUnreadable(StateError):
+    """The receiver's ledger could not be read: no answer either way."""
+
+
 def _now_ms() -> int:
     return int(time_module.time() * 1000)
 
@@ -488,6 +492,65 @@ def _carrier_ref(prompt: object, origin: object) -> ChannelRef | None:
     return ref
 
 
+def _ledger_uri(db: Path, mode: str = "ro") -> str:
+    """The ledger's sqlite address, the same file for every reader whatever the home is called.
+
+    Written without escaping, a '#', '%' or '?' in the path cut or rewrote it: a reader that then missed the
+    ledger beside one that found it let the watcher restart a live owner's unit (Codex's review, 03.12.2026).
+    """
+    return f"{Path(db).absolute().as_uri()}?mode={mode}"
+
+
+_OWNER_SUBMISSIONS: dict[tuple[str, str], str] = {}
+
+
+def _live_owner_ref(event: dict, prompt: str) -> ChannelRef | None:
+    """A message the receiver's live host wrote to the owner's session, vouched for by the receiver's own record.
+
+    That message reaches the CLI through its stdin, so the CLI records it with no origin. The receiver saves the
+    row's uuid and its delivery before it writes a byte (owner_submissions); an envelope without that record is
+    still nobody's. Without this no limit of a live owner's turn opened an incident: the receiver never learned
+    the reset, retried blind 15, 30 and 60 minutes apart and told the person of the limit without its time
+    (Volchenko, 03.12.2026: the request resumed 22 minutes after the limit had reset).
+
+    A record that cannot be read is no answer either way: the read ends there, nothing is kept of it, and the
+    next tick reads the same rows again, so a refusal is never passed over as nobody's (Codex's review, 03.12.2026).
+    """
+    event_uuid = event.get("uuid")
+    if event.get("origin") is not None or not isinstance(event_uuid, str) or not event_uuid:
+        return None
+    ref = parse_channel(prompt)
+    if ref is None:
+        return None
+    db = _agent_root() / ".claude" / "channels" / "telegram" / "messages.db"
+    key = (str(db), event_uuid)
+    if key not in _OWNER_SUBMISSIONS:
+        connection = None
+        try:
+            if not stat.S_ISREG(db.stat().st_mode):  # sqlite's open of a FIFO would wait for a writer with no end
+                raise LedgerUnreadable("the ledger is not a regular file")
+            connection = sqlite3.connect(_ledger_uri(db), uri=True, timeout=1)
+            if connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_submissions'"
+            ).fetchone() is None:
+                return None  # a receiver without the live host
+            row = connection.execute(
+                "SELECT delivery_id FROM owner_submissions WHERE submission_id=?", (event_uuid,)
+            ).fetchone()
+        except FileNotFoundError:
+            return None  # no receiver's ledger here
+        except (OSError, sqlite3.Error) as error:
+            raise LedgerUnreadable("owner submissions unreadable") from error
+        finally:
+            if connection is not None:
+                connection.close()
+        if row is None:
+            return None
+        # Kept for the process: a status read walks every event of a tail up to its carrier.
+        _OWNER_SUBMISSIONS[key] = row[0]
+    return ref if _OWNER_SUBMISSIONS[key] == f"{ref.chat_id}:{ref.message_id}" else None
+
+
 def _ancestry_disposition(event: dict) -> tuple[str, ChannelRef | None]:
     event_type = event.get("type")
     if event_type == "assistant":
@@ -506,7 +569,7 @@ def _ancestry_disposition(event: dict) -> tuple[str, ChannelRef | None]:
             return "reject", None
         content = message.get("content")
         if isinstance(content, str):
-            ref = _carrier_ref(content, event.get("origin"))
+            ref = _carrier_ref(content, event.get("origin")) or _live_owner_ref(event, content)
             if ref is not None:
                 return "carrier", ref
             # A note the CLI wrote into the turn itself (an image's size, advice
@@ -2014,6 +2077,8 @@ def turn_status(projects_dir: Path, chat_id: str, message_id: str) -> str:
                 if status == "handled":
                     handled = True
         return "handled" if handled else "unknown"
+    except LedgerUnreadable:
+        raise  # not "unknown": on that the health check may judge the owner stalled; a failed read makes it hold
     except (StateError, OSError, OverflowError, TypeError, ValueError):
         return "unknown"
 
@@ -2864,7 +2929,7 @@ def _agent_root() -> Path:
 def durable_scheduler_owns_recovery(db: Path) -> bool:
     connection = None
     try:
-        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)
+        connection = sqlite3.connect(_ledger_uri(db), uri=True, timeout=1)
         row = connection.execute(
             "SELECT value FROM delivery_runtime WHERE key='receipt_contract'"
         ).fetchone()
@@ -2886,7 +2951,7 @@ def addressed_to_bot(db: Path, chat_id: str, message_id: str | None) -> bool:
         return True
     connection = None
     try:
-        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)
+        connection = sqlite3.connect(_ledger_uri(db), uri=True, timeout=1)
         row = connection.execute(
             "SELECT request_payload FROM delivery_results WHERE delivery_id=?",
             (f"{chat_id}:{message_id}",),
@@ -2927,7 +2992,7 @@ def refused_request(state: dict, now_ms: int) -> str | None:
 def requeue_started_head(db: Path, delivery_id: str) -> bool:
     connection = None
     try:
-        connection = sqlite3.connect(f"file:{db}?mode=rw", uri=True, timeout=1)
+        connection = sqlite3.connect(_ledger_uri(db, "rw"), uri=True, timeout=1)
         with connection:
             changed = connection.execute(
                 "UPDATE pending_inbound_deliveries SET state='queued', attempts=0, next_attempt_at=0 "
@@ -2958,7 +3023,7 @@ def ledger_busy(db: Path) -> bool:
     """
     connection = None
     try:
-        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)
+        connection = sqlite3.connect(_ledger_uri(db), uri=True, timeout=1)
         if connection.execute("SELECT 1 FROM delivery_turns WHERE closed_at IS NULL LIMIT 1").fetchone():
             return True
         run = connection.execute(
@@ -3290,7 +3355,7 @@ def receiver_owns_limit_notices(db: Path) -> bool:
     """The receiver that holds the queue tells each waiting chat about a limit."""
     connection = None
     try:
-        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)
+        connection = sqlite3.connect(_ledger_uri(db), uri=True, timeout=1)
         row = connection.execute(
             "SELECT value FROM delivery_runtime WHERE key='limit_notice_owner'"
         ).fetchone()
@@ -3628,7 +3693,7 @@ def _subagent_limit_interruption(agent_root: Path, transcript: str, event: dict)
     db = agent_root / ".claude" / "channels" / "telegram" / "messages.db"
     connection = None
     try:
-        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1)
+        connection = sqlite3.connect(_ledger_uri(db), uri=True, timeout=1)
         row = connection.execute(
             "SELECT delivery_id FROM delivery_task_owners WHERE task_id=? AND delivery_id IS NOT NULL "
             "ORDER BY rowid DESC LIMIT 1", (task_id,)).fetchone()
@@ -4067,11 +4132,14 @@ def main() -> int:
         print(status)
         return 0
     if len(arguments) == 3 and arguments[0] == "--turn-status":
-        status = turn_status(
-            _agent_root() / ".claude" / "projects",
-            arguments[1],
-            arguments[2],
-        )
+        try:
+            status = turn_status(
+                _agent_root() / ".claude" / "projects",
+                arguments[1],
+                arguments[2],
+            )
+        except LedgerUnreadable:
+            return 1
         print(status)
         return 0
     if len(arguments) == 3 and arguments[0] == "--thaw-guard":
