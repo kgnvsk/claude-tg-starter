@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "e2c7686c3b1529c27760939630c1cabaa2b2aa5f",
+  "sourceRevision": "ad8af5e664006989c682405248e5daa28d40ede4",
   "sourceDirty": false,
   "features": [
     "browser"
@@ -60,7 +60,7 @@
     "native/templates/ROLE.md": "8c0210504de2b8554c69097a8de2a4360800aa9909942534e8d4f4d0fa12cf5d",
     "assets/templates/USER.md": "0175b8704a55cb32f951a53a4d6f1522b950299e3ec5b7c700299258cc8b4e09",
     "assets/templates/MEMORY.md": "c15cd10032fc3b409230249f2cafbb87a9ec446f7bc33412844100d17a9d3475",
-    "assets/agents/worker.md": "e82aac56e8efd4c9a0dcf6b746770f4e81b4389a5073977d31c8dbb470b9f74d",
+    "assets/agents/worker.md": "dfe5b2865561ed7c8ff9a903bd19846b96f659f492ec8157463a37a279a25bef",
     "assets/agents/researcher.md": "d3781912006696258dc84032c2bd56ef8bbadb91848c04f793da35e55b4d2390",
     "codex/native-lifecycle": "368ab321c90e4677e9a31f894022cb72bb126100390c36781f43be44eb6c78bd",
     "assets/bin/access-update": "81cd5b5f83db99b328fc4fb65be3462262339ae0dd9c6ab06db714a5bf8ed27e",
@@ -182,7 +182,7 @@
   },
   "files": {
     "home/.claude/agents/researcher.md": "d3781912006696258dc84032c2bd56ef8bbadb91848c04f793da35e55b4d2390",
-    "home/.claude/agents/worker.md": "e82aac56e8efd4c9a0dcf6b746770f4e81b4389a5073977d31c8dbb470b9f74d",
+    "home/.claude/agents/worker.md": "dfe5b2865561ed7c8ff9a903bd19846b96f659f492ec8157463a37a279a25bef",
     "home/.claude/memory/MEMORY.md": "c15cd10032fc3b409230249f2cafbb87a9ec446f7bc33412844100d17a9d3475",
     "home/.claude/memory/USER.md": "0175b8704a55cb32f951a53a4d6f1522b950299e3ec5b7c700299258cc8b4e09",
     "home/.claude/skills/backup-recovery/SKILL.md": "2e1d461525589346f2745bce9c0f8cc6706fe64009362a55a80f6930c745ae36",

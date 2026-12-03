@@ -1756,6 +1756,9 @@ def scan_incremental(projects_dir: Path, state: dict) -> tuple[dict, list[dict]]
 # re-linked under the new summary, Edit's originalFile emptied (Atlas, 23.11.2026); a newer CLI stamps its version.
 # Nothing here reads these fields from a copy: the map keeps the first record, and telegram_origin classifies only it.
 COSMETIC_DUPLICATE_KEYS = {"slug", "cwd", "promptId", "entrypoint", "version", "parentUuid", "toolUseResult"}
+# All the watcher reads of an attachment (telegram_origin, _embedded_channel_ref). 2.1.309 on /compact re-appended an
+# edited file's note with its displayPath filled in (Atlas, 29.11.2026).
+ATTACHMENT_READ_KEYS = ("type", "prompt", "origin")
 
 
 def _duplicate_comparable(record: dict) -> dict:
@@ -1764,6 +1767,9 @@ def _duplicate_comparable(record: dict) -> dict:
     message = comparable.get("message")
     if isinstance(message, dict) and "usage" in message:
         comparable["message"] = {key: value for key, value in message.items() if key != "usage"}
+    attachment = comparable.get("attachment")
+    if isinstance(attachment, dict):
+        comparable["attachment"] = {key: attachment[key] for key in ATTACHMENT_READ_KEYS if key in attachment}
     return comparable
 
 

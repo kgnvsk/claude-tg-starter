@@ -62,6 +62,11 @@ if [ -z "${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-}" ] \
 fi
 export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-850000}"
 export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE="${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-90}"
+# Claude Code reminds a silent main loop «The user hasn't heard from you in a while — say in a few words
+# what you're doing». The person here reads only Telegram replies, so every reminder became a status
+# message to the owner (Арти 02.12.2026: 46 a day, three within the first 80 s of one request). Progress
+# messages are the kit's own rules; the operator can still turn the CLI reminder back on.
+export CLAUDE_CODE_SILENT_TURN_REMINDER="${CLAUDE_CODE_SILENT_TURN_REMINDER:-0}"
 
 # Preflight: погасить ВСЕ интерактивные промпты первого старта claude, чтобы `claude --channels`
 # поднимал Telegram-поллер, а не блокировался в ожидании ввода. `claude auth login` ставит auth,
