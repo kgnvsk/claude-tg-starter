@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-04.3e2f6cde6483`
+- Реліз: `2026-12-04.ca181d473d98`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `3e2f6cde648371d7d851df250836e7f8ac018e14`
+- Ревізія вихідного комплекту: `ca181d473d98c4d22e96ba3255a41d26a999bb63`
 - Дата релізу: `2026-12-04`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,18 +19,7 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Three Python harnesses of the receiver get the names its slices read now
-    Corporate tests: the tool-list slice gets the receiver's delivery authority
-    Ревю правки: одне правило для невідомої пари, частина з пробілів оминається під час надсилання
-    Ревю випуску: закритий чат не видно у зведенні, частина з пробілів не зупиняє тихе повідомлення
-    List a chat whose pair the store cannot tell, and read a pairless bridge by its one address
-    A person's reaction is not a word that waits for an answer
-    Close a chat by the name the archive keeps, and before asking for the pair
-    Tell who waits for an answer by the person, not by one of the chat's two addresses
-    The quiet delivery test's fake keeps an empty text field
-    Refuse an empty text for quiet delivery instead of saving it
-    Name the failed check by its task; cover the look taken on a retry
-    Name a failed check in the scheduler's log with its exit code
+    A bot is taken whatever its name ends in; a group mention by any of its names reaches it
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

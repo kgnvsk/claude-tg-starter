@@ -2432,8 +2432,11 @@ function isMentioned(ctx: Context, extraPatterns?: string[]): boolean {
   const text = plainOrRichText(ctx.message)
   for (const e of entities) {
     if (e.type === 'mention') {
-      const mentioned = text.slice(e.offset, e.offset + e.length)
-      if (mentioned.toLowerCase() === `@${botUsername}`.toLowerCase()) return true
+      const mentioned = text.slice(e.offset, e.offset + e.length).toLowerCase()
+      // A bot may answer to several names at once, a collectible or a Premium one beside the name from @BotFather
+      // (@RocketbotAI, a client's bot, 04.12.2026): getMe lists them all since Bot API 10.5. Read at start, as the main name is.
+      const others = (bot.botInfo as { active_usernames?: unknown }).active_usernames
+      if ([botUsername, ...(Array.isArray(others) ? others : [])].some(name => typeof name === 'string' && mentioned === `@${name}`.toLowerCase())) return true
     }
     if (e.type === 'text_mention' && e.user?.is_bot && e.user.username === botUsername) {
       return true

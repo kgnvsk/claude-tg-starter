@@ -56,7 +56,7 @@ status_label() {
 }
 validate_chat_id() { [[ "$1" =~ ^[0-9]{4,20}$ ]]; }
 validate_admin_ids() { [[ -z "$1" || "$1" =~ ^[0-9]{4,20}(,[0-9]{4,20})*$ ]]; }
-validate_bot_username() { local value="${1#@}"; [[ "$value" =~ ^[A-Za-z0-9_]{1,27}_bot$ ]]; }  # Telegram allows 5-32 chars total, e.g. ab_bot
+validate_bot_username() { local value="${1#@}"; [[ "$value" =~ ^[A-Za-z0-9_]{5,32}$ ]]; }  # no ending is asked: only a new bot's name must end in «bot», a collectible or a Premium one need not
 validate_bot_token() { [[ "$1" =~ ^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$ ]]; }
 validate_license_key() { [[ -z "$1" ]] || [[ "$1" != *[[:space:]]* && ${#1} -le 1024 ]]; }
 validate_timezone() { [ -f "/usr/share/zoneinfo/$1" ] && [[ "$1" != *..* ]]; }
@@ -292,7 +292,7 @@ if product_check_declared google_workspace || \
   ask_optional OWNER_EMAIL "Email власника" "Знадобиться для підключень цього продукту й резервної копії пам’яті. Можна додати пізніше." validate_email
 fi
 
-ask_required BOT_USERNAME "Ім’я користувача нового бота" "Створи бота в @BotFather командою /newbot. Ім’я користувача має закінчуватися на _bot." validate_bot_username
+ask_required BOT_USERNAME "Ім’я користувача бота" "Створи бота в @BotFather командою /newbot або візьми вже створеного. Введи основне ім’я користувача бота, як у його профілі: 5–32 латинські літери, цифри або _." validate_bot_username
 BOT_USERNAME="$(normalize_username "$BOT_USERNAME")"
 printf '\nТокен пов’язує сервер лише з новим ботом. Введення приховано; не надсилай токен у чат.\n'
 if [ -n "$EXISTING_TELEGRAM_BOT_TOKEN" ]; then
