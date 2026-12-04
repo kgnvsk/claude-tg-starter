@@ -1,9 +1,9 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-03.d5ce9fa81a30`
+- Реліз: `2026-12-04.3e2f6cde6483`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `d5ce9fa81a30da42de78f251a62d1530a7d787dc`
-- Дата релізу: `2026-12-03`
+- Ревізія вихідного комплекту: `3e2f6cde648371d7d851df250836e7f8ac018e14`
+- Дата релізу: `2026-12-04`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
 
@@ -19,15 +19,18 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Keep a side session's plugin copy inert; restart a session that reconnected its plugin
-    A ledger that is not a regular file is unreadable, not opened
-    One address for every reader of the ledger; a status read over a locked ledger fails
-    Keep a refusal for the next tick while the receiver's record cannot be read
-    Judge the account notice test by its fixtures' own time
-    Know a live owner's message by the receiver's record, so its limit opens an incident
-    Hold an answer when the address pair cannot be told; lock both addresses
-    Answer and lock a WhatsApp chat by both addresses; keep a status mark true
-    Read a WhatsApp chat under both of its addresses and share one status mark
+    Three Python harnesses of the receiver get the names its slices read now
+    Corporate tests: the tool-list slice gets the receiver's delivery authority
+    Ревю правки: одне правило для невідомої пари, частина з пробілів оминається під час надсилання
+    Ревю випуску: закритий чат не видно у зведенні, частина з пробілів не зупиняє тихе повідомлення
+    List a chat whose pair the store cannot tell, and read a pairless bridge by its one address
+    A person's reaction is not a word that waits for an answer
+    Close a chat by the name the archive keeps, and before asking for the pair
+    Tell who waits for an answer by the person, not by one of the chat's two addresses
+    The quiet delivery test's fake keeps an empty text field
+    Refuse an empty text for quiet delivery instead of saving it
+    Name the failed check by its task; cover the look taken on a retry
+    Name a failed check in the scheduler's log with its exit code
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

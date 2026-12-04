@@ -1484,6 +1484,13 @@ def quiet_send_record(path, record):
         return record["state"]
     while record["cursor"] < len(record["chunks"]):
         chunk = record["chunks"][record["cursor"]]
+        if isinstance(chunk, str) and not chunk.strip():
+            # Codex, 04.12.2026: Telegram refuses a part of spaces alone (a 4000-character text and a line break), and
+            # the parts after it never arrived. It is passed over, in a record saved before this too.
+            record["cursor"] += 1
+            record["state"] = "ready" if record["cursor"] < len(record["chunks"]) else "delivered"
+            quiet_write(path, record)
+            continue
         fields = {"chat_id": record["chat"], "text": chunk}
         if record["thread"] is not None:
             fields["message_thread_id"] = record["thread"]
@@ -1541,7 +1548,14 @@ def quiet_main(arguments):
             counts = {"delivered": 0, "ready": 0, "uncertain": 0, "blocked": 0}
             for path in sorted(root.glob("*.json")):
                 try:
-                    state = quiet_send_record(path, quiet_load(path))
+                    record = quiet_load(path)
+                    if (record["state"] == "blocked" and not record["cursor"] and not record["receipts"]
+                            and all(isinstance(chunk, str) and not chunk.strip() for chunk in record["chunks"])):
+                        # A record of spaces alone, saved before such a text was refused: it holds nothing to send,
+                        # and every pass counted it as blocked for good (Арти, «blocked=1» in each scheduler line).
+                        path.unlink()
+                        continue
+                    state = quiet_send_record(path, record)
                     counts[state] += 1
                 except (OSError, ValueError, KeyError, TypeError):
                     counts["uncertain"] += 1
@@ -1550,6 +1564,9 @@ def quiet_main(arguments):
         chat_id, text, thread_id, general_topic, watchdog_credit = parse_arguments(arguments)
         if not watchdog_credit:
             raise ValueError("quiet delivery does not support --no-watchdog-credit")
+        if not text.strip():
+            # Арти 01.12.2026: an empty text was saved, Telegram refused it, and every drain counted it as blocked.
+            raise ValueError("quiet delivery has no text; nothing was sent")
         task = os.environ.get("ATARAX_TASK_ID", "")
         occurrence = os.environ.get("ATARAX_TASK_OCCURRENCE", "")
         run_key = os.environ.get("ATARAX_TASK_RUN_KEY", "")
@@ -1565,7 +1582,7 @@ def quiet_main(arguments):
             identity += ("general-topic",)
         digest = hashlib.sha256("\0".join(identity).encode()).hexdigest()
         path = root / f"{digest}.json"
-        chunks = [text[index:index + 4000] for index in range(0, len(text), 4000)] or [""]
+        chunks = [text[index:index + 4000] for index in range(0, len(text), 4000)]
         if path.exists():
             record = quiet_load(path)
             if (record.get("run_key", ""), record["task"], record["occurrence"], record["chat"], record["thread"],

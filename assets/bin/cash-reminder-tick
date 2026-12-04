@@ -800,6 +800,10 @@ run_agent_task() {
       # What a look found and could not keep stays as its file for the next try; the task never runs without it (R6-P2-1).
       [ -n "$held" ] || keep_observation "$pending" "$part" || held=1
     else
+      # A look that died left no trace: its error text is thrown away above (Арти, 03.12.2026: a watcher that had lost
+      # the right to run exited 126 every day and the log showed nothing). Named by its key: a retry runs from
+      # the journal's copy, and every task's copy there is called source.rem.
+      log_message "check ${check_key}.rem: failed rc=$rc"
       # A check can print/consume a batch and then die. Discarding its stdout here
       # loses that batch permanently. Preserve meaningful output with the incomplete
       # marker through the ordinary observation/retry path; errors never mean NO_NEW.
@@ -834,6 +838,7 @@ run_agent_task() {
       (queue_fd_closed; cd "$workdir" && PATH="$agent_path" ATARAX_SUPPRESS_TELEGRAM=1 ${limit:+${bound}timeout 60} bash -c "$check_cmd" 2>/dev/null) > "$part"
       rc=$?
       queue_retake
+      [ "$rc" -eq 0 ] || log_message "check ${check_key}.rem: failed rc=$rc"
       { [ "$rc" -eq 0 ] || atomic_text "$pending/incomplete" 1; } && add_look "$pending" "$part" || held=1
     fi
   fi
