@@ -1677,16 +1677,50 @@ if [ "$CLAUDE_UPDATE_MAINTENANCE" != 1 ]; then
 fi
 
 # BEGIN memory review task
-# Memory v2 (owner, 14.11.2026): the scheduled memory review. Every 2 minutes its check looks at the chats without a
-# model; the model starts only when enough was said since the last review or a compaction asked for it
-# (owner-chat-recent review-check), and the task sends nothing to anyone. Put in on install and on update when the
-# queue has no task of this name; reminder-task itself never keeps two. Its first look comes a quarter of an hour
-# later, when this installation is over. Nothing here stops the installation: without a usable owner chat, or with
-# the queue held by a running task, the next run puts it in.
+# Memory v2 (owner, 14.11.2026): the scheduled memory review. Twice a day, every 12 hours from 03:00 or 15:00 of the
+# agent's clock (owner, 05.12.2026: «Должно быть пару раз в день всего» - a look every two minutes started the model up
+# to 22 times a day, and under a Claude limit every two minutes until the limit reset; the grid is elapsed time, so after
+# a change of summer time it is an hour off), its check looks at the chats without a model;
+# the model starts only when enough was said since the last review or a compaction asked for it (owner-chat-recent
+# review-check), and the task sends nothing to anyone. Put in on install and on update when the queue has no task of
+# this name; reminder-task itself never keeps two. Nothing here stops the installation: without a usable owner chat,
+# or with the queue held by a running task, the next run puts it in.
+MEMORY_REVIEW_EVERY=43200
+# The first look: the next 03:00 or 15:00 that is at least a quarter of an hour after NOW (the real time without one),
+# when this installation is over. Its days are the calendar's; a time the clock skips that day is no slot, and one it
+# goes through twice is either of the two, the earlier first. It is the owner transfer's reading (review_first_look in
+# owner-transfer.py, the same lines): the zone data knows both readings of a repeated hour however long it is, and GNU
+# date gives only one of them (Codex, 05.12.2026).
+memory_review_first_look() {
+  local now="${1:-$(date +%s)}"
+  python3 - "$TIMEZONE" "$now" <<'PY' 2>/dev/null || echo $((now + 900))
+import sys
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+now = int(sys.argv[2])
+try:
+    clock = ZoneInfo(sys.argv[1])
+except Exception:
+    print(now + 900)
+    raise SystemExit
+today = datetime.fromtimestamp(now, clock).date()
+for day in (today, today + timedelta(days=1)):
+    for hour in (3, 15):
+        wall = datetime(day.year, day.month, day.day, hour)
+        for fold in (0, 1):
+            slot = int(wall.replace(tzinfo=clock, fold=fold).timestamp())
+            if datetime.fromtimestamp(slot, clock).replace(tzinfo=None) == wall and slot >= now + 900:
+                print(slot)
+                raise SystemExit
+print(now + 900)
+PY
+}
 ensure_memory_review_task() {
-  local queued prompt
+  local queued prompt at
   [[ "${OWNER_CHAT_ID:-}" =~ ^[1-9][0-9]{0,19}$ ]] || return 0
   prompt="$(cat "$KIT/assets/templates/memory-review-prompt.txt")"
+  at=$(memory_review_first_look)
   for queued in "$H"/.atarax/reminders/*-memory-review.rem; do
     if [[ "${queued##*/}" =~ ^[0-9]+-memory-review\.rem$ ]]; then
       # The queued task carries the review's text of the kit that put it in. A kit with another text gives the task
@@ -1695,11 +1729,16 @@ ensure_memory_review_task() {
       runuser -u "$AGENT_USER" -- env HOME="$H" timeout 60 "$H/bin/reminder-task" retext --task memory-review \
         --text "$prompt" >/dev/null \
         || echo "      WARN: текст огляду пам’яті не оновлено; наступне встановлення чи оновлення спробує ще раз"
+      # A review of a kit before 05.12.2026 looks every two minutes: it moves to twice a day where it stands, so the
+      # batch its check printed and its count stay with it. One on any other grid is left as it is.
+      runuser -u "$AGENT_USER" -- env HOME="$H" timeout 60 "$H/bin/reminder-task" retime --task memory-review \
+        --at "$at" --every "$MEMORY_REVIEW_EVERY" --if-every 120 >/dev/null \
+        || echo "      WARN: розклад огляду пам’яті не оновлено; наступне встановлення чи оновлення спробує ще раз"
       return 0
     fi
   done
   runuser -u "$AGENT_USER" -- env HOME="$H" timeout 60 "$H/bin/reminder-task" repeat --task memory-review \
-    --chat "$OWNER_CHAT_ID" --at "$(( $(date +%s) + 900 ))" --every 120 --timezone "$TIMEZONE" \
+    --chat "$OWNER_CHAT_ID" --at "$at" --every "$MEMORY_REVIEW_EVERY" --timezone "$TIMEZONE" \
     --run --self-deliver --retry-safe --check '$HOME/bin/owner-chat-recent review-check' \
     --text "$prompt" >/dev/null \
     || echo "      WARN: завдання огляду пам’яті не поставлено; наступне встановлення чи оновлення спробує ще раз"

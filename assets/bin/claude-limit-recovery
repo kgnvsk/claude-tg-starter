@@ -186,6 +186,8 @@ LIMIT_ERROR_PATTERN = re.compile(
 )
 PROVIDER_LIMIT_CLASS = re.compile(r"(?:session|weekly|usage|rate)[ _-]?limit|usage[ _-]?credits", re.IGNORECASE)
 OVERLOAD_PATTERN = re.compile(r"\bOverloaded\b", re.IGNORECASE)
+# The line may end with one known note: " · progress saved", or " · out of usage credits" after a weekly limit
+# (Ікспі, 05.12.2026: "resets Dec 8, 6pm (Europe/Lisbon) · out of usage credits" was read as no reset at all).
 LIMIT_PATTERN = re.compile(
     # Клас ліміту є частиною стабільного ключа дедуплікації.
     rf"\A(?:You've hit your (?P<kind>{LIMIT_KINDS}) limit · resets "
@@ -194,7 +196,7 @@ LIMIT_PATTERN = re.compile(
     r"(?::(?P<minute>[0-5][0-9]))?"
     r"(?P<period>am|pm) "
     rf"\((?P<zone>UTC|(?:{ZONE_SEGMENT}/)+{ZONE_SEGMENT})\)"
-    r"(?: · progress saved)?\Z"
+    r"(?: · (?:progress saved|out of usage credits))?\Z"
 )
 # A weekly limit or usage credits reset on a later day: "resets Aug 23, 5pm (UTC)",
 # with the year when it differs: "resets Jan 2, 2027, 9am (Europe/Kyiv)".
@@ -207,7 +209,7 @@ DATED_LIMIT_PATTERN = re.compile(
     r"(?::(?P<minute>[0-5][0-9]))?"
     r"(?P<period>am|pm) "
     rf"\((?P<zone>UTC|(?:{ZONE_SEGMENT}/)+{ZONE_SEGMENT})\)"
-    r"(?: · progress saved)?\Z"
+    r"(?: · (?:progress saved|out of usage credits))?\Z"
 )
 NUMERIC_CHAT_ID = re.compile(r"\A-?[0-9]+\Z")
 NUMERIC_MESSAGE_ID = re.compile(r"\A[0-9]+\Z")

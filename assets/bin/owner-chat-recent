@@ -13,9 +13,10 @@ hook's context holds 10 000 characters, which was 7 of them (Arti, 13.11.2026). 
   review-check  the check of the scheduled memory review: prints what was said since the last review when there is
                 enough of it, nothing otherwise (then the model is not started) - the owner's private chat, and of
                 the other chats the agent's own messages only: the review runs unattended with the agent's full
-                rights, and what other people write must not steer it. A compaction makes it due at once: the
-                PreCompact hook leaves STATE/review-now. Any failure is silence and success (the scheduler runs a
-                task whose check failed), and a batch waits in STATE/review-batch until it has gone out whole.
+                rights, and what other people write must not steer it. It looks twice a day (every 12 hours from 03:00
+                or 15:00 of the agent's clock); a compaction makes the next look due: the PreCompact hook leaves
+                STATE/review-now. Any failure is silence and success (the scheduler runs a task whose check failed),
+                and a batch waits in STATE/review-batch until it has gone out whole.
 
 In company mode (TG_CORPORATE_SESSIONS=1 in the channel profile) every other chat has a session of its own, which
 keeps its own thread: the copy and the review are of the owner's private chat alone, and nothing that people write
@@ -55,7 +56,7 @@ REVIEW_MIN_OWNER = 10      # owner messages that make a review due
 REVIEW_MIN_OTHERS = 20     # ... or this many messages of the agent's own in other chats
 REVIEW_STALE_HOURS = 6     # ... or one message that has waited this long
 REVIEW_FIRST_HOURS = 48    # the first review looks this far back
-REVIEW_CAP = 60_000
+REVIEW_CAP = 150_000       # characters of one batch: two looks a day take a busy agent's day (up to ~260 000 seen)
 CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
 HELPER_VERSIONS = 30       # copies kept of each helper of the agent's own
 HELPER_LONG = 12_000       # characters past which a helper is named as long: merge what repeats, drop no rule
@@ -579,7 +580,7 @@ def main() -> int:
     except Exception as error:
         sys.stderr.write(f"owner-chat-recent: {mode}: {type(error).__name__}: {error}\n")
         # The check succeeds all the same: the scheduler runs a task whose check failed, which here would be a model
-        # run every two minutes with nothing to review. The next check tries again.
+        # run with nothing to review. The next check tries again.
         return 0 if mode == "review-check" else 1
     return 0
 

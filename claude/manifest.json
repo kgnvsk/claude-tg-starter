@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "50510a0e3a540b9a4830a4555e04a619829f1c58",
+  "sourceRevision": "ad23999b41f471ab1b68f5b8355fcf4329070853",
   "sourceDirty": false,
   "features": [
     "browser"
@@ -88,7 +88,7 @@
     "assets/bin/memory-open": "c9ed9335cc4aa96d00260bf643d71e6405caef44eae1e2a4dee0c540ba601d86",
     "assets/bin/memory-search": "6536ec596067f4b6a6b1b6cd30fbc9d90b43f6e1dcd9bae72099be0d8c978da9",
     "assets/bin/provider-quota": "96fa80f3f94f8408596b67390238cbaf4e10968eb7c29e58b9953a6e64d94fb0",
-    "assets/bin/reminder-task": "b885043cc07cba8d9cb034924ef15b141d558f49b64f46f92efce9f61c935b67",
+    "assets/bin/reminder-task": "0a481ee47a6e89908397e9666e4a10f0868382900bf977fa610999b7afc0f844",
     "assets/bin/set-openai-key": "3ca070b27074633c38b9d5ae4b56d82c3f97fec272b63d811b936d7b65614e88",
     "assets/bin/skill-doctor": "23f9dd86a9302eaec6ee43a470d8dc0bc2d60758dde54bc1f43a99679e64510d",
     "assets/bin/speak": "1d88fa4981403f1fc129e4721138103085d09ad47275fb3398e82d8c77acfae3",
@@ -215,7 +215,7 @@
     "home/bin/memory-search": "6536ec596067f4b6a6b1b6cd30fbc9d90b43f6e1dcd9bae72099be0d8c978da9",
     "home/bin/native-lifecycle": "4cd1e78a91a85ff5fb687edb82d097a2d9ee22a0e152c66b5c7624ffe7af8a99",
     "home/bin/provider-quota": "96fa80f3f94f8408596b67390238cbaf4e10968eb7c29e58b9953a6e64d94fb0",
-    "home/bin/reminder-task": "b885043cc07cba8d9cb034924ef15b141d558f49b64f46f92efce9f61c935b67",
+    "home/bin/reminder-task": "0a481ee47a6e89908397e9666e4a10f0868382900bf977fa610999b7afc0f844",
     "home/bin/set-openai-key": "3ca070b27074633c38b9d5ae4b56d82c3f97fec272b63d811b936d7b65614e88",
     "home/bin/skill-doctor": "23f9dd86a9302eaec6ee43a470d8dc0bc2d60758dde54bc1f43a99679e64510d",
     "home/bin/speak": "1d88fa4981403f1fc129e4721138103085d09ad47275fb3398e82d8c77acfae3",

@@ -57,7 +57,9 @@ import sys
 import tarfile
 import tempfile
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ROOT = Path(os.environ.get("OWNER_TRANSFER_TEST_ROOT", "/"))  # tests run against a fake root
 KIT = Path(__file__).resolve().parents[2]
@@ -776,7 +778,7 @@ def change(a: Agent, r: dict, old: str, values: dict[str, str], stamp: str, at: 
     if any((a.home / REMINDERS).glob("*-memory-review.rem")):
         task = [PY, KIT / "assets/bin/reminder-task"]
         must(as_agent(a, [*task, "cancel", "--task", "memory-review"], timeout=120), "огляд памʼяті", ok=(0, 2))
-        must(as_agent(a, [*task, "repeat", "--task", "memory-review", "--chat", r["owner"], "--at", str(at), "--every", "120",
+        must(as_agent(a, [*task, "repeat", "--task", "memory-review", "--chat", r["owner"], "--at", str(at), "--every", "43200",
                           "--timezone", values["TIMEZONE"], "--run", "--self-deliver", "--retry-safe",
                           "--check", "$HOME/bin/owner-chat-recent review-check",
                           "--text", (KIT / "assets/templates/memory-review-prompt.txt").read_text(encoding="utf-8")],
@@ -913,6 +915,27 @@ def settle_owner(a: Agent, saved: dict[str, str], live: str, chosen: str) -> tup
 
 def backup_folder(a: Agent, stamp: str) -> Path:
     return ROOT / "root/backups" / f"owner-transfer-{stamp}-{a.user}"
+
+
+def review_first_look(zone: str, now: float | None = None) -> int:
+    """The memory review's first look for the new owner, as install-core sets it (memory_review_first_look): the next
+    03:00 or 15:00 of the agent's clock that is at least a quarter of an hour after now."""
+    now = time.time() if now is None else now
+    try:
+        clock = ZoneInfo(zone)
+    except (ZoneInfoNotFoundError, ValueError):
+        return int(now) + 900  # reminder-task refuses the zone itself, and the transfer goes back
+    today = datetime.fromtimestamp(now, clock).date()
+    for day in (today, today + timedelta(days=1)):
+        for hour in (3, 15):
+            wall = datetime(day.year, day.month, day.day, hour)
+            # A time the clock skips that day reads back as another and is no slot; one it goes through twice is either
+            # of the two, the earlier first (fold 0), as install-core has it.
+            for fold in (0, 1):
+                slot = int(wall.replace(tzinfo=clock, fold=fold).timestamp())
+                if datetime.fromtimestamp(slot, clock).replace(tzinfo=None) == wall and slot >= now + 900:
+                    return slot
+    return int(now) + 900
 
 
 def free_stamp(a: Agent) -> str:
@@ -1087,7 +1110,7 @@ def under_lock(a: Agent, uid: int, r: dict, saved: dict[str, str]) -> tuple[int,
     skills = preflight(a, values)
     if state_of(a.unit) != "active":
         refuse("Агент зараз не працює: запусти його й повтори передачу")
-    stamp, at = free_stamp(a), int(time.time()) + 900
+    stamp, at = free_stamp(a), review_first_look(values["TIMEZONE"])
     record = {"user": a.user, "unit": a.unit, "from": old, "to": r["owner"], "previous": r["previous"], "at": stamp}
     return locked(a, uid, r, old, values, skills, stamp, at, record)
 

@@ -417,11 +417,11 @@ def delivery_journals(rem_dir, task):
             and saved_run_headers(journal / "source.rem").get("TASK") == task]
 
 
-def replace_text(path, value):
+def replace_text(path, value, end="\n"):
     fd, temporary = tempfile.mkstemp(prefix=".reminder-task.", dir=path.parent)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(value + "\n")
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:  # the line ends as given (retime)
+            handle.write(value + end)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
@@ -770,6 +770,51 @@ def retext_task(rem_dir, task, text, actor=None, chat=None):
     return f"VERIFIED task={task} mode=retext files={len(records)} changed={changed}"
 
 
+def retime_task(rem_dir, task, at, every, actor=None, chat=None, if_every=None):
+    """Put a queued repeating task on another grid - its next time and its interval - and keep the rest of it: its file,
+    its count, its text, every other header. The kit's memory review goes from a look every two minutes to two a day
+    this way (owner, 05.12.2026: «Должно быть пару раз в день всего») without leaving the queue: the batch its check
+    already printed is kept under the task file's name and goes to its next run. With if_every only a task on that
+    interval moves: an update moves the kit's old grid and leaves one somebody chose alone."""
+    records = task_records(rem_dir, task)
+    if not records:
+        raise TaskError(f"task is not queued: {task}")
+    require_scope(records, actor, chat)
+    if infer_mode(records, task)[0] != "repeat":
+        raise TaskError(f"task does not repeat: {task}")
+    (record,) = records
+    # The headers are checked numbers by now (infer_mode): 0120 is two minutes too.
+    if if_every is not None and int(record.headers["REPEAT_SECONDS"]) != if_every:
+        return f"VERIFIED task={task} mode=retime files=1 changed=0"
+    if int(record.headers["EPOCH"]) == at and int(record.headers["REPEAT_SECONDS"]) == every:
+        return f"VERIFIED task={task} mode=retime files=1 changed=0"
+    # A time gone by may be an occurrence the scheduler has a journal of: it would skip the task until that is pruned.
+    if at <= time.time():
+        raise TaskError("the new EPOCH is not in the future")
+    if "UNTIL_EPOCH" in record.headers and int(record.headers["UNTIL_EPOCH"]) < at:
+        raise TaskError("UNTIL_EPOCH precedes the new EPOCH")
+    # Only the leading header block is rewritten; the text after it is copied as it is, whatever its lines look like,
+    # line ends and a missing last one too.
+    with record.path.open(encoding="utf-8", newline="") as handle:
+        lines = handle.read().splitlines(keepends=True)
+    count = 0
+    while count < len(lines) and HEADER_RE.fullmatch(lines[count].rstrip("\r\n")):
+        count += 1
+    if count != len(record.headers):
+        raise TaskError(f"cannot tell the headers from the text in {record.path}")
+    kept = []
+    for line in lines[:count]:
+        key = HEADER_RE.fullmatch(line.rstrip("\r\n")).group(1)
+        if key == "EPOCH":
+            kept.append(f"EPOCH={at}\n")
+        elif key == "REPEAT_SECONDS":
+            kept.append(f"REPEAT_SECONDS={every}\n")
+        elif key not in ("CADENCE_EPOCH", "LOCAL_ANCHOR"):  # anchors of the old grid: the new one starts at EPOCH
+            kept.append(line)
+    replace_text(record.path, "".join([*kept, *lines[count:]]), end="")
+    return f"VERIFIED task={task} mode=retime files=1 changed=1"
+
+
 @contextmanager
 def queue_lock(rem_dir, lock_file):
     rem_dir.mkdir(parents=True, exist_ok=True)
@@ -891,6 +936,13 @@ def parser():
     identity(retext)
     retext.add_argument("--chat")
     retext.add_argument("--text", required=True)
+    retime = commands.add_parser("retime", help="put a queued repeating task on another grid: its next time and its "
+                                 "interval; its text, count and other headers stay")
+    identity(retime)
+    retime.add_argument("--chat")
+    retime.add_argument("--at", required=True)
+    retime.add_argument("--every", required=True)
+    retime.add_argument("--if-every", help="move the task only while it repeats at this interval")
     return root
 
 
@@ -927,6 +979,11 @@ def normalize(args):
     if args.command in {"one", "repeat"}:
         args.at = uint(args.at, "EPOCH", positive=True)
         args.text = body_text(args.text)
+    if args.command == "retime":
+        args.at = uint(args.at, "EPOCH", positive=True)
+        args.every = uint(args.every, "REPEAT_SECONDS", positive=True)
+        if args.if_every is not None:
+            args.if_every = uint(args.if_every, "REPEAT_SECONDS", positive=True)
     if args.command == "repeat":
         args.every = uint(args.every, "REPEAT_SECONDS", positive=True)
         args.timezone = timezone_name(args.timezone)
@@ -976,6 +1033,8 @@ def main():
                 result = verified_status(rem_dir, args.task, args.actor, args.chat, args.legacy_prefix)
             elif args.command == "retext":
                 result = retext_task(rem_dir, args.task, args.text, args.actor, args.chat)
+            elif args.command == "retime":
+                result = retime_task(rem_dir, args.task, args.at, args.every, args.actor, args.chat, args.if_every)
             else:
                 result = cancel_task(rem_dir, args.task, args.actor, args.chat, args.legacy_prefix)
         print(result)

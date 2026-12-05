@@ -513,6 +513,43 @@ for line in out.splitlines():
 PY
 }
 
+# Other occurrences of the same task that wait for a Claude limit to reset. other_limit_waits owed JOURNAL: true when
+# one of them runs no later than this one would (run_occurrence). other_limit_waits older JOURNAL: true when one of
+# them was due before it and may run now, as deliver_saved_run and retry_limited_run judge it, and
+# other_limit_waits drop JOURNAL NAME removes them
+# (retry_limited_run: NAME is the task's, read before the run, for a delivered journal is gone).
+other_limit_waits() {
+  local mode="$1" journal="$2" other name="${3:-}" other_name other_state mine="" theirs
+  [ -n "$name" ] || first_line "$journal/name" name || return 1
+  if [ "$mode" = older ]; then
+    mine=$(header_value "$journal/source.rem" EPOCH)
+    is_uint "$mine" || return 1
+    mine=$(decimal_value "$mine")
+  fi
+  for other in "$RUN_DELIVERY_DIR"/*/; do
+    other="${other%/}" other_name="" other_state=""
+    [ "$other" != "$journal" ] && first_line "$other/name" other_name && [ "$other_name" = "$name" ] &&
+      first_line "$other/state" other_state && [ "$other_state" = limit_wait ] || continue
+    case $mode in
+      owed) # A wait that runs only after this one's reset (its limit ended early, another account) owes it nothing.
+            theirs=$(cat "$other/retry-at" 2>/dev/null) || theirs=""
+            mine=$(cat "$journal/limit-reset" 2>/dev/null) || mine=""
+            is_uint "$theirs" && is_uint "$mine" &&
+              [ "$(decimal_value "$theirs")" -gt "$(( $(decimal_value "$mine") + 60 ))" ] && continue
+            return 0 ;;
+      older) # A later reset of its own (another account) or its quiet hours hold nobody back.
+             theirs=$(cat "$other/retry-at" 2>/dev/null) || theirs=""
+             is_uint "$theirs" && [ "$tick_now" -lt "$(decimal_value "$theirs")" ] && continue
+             in_quiet_hours "$other/source.rem" && continue
+             theirs=$(header_value "$other/source.rem" EPOCH)
+             is_uint "$theirs" && [ "$(decimal_value "$theirs")" -lt "$mine" ] && return 0 ;;
+      drop) rm -rf -- "$other" &&
+              log_message "scheduled run $(basename "$other"): dropped; $(basename "$journal") of the same task ran after the reset" ;;
+    esac
+  done
+  [ "$mode" = drop ]
+}
+
 # The reset the CLI names, as epoch seconds, or nothing: when a limited retry-safe run may go again.
 limit_reset_epoch() {
   python3 - "$(dirname "${BASH_SOURCE[0]}")" "${now:-$(date +%s)}" "$1" <<'PY' 2>/dev/null
@@ -530,6 +567,22 @@ for line in out.splitlines():
         print(reset.epoch_ms // 1000, end="")
         break
 PY
+}
+
+# What a look found, given to a run that a Claude limit refused, waits (run_agent_task) instead of going to a new run at
+# every slot (Ікспі, 05.12.2026: the memory review's batch went to 131 runs in four hours of a weekly limit, each failing
+# in a second; Volchenko's watchers failed the same way, dozens a day). It waits until the reset that limit named, or an
+# hour if that comes first: credits bought or a new plan end a limit before its reset, so one run an hour tries, and a
+# run the limit refuses again waits another hour. True while that time is ahead and the sign-in file has not changed
+# since: a new sign-in may be an account with its limit left (a token refresh writes the file too, and costs a run).
+limit_hold() {
+  local hold_end credentials="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json"
+  hold_end=$(cat "$1/limit-hold" 2>/dev/null) && is_uint "$hold_end" || return 1
+  # The real time: an earlier run of this tick can take minutes.
+  if [ "$(decimal_value "$hold_end")" -le "${NOW_EPOCH:-$(date +%s)}" ] || [ "$credentials" -nt "$1/limit-hold" ]; then
+    rm -f "$1/limit-hold"
+    return 1
+  fi
 }
 
 # A headless run loads the agent's @-imported persona and rules only when its
@@ -816,6 +869,18 @@ run_agent_task() {
       fi
     fi
   fi
+  # Only a first run with a later occurrence to take the batch waits (Codex, 05.12.2026, second round). A retry
+  # (run_occurrence's attempt 2, whether its mark could be written or not) is the one run its batch was promised and goes
+  # as before: an empty answer from the wait would release the batch unread. A one-shot task or the last slot of a finite
+  # repeat, its record already settled, has no later occurrence to give it.
+  if [ -n "$pending" ] && [ -z "$held" ] && [ -s "$observed" ] && [ -f "$file" ] &&
+     [ "${attempt:-1}" != 2 ] && limit_hold "$pending"; then
+    # No look either: a look may move its mark, and what it found is given after the reset, with the batch.
+    log_message "check $(basename "$file"): Claude limit; what the look found waits until $(date -d "@$(cat "$pending/limit-hold" 2>/dev/null)" '+%F %H:%M' 2>/dev/null || cat "$pending/limit-hold" 2>/dev/null), no run now"
+    [ "$quiet" -eq 1 ] && return 3
+    printf 'NOTHING'
+    return 0
+  fi
   if [ -n "$pending" ] && [ -z "$held" ] && [ -s "$observed" ]; then
     # A count that cannot be read counts as given (Codex): one more look, and the run hears part may be done.
     offers=$(cat "$pending/offers" 2>/dev/null) && is_uint "$offers" && offers=$(decimal_value "$offers") || offers=1
@@ -832,7 +897,10 @@ run_agent_task() {
       [ -f "$part" ] || continue
       atomic_text "$pending/incomplete" 1 && add_look "$pending" "$part" || { held=1; break; }
     done
-    if [ -z "$held" ]; then
+    # The kit's memory review gets its kept batch alone (Codex, 05.12.2026): its check reads on from a cursor, so what is
+    # new waits for the next look and loses nothing, and with looks twice a day each look could add a whole day to an
+    # offer that one run already could not get through.
+    if [ -z "$held" ] && ! kit_task "$task_id" "${check_cmd:-}"; then
       part="$pending/look.$$"
       queue_lend
       (queue_fd_closed; cd "$workdir" && PATH="$agent_path" ATARAX_SUPPRESS_TELEGRAM=1 ${limit:+${bound}timeout 60} bash -c "$check_cmd" 2>/dev/null) > "$part"
@@ -975,6 +1043,15 @@ $out"
       local reset
       reset=$(limit_reset_epoch "$out")
       is_uint "$reset" && atomic_text "$check_journal/limit-reset" "$reset"
+      # What the look found waits for that reset too, an hour of the real time at most (limit_hold): the tick may have
+      # run for minutes before this run.
+      if [ -n "$pending" ] && is_uint "$reset"; then
+        local hold_until hour_on=$(( $(decimal_value "${NOW_EPOCH:-$(date +%s)}") + 3600 ))
+        hold_until=$(decimal_value "$reset")
+        [ "$hold_until" -le "$hour_on" ] || hold_until=$hour_on
+        atomic_text "$pending/limit-hold" "$hold_until" ||
+          log_message "run $(basename "$file"): the limit's reset not kept with what the look found"
+      fi
     fi
     # The owner hears about it rather than facing silence. Status 4 marks the
     # printed notice as the owner's, never the task's chat: that can be a group
@@ -2030,6 +2107,10 @@ run_occurrence() {
   rc=$?
   local limit_retry=0 reset
   [ "$rc" = 4 ] && [ -s "$journal/limit-reset" ] && retry_allowed "$journal" && limit_retry=1
+  # A repeating task waits for a reset once (Codex, 05.12.2026): its occurrences after the first one that waits fail as
+  # before, and after a week's limit no pile of late runs goes off at once.
+  [ "$limit_retry" = 0 ] || [ -z "$(header_value "$journal/source.rem" REPEAT_SECONDS)" ] ||
+    ! other_limit_waits owed "$journal" || limit_retry=0
   # Stopped by the end of its tick, not by its own cap: a retry-safe run goes again with a whole tick and the owner hears
   # it, as when cron killed it (retry_dead_run). Its runner record stays for that retry.
   if [ "$rc" = 4 ] && [ "${tick_cut:-0}" = 1 ] && retry_allowed "$journal"; then
@@ -2215,9 +2296,28 @@ retry_limited_run() {
     log_message "retry of limited run $(basename "$journal") waits for the next tick: this one has run ${SECONDS}s"
     return 0
   fi
+  # One wait of a repeating task runs, the one due first of those that may run now, and the others go once it has an
+  # outcome (Codex, 05.12.2026): a kit before 05.12.2026 let every limited occurrence wait, and they all ran at once
+  # after the reset. Journals are walked in the order of their names, not of their times. An outcome is an answer
+  # delivered (its journal is gone) or kept, Telegram's unconfirmed delivery of it too, or a failure saved for the
+  # owner, an empty answer among them: one retry after the reset, as for a task with one wait. A run that never started
+  # or whose answer or failure was not saved leaves the others waiting, and one of them runs instead. A tick killed
+  # between the delivery and the drop lets one more run: a late result twice, never none.
+  local repeating="" wait_name=""
+  [ -z "$(header_value "$source" REPEAT_SECONDS)" ] || repeating=1
+  if [ -n "$repeating" ] && other_limit_waits older "$journal"; then
+    log_message "retry of limited run $(basename "$journal") waits: an occurrence of the same task due before it runs first"
+    return 0
+  fi
+  first_line "$journal/name" wait_name
   atomic_text "$journal/state" running || return 0
   log_message "retrying scheduled run $(basename "$journal") once: its Claude limit has reset"
   run_occurrence "$journal" "$source" "$(message_body "$source")" 2 "$late"
+  [ -n "$repeating" ] || return 0
+  local outcome=""
+  first_line "$journal/state" outcome
+  [ -d "$journal" ] && [ ! -f "$journal/result.txt" ] && [ "$outcome" != agent_failed ] ||
+    other_limit_waits drop "$journal" "$wait_name"
 }
 
 [ -d "$REM_DIR" ] || exit 0
