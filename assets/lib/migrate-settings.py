@@ -35,6 +35,11 @@ MANAGED_HOOKS = (
     # Missing until 19.11.2026: the hook noted what a session's instructions hold at its start, and nothing ran it then.
     ("SessionStart", "startup|resume", "{H}/bin/tg-context-inject --instructions-read", 5),
     ("UserPromptSubmit", None, "{H}/bin/tg-context-inject", 5),
+    # Owner, 05.12.2026 («Откуда опять 3500 знаков?»): the owner's section whole however long, in parts the CLI passes
+    # whole (owner-rules-part PARTS), with every message, after a compaction and at every helper's start.
+    *((event, matcher, f"{{H}}/bin/owner-rules-part {number}", 5)
+      for event, matcher in (("UserPromptSubmit", None), ("SessionStart", "compact"), ("SubagentStart", None))
+      for number in range(1, 5)),
     # In the template since 18.08.2026 and missing here until 10.11.2026: an agent installed earlier had the file and
     # no registration, so its subagent results were never checked.
     ("UserPromptSubmit", None, "{H}/bin/subagent-result-nudge", 5),

@@ -72,7 +72,11 @@ def probe(model: str) -> tuple[bool, str]:
         return False, f"the probe could not start: {error}"
     if run.returncode == 0:
         return True, ""
-    detail = " ".join((run.stderr or run.stdout or "").split())[-240:]
+    # The CLI answers on stdout, an error result included, so its answer is read last. Its stderr
+    # comes before it, less the warning about a sign-in near its end: that one names no cause.
+    errors = "\n".join(
+        line for line in run.stderr.splitlines() if not line.startswith("Warning: this sign-in "))
+    detail = " ".join(f"{errors}\n{run.stdout}".split())[-240:]
     return False, detail or f"exit {run.returncode}"
 
 

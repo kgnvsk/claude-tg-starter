@@ -943,6 +943,15 @@ ${prompt}"
   rules_chat=$(header_value "$rules_source" ORIGIN_CHAT 2>/dev/null)
   rules_thread=$(header_value "$rules_source" ORIGIN_THREAD 2>/dev/null)
   [ -n "$rules_chat" ] || { rules_chat="$chat"; rules_thread="${thread_id:-}"; }
+  # The answer is what the CLI prints to stdout; what it says beside it on stderr is no part of the result. In the last
+  # ten days of a sign-in CLI 2.1.335 opens every text run there with «Warning: this sign-in ends between …», and read
+  # as one stream with the answer that line reached the task's chat, a run that answered NOTHING included (Volchenko,
+  # 30.11.2026). A failed run still reads its cause from both, the answer last, less that warning: it names no cause.
+  # Without a file to keep it in, stderr is dropped and the run goes on.
+  local err
+  err=$(mktemp "${check_journal:-${TMPDIR:-/tmp}}/stderr.XXXXXX") || err=""
+  # The run opens it from its own folder.
+  case "$err" in ""|/*) ;; *) err="$PWD/$err" ;; esac
   # A task started from the live session must not settle that session's pending
   # request with its own sends: it runs without the service's delivery binding.
   queue_lend
@@ -952,9 +961,12 @@ ${prompt}"
       ATARAX_TASK_QUIET="$quiet" ATARAX_TASK_ID="${task_id:-$(basename "$file" .rem)}" \
       ATARAX_TASK_OCCURRENCE="$epoch" ATARAX_TASK_RUN_KEY="${quiet_run_key:-}" \
       ATARAX_TASK_DELIVERY_DIR="$REM_DIR/.quiet-delivery" &&
-    ATARAX_SUPPRESS_TELEGRAM=1 ATARAX_TASK_DELIVERY=1 $limit "$HOME/.local/bin/claude" -p --output-format text <<<"$prompt" 2>&1)
+    ATARAX_SUPPRESS_TELEGRAM=1 ATARAX_TASK_DELIVERY=1 $limit "$HOME/.local/bin/claude" -p --output-format text <<<"$prompt" 2>"${err:-/dev/null}")
   rc=$?
   queue_retake
+  [ "$rc" = 0 ] || out="$(grep -av '^Warning: this sign-in ' "$err" 2>/dev/null)
+$out"
+  rm -f "$err"
   [ "$rc" = 124 ] && [ "$shortened" = 1 ] && tick_cut=1
   if [ $rc -ne 0 ]; then
     log_message "run $(basename "$file"): помилка виконання rc=$rc: $(printf '%s' "$out" | tail -c 200 | tr '\n' ' ')"

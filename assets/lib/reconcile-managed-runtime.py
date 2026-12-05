@@ -115,6 +115,7 @@ MANAGED_BIN_NAMES = frozenset(
         "tender-watch",
         "tg-answer-check",
         "tg-context-inject",
+        "owner-rules-part",
         "tg-compaction-notice",
         "compaction-instructions.txt",
         "tg-confirm-press",

@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""The owner's section of ~/CLAUDE.md in front of the model, whole, however long it is.
+
+Арти, 05.12.2026 (owner: «Откуда опять 3500 знаков? … сделай уже просто так, чтобы все четко работало»): until then
+tg-context-inject repeated the section only up to 3 500 characters and past that printed one line saying where it was;
+from 11.11 Arti's 12 000 never reached a turn. One hook's text passes the CLI whole only up to 10 000 characters, so
+settings.json runs `owner-rules-part N` for N = 1..PARTS, and each run prints its own part or nothing: with every
+message, after a compaction and at every helper's start (owner, 04.12.2026: «если где-то работают помощники, они тоже
+должны работать по правилам Артура»). A scheduled task of the agent (ATARAX_TASK_DELIVERY) and its helpers get them too;
+other suppressed sessions nothing. An agent moved to rules by scope (agent-rules' MIGRATED marker) gets its rules from
+tg-context-inject. A program of its own, so an older tg-context-inject (a kit put back) never meets these registrations:
+it would take them for its own message run and claim the message a second time.
+Reads hook JSON from stdin, prints hook JSON. Fails open: any trouble prints {"continue": true}.
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+PARTS = 4
+PART_ROOM = 9500  # one part with its head: the CLI hands a hook's text on whole only up to 10 000 characters
+HEAD_ROOM = 250
+TAIL_ROOM = 400
+RULES_DIR = Path(os.environ.get("AGENT_RULES_DIR") or Path.home() / ".local/share/agent-rules")
+
+
+def units(text: str) -> int:
+    """Length as JavaScript and the CLI count it (UTF-16 code units): an emoji counts twice."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def rules_migrated() -> bool:
+    marker = RULES_DIR / "MIGRATED"
+    return marker.is_file() and not marker.is_symlink()
+
+
+def owner_section(path: Path | None = None) -> str:
+    """The owner's own section of ~/CLAUDE.md, without managed imports and Novsky's installation contacts (as
+    tg-context-inject read it from 09.10.2026). Арти, 09.10.2026: 24 rules at the end of ~100 KB of instructions were
+    followed only after the owner reminded."""
+    try:
+        lines = (path or Path.home() / "CLAUDE.md").read_text(encoding="utf-8").splitlines()
+        start = next(i for i, line in enumerate(lines) if line.strip() == "# Правила власника")
+    except (OSError, UnicodeError, StopIteration):
+        return ""
+    body, block = [], None
+    for line in lines[start + 1:]:
+        # Novsky's installation contacts are not rules, but the owner's rules go on below them (Арти, 10.10.2026: every
+        # rule since 07.10 sat under the block and none reached a turn). The next top-level part ends the section.
+        if line.startswith("<!-- /novsky-"):
+            block = None
+            continue
+        if line.startswith("<!-- novsky-"):
+            # Some agents put owner rules before the contacts heading but
+            # inside its marker. Keep that preamble; the contacts themselves
+            # and all other managed blocks must still stay out of owner rules.
+            block = "contacts-preamble" if line.strip() == "<!-- novsky-installation-people -->" else "skip"
+            continue
+        if block == "contacts-preamble" and line.strip() == "## Installation contacts":
+            block = "skip"
+        if block == "skip":
+            continue
+        if line.startswith("# "):
+            break
+        body.append(line.rstrip())
+    return "\n".join(body).strip()
+
+
+def rules_head(number: int, count: int, whole: bool = True) -> str:
+    if count == 1 and whole:
+        return "OWNER RULES (the owner's section of ~/CLAUDE.md, re-read every turn; follow them in this answer):\n"
+    together = (f"the {count} parts together are the whole section" if whole
+                else f"these {count} parts are its beginning, and the last one says where the rest is")
+    return (f"OWNER RULES, part {number} of {count} (the owner's section of ~/CLAUDE.md, re-read every turn; {together}; "
+            "follow every rule in this answer):\n")
+
+
+def _size(char: str) -> int:
+    return 2 if ord(char) > 0xFFFF else 1
+
+
+def _back(text: str, start: int, end: int, room: int) -> int:
+    """The first index of the longest tail of text[start:end] that holds at most `room` units."""
+    used = 0
+    while end > start and used + _size(text[end - 1]) <= room:
+        used, end = used + _size(text[end - 1]), end - 1
+    return end
+
+
+def _cut(text: str, start: int, room: int, nice: bool) -> int:
+    """Where the piece of `text` from `start` ends: as much as fits in `room` units; when `nice`, back to the last line
+    end in the last tenth of that, else to the last space in its second half (both counted in units). A part never goes
+    out nearly empty, so long lines and long paragraphs fill the parts as short ones do (Codex 05.12)."""
+    used, end = 0, start
+    while end < len(text) and used + _size(text[end]) <= room:
+        used, end = used + _size(text[end]), end + 1
+    if end == len(text) or not nice:
+        return end
+    line_end = text.rfind("\n", _back(text, start, end, used // 10), end)
+    if line_end >= 0:
+        return line_end + 1
+    space = text.rfind(" ", _back(text, start, end, used // 2), end)
+    return space + 1 if space >= 0 else end
+
+
+def _slices(text: str, room: int, nice: bool = True) -> list[str]:
+    """Consecutive pieces of `text` of at most `room` units each that join back into it exactly."""
+    if room < 2:
+        raise ValueError("a piece needs room for at least one character of two units")
+    pieces, start = [], 0
+    while start < len(text):
+        end = _cut(text, start, room, nice)
+        pieces.append(text[start:end])
+        start = end
+    return pieces
+
+
+def owner_rules(path: Path | None = None, room: int = PART_ROOM, limit: int = PARTS) -> list[str]:
+    """The owner's section whole, in parts that each pass the CLI whole and that join back into it exactly. Nothing is
+    cut (owner, 23.10.2026); a section longer than `limit` parts says so in every head and in its last part where the
+    rest begins, never quietly."""
+    text = owner_section(path)
+    if not text:
+        return []
+    if units(rules_head(1, 1)) + units(text) <= room:
+        return [rules_head(1, 1) + text]
+    body = room - HEAD_ROOM - TAIL_ROOM
+    chunks = _slices(text, body)
+    if len(chunks) > limit:  # cuts at any character hold the most: a section that fits the parts goes whole
+        # One unit from the head's reserve (a head is under 200): an emoji kept whole can leave a unit of a part empty.
+        hard = _slices(text, body + 1, nice=False)
+        chunks = hard if len(hard) <= limit else chunks  # past them, the rest begins at a line or a word, easy to find
+    tail = ""
+    if len(chunks) > limit:
+        rest = "".join(chunks[limit:])
+        first = next((line.strip() for line in rest.split("\n") if line.strip()), "")[:80]
+        tail = (f"\n\n[The owner's section goes on past these {limit} parts: {units(rest)} more characters. Read them in "
+                f"~/CLAUDE.md, from the words «{first}» to the end of the section, before you answer.]")
+        chunks = chunks[:limit]
+    parts = [rules_head(number, len(chunks), whole=not tail) + chunk for number, chunk in enumerate(chunks, 1)]
+    parts[-1] += tail
+    return parts
+
+
+def wanted(event: object, source: object = None) -> bool:
+    if event not in ("UserPromptSubmit", "SessionStart", "SubagentStart") or (event == "SessionStart" and source != "compact"):
+        return False  # a session's start reads ~/CLAUDE.md itself; settings.json runs the parts after a compaction alone
+    # Nested workers and other suppressed sessions get nothing of the owner's; his own scheduled task and its helpers do,
+    # again after a compaction of its run (no later message brings them back to a `claude -p` run).
+    return os.environ.get("ATARAX_SUPPRESS_TELEGRAM") != "1" or os.environ.get("ATARAX_TASK_DELIVERY") == "1"
+
+
+def main() -> None:
+    output = {"continue": True}
+    try:
+        number = int(sys.argv[1])
+        data = json.loads(sys.stdin.read() or "{}")
+        event = data.get("hook_event_name")
+        parts = owner_rules() if wanted(event, data.get("source")) and not rules_migrated() else []
+        if 1 <= number <= len(parts):
+            output["hookSpecificOutput"] = {"hookEventName": event, "additionalContext": parts[number - 1]}
+    except Exception:
+        output = {"continue": True}
+    print(json.dumps(output))
+
+
+if __name__ == "__main__":
+    main()

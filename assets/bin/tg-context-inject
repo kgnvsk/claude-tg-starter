@@ -23,48 +23,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-RULES_CAP = 3500
-
-
-def owner_rules(path: Path | None = None, cap: int = RULES_CAP) -> str:
-    """The owner's own section of ~/CLAUDE.md, put in front of the model on every turn. Арти, 09.10.2026: 24 rules
-    at the end of ~100 KB of instructions were followed only after the owner reminded. Whole when short; past `cap`,
-    only where they are (owner, 23.10.2026: nothing the model reads is cut; their first words are not the rules —
-    port of ccd40aa6, lost with the V2 switch)."""
-    try:
-        lines = (path or Path.home() / "CLAUDE.md").read_text(encoding="utf-8").splitlines()
-        start = next(i for i, line in enumerate(lines) if line.strip() == "# Правила власника")
-    except (OSError, UnicodeError, StopIteration):
-        return ""
-    body, block = [], None
-    for line in lines[start + 1:]:
-        # Novsky's installation contacts are not rules, but the owner's rules go on below them (Арти, 10.10.2026: every
-        # rule since 07.10 sat under the block and none reached a turn). The next top-level part ends the section.
-        if line.startswith("<!-- /novsky-"):
-            block = None
-            continue
-        if line.startswith("<!-- novsky-"):
-            # Some agents put owner rules before the contacts heading but
-            # inside its marker. Keep that preamble; the contacts themselves
-            # and all other managed blocks must still stay out of owner rules.
-            block = "contacts-preamble" if line.strip() == "<!-- novsky-installation-people -->" else "skip"
-            continue
-        if block == "contacts-preamble" and line.strip() == "## Installation contacts":
-            block = "skip"
-        if block == "skip":
-            continue
-        if line.startswith("# "):
-            break
-        body.append(line.rstrip())
-    text = "\n".join(body).strip()
-    if not text:
-        return ""
-    head = "OWNER RULES (the owner's section of ~/CLAUDE.md, re-read every turn; follow them in this answer"
-    if units(head) + 3 + units(text) <= cap:  # as the CLI counts: a section of emoji is twice its characters
-        return head + "):\n" + text
-    return (f"OWNER RULES: {units(text)} characters in the owner's section of ~/CLAUDE.md, too long to repeat here. They "
-            "are in your instructions; if this session did not load ~/CLAUDE.md, read ~/CLAUDE.md whole before acting. "
-            "Follow every one of them in this answer.")
+# The owner's section of ~/CLAUDE.md reaches the model whole from ~/bin/owner-rules-part, a program of its own that
+# settings.json runs in parts (Арти, 05.12.2026: past 3 500 characters this hook printed one line saying where the
+# section was, and from 11.11 his 12 000 never reached a turn). This hook no longer repeats it.
 
 
 # Agents moved to rules by scope (docs/plans/2026-10-31-2116-feat-agent-rules-by-scope-plan.md) carry a MIGRATED
@@ -272,7 +233,8 @@ def _owner_chat_id() -> str:
 # (nested claude -p workers, cron sessions). Injecting the owner's private chat
 # there leaks his conversation into non-owner contexts and hands them his
 # chat_id — skip entirely. A scheduled task of the agent itself
-# (ATARAX_TASK_DELIVERY=1) still gets the owner's rules, and nothing of his chat.
+# (ATARAX_TASK_DELIVERY=1) still gets the owner's rules (a migrated agent's here;
+# the owner's section from owner-rules-part), and nothing of his chat.
 if os.environ.get("ATARAX_SUPPRESS_TELEGRAM") == "1":
     rules = ""
     if os.environ.get("ATARAX_TASK_DELIVERY") == "1":
@@ -282,7 +244,7 @@ if os.environ.get("ATARAX_SUPPRESS_TELEGRAM") == "1":
                 # the agent's home has just read ~/CLAUDE.md, the company rules with it.
                 rules = (scoped_rules(os.environ.get("ATARAX_RULES_CHAT"), os.environ.get("ATARAX_RULES_THREAD") or None,
                                       RULES_HOOK_ROOM, fresh=not INSTRUCTIONS_OFF)
-                         if rules_migrated() else owner_rules())
+                         if rules_migrated() else "")
         except Exception:
             rules = ""
     print(json.dumps({"continue": True, "hookSpecificOutput": {
@@ -1602,9 +1564,7 @@ def main() -> None:
     parts = [current_moment()]
     migrated = rules_migrated()
     session = data.get("session_id") if isinstance(data.get("session_id"), str) and not INSTRUCTIONS_OFF else None
-    rules = "" if migrated else owner_rules()
-    if rules:
-        parts.append(rules)
+    # The owner's section comes whole from owner-rules-part, not in this context.
     # The installer's notes about the owner belong to turns of the owner's own private chat alone: the request is
     # the one the Telegram envelope that opens the turn names, and agent-rules proves it in the ledger.
     brief = ""

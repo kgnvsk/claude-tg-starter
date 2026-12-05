@@ -1,9 +1,9 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-04.03b80c991016`
+- Реліз: `2026-12-05.50510a0e3a54`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `03b80c99101649650ab0adf9de7eaa48487aed45`
-- Дата релізу: `2026-12-04`
+- Ревізія вихідного комплекту: `50510a0e3a540b9a4830a4555e04a619829f1c58`
+- Дата релізу: `2026-12-05`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
 
@@ -19,7 +19,15 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    The confirm-press test runs in a kit without the company module
+    The test also takes a line's end that falls in the last tenth of a part (Codex, fifth round)
+    Hard cuts borrow a unit from the head's reserve: an emoji at the edge of four parts no longer pushes a fitting section past them
+    A section that fits the parts goes whole however it breaks
+    Parts fill up; managed lists stay sorted; the compaction test counts the parts
+    Review: parts join back into the owner's section exactly; SessionStart gives them after a compaction alone
+    The owner's section reaches every turn whole: owner-rules-part brings it in parts the CLI passes whole
+    A failed run leaves out only the sign-in warning; its stderr file is named from the root; the guard reads both streams
+    The model guard reads a refused probe's stderr only when the CLI gave no answer, and without its warnings
+    A scheduled run's result is the CLI's answer alone: what it warns on stderr no longer reaches the chat
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

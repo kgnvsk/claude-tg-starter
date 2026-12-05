@@ -186,6 +186,26 @@
             "type": "command",
             "command": "{{AGENT_HOME}}/bin/tg-context-inject",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/owner-rules-part 1",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/owner-rules-part 2",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/owner-rules-part 3",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/owner-rules-part 4",
+            "timeout": 5
           }
         ]
       },
@@ -216,6 +236,26 @@
             "type": "command",
             "command": "{{AGENT_HOME}}/bin/wiki-hot-inject --subagent",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/owner-rules-part 1",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/owner-rules-part 2",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/owner-rules-part 3",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/owner-rules-part 4",
+            "timeout": 5
           }
         ]
       }
@@ -226,6 +266,26 @@
           {
             "type": "command",
             "command": "{{AGENT_HOME}}/bin/tg-context-inject",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/owner-rules-part 1",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/owner-rules-part 2",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/owner-rules-part 3",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/owner-rules-part 4",
             "timeout": 5
           },
           {
