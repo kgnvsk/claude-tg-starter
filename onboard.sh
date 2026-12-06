@@ -58,7 +58,19 @@ validate_chat_id() { [[ "$1" =~ ^[0-9]{4,20}$ ]]; }
 validate_admin_ids() { [[ -z "$1" || "$1" =~ ^[0-9]{4,20}(,[0-9]{4,20})*$ ]]; }
 validate_bot_username() { local value="${1#@}"; [[ "$value" =~ ^[A-Za-z0-9_]{5,32}$ ]]; }  # no ending is asked: only a new bot's name must end in «bot», a collectible or a Premium one need not
 validate_bot_token() { [[ "$1" =~ ^[0-9]{6,12}:[A-Za-z0-9_-]{30,}$ ]]; }
-validate_license_key() { [[ -z "$1" ]] || [[ "$1" != *[[:space:]]* && ${#1} -le 1024 ]]; }
+# A key never holds whitespace or invisible marks, but one copied from a message can (06.12.2026: «PRO-   …» in a pinned post).
+# Every Unicode space and zero-width mark goes by its UTF-8 bytes: in the C locale [[:space:]] knows only ASCII.
+clean_license_key() {
+  local key="$1" mark
+  for mark in $'\xc2\x85' $'\xc2\xa0' $'\xc2\xad' $'\xe1\x9a\x80' \
+      $'\xe2\x80\x80' $'\xe2\x80\x81' $'\xe2\x80\x82' $'\xe2\x80\x83' $'\xe2\x80\x84' $'\xe2\x80\x85' $'\xe2\x80\x86' $'\xe2\x80\x87' \
+      $'\xe2\x80\x88' $'\xe2\x80\x89' $'\xe2\x80\x8a' $'\xe2\x80\x8b' $'\xe2\x80\x8c' $'\xe2\x80\x8d' $'\xe2\x80\x8e' $'\xe2\x80\x8f' \
+      $'\xe2\x80\xa8' $'\xe2\x80\xa9' $'\xe2\x80\xaf' $'\xe2\x81\x9f' $'\xe2\x81\xa0' $'\xe3\x80\x80' $'\xef\xbb\xbf'; do
+    key="${key//"$mark"/}"
+  done
+  printf '%s' "${key//[[:space:]]/}"
+}
+validate_license_key() { local key; key="$(clean_license_key "$1")"; [[ ${#key} -le 1024 ]]; }
 validate_timezone() { [ -f "/usr/share/zoneinfo/$1" ] && [[ "$1" != *..* ]]; }
 validate_email() { [[ -z "$1" || "$1" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]; }
 validate_openai_key() { [[ -z "$1" || "$1" =~ ^sk-[A-Za-z0-9_-]{20,}$ ]]; }
@@ -489,8 +501,28 @@ case "${confirmed:-}" in y|Y|yes|YES|да|Да|так|Так|т|Т) ;; *) echo "
 NOVSKY_LICENSE_KEY="${NOVSKY_LICENSE_KEY:-}"
 if [ "$(python3 "$PRODUCT_CONFIG" get productId)" != starter ] && [ -z "$NOVSKY_LICENSE_KEY" ]; then
   echo "Один придбаний ключ — один Telegram-бот. Ключ потрібен лише для першого встановлення бота і ніде не зберігається: повторне встановлення й оновлення цей бот проходить сам."
+  # A key copied with a line break inside reaches a terminal as several lines at once, the last maybe without its Enter.
+  # The prompt takes the first line; the rest is the key's too, and left unread it would run in the shell after the
+  # installer. At a terminal, echo is off from before the prompt until that rest is read without waiting for an Enter
+  # and 0.2 s pass with no input; input that comes later stays for the shell. The terminal comes back as it was however
+  # the installer ends; the earlier EXIT trap has nothing left to remove by now. Piped answers keep one line each.
+  key_tty=""
+  if [ -t 0 ]; then key_tty="$(stty -g 2>/dev/null)" || key_tty=""; fi
+  if [ -n "$key_tty" ]; then
+    trap 'stty "$key_tty" 2>/dev/null' EXIT
+    trap 'exit 130' INT TERM HUP
+    stty -echo 2>/dev/null || true
+  fi
   ask_secret NOVSKY_LICENSE_KEY "Ключ придбаного комплекту (введення приховано; Enter — якщо цей бот уже встановлювався)" 0 validate_license_key
+  if [ -n "$key_tty" ]; then
+    key_rest=""
+    if stty -icanon min 0 time 2 2>/dev/null; then key_rest="$(head -c 65536 2>/dev/null)" || key_rest=""; fi
+    # A terminal that does not come back keeps the traps, so the EXIT trap tries again as the installer ends.
+    if stty "$key_tty" 2>/dev/null; then trap - EXIT INT TERM HUP; fi
+    NOVSKY_LICENSE_KEY+="$key_rest"
+  fi
 fi
+NOVSKY_LICENSE_KEY="$(clean_license_key "$NOVSKY_LICENSE_KEY")"
 export NOVSKY_LICENSE_KEY TELEGRAM_BOT_TOKEN
 python3 "$KIT/assets/lib/agent-license.py" --saved-env "$ENV_OUT"
 

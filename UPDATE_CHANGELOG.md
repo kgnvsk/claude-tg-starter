@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-06.a68831d2afee`
+- Реліз: `2026-12-06.dd4a8f18b105`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `a68831d2afeec134c940b26826496aeea45fc974`
+- Ревізія вихідного комплекту: `dd4a8f18b105d7a00a3f7614c56526d1c689e818`
 - Дата релізу: `2026-12-06`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,8 +19,14 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Owner transfer: a failed rewrite of Novsky's settings leaves no temporary file
-    Owner transfer: Novsky's onboarding registry names the new owner too
+    tests: the rest of a paste is written once the first line's check has begun
+    onboard.sh: a terminal that does not come back keeps the key prompt's traps
+    onboard.sh: a pasted key's rest is read until input stops, the terminal restored on any exit
+    onboard.sh: a pasted key's last line without its Enter is read too
+    onboard.sh: a licence key pasted over several lines is read whole
+    onboard.sh: every Unicode space and zero-width mark goes in any locale
+    onboard.sh: the key cleaner also drops a figure space
+    onboard.sh: a licence key pasted with spaces or invisible characters goes on clean
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не
