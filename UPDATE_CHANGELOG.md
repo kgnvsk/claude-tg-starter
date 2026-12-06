@@ -1,9 +1,9 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-05.ad23999b41f4`
+- Реліз: `2026-12-06.806823f7b261`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `ad23999b41f471ab1b68f5b8355fcf4329070853`
-- Дата релізу: `2026-12-05`
+- Ревізія вихідного комплекту: `806823f7b2611f6d32b5e54a04ed96419a460be5`
+- Дата релізу: `2026-12-06`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
 
@@ -19,17 +19,19 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Огляд пам’яті: давнє очікування не забирає очікування нового ліміту
-    Огляд пам’яті: тест незаписаного збою падає ясно, а не помилкою
-    Огляд пам’яті: тест встановлення перевіряє точний перший слот
-    Огляд пам’яті: межа тесту витримує весняний перехід
-    Огляд пам’яті: зауваги Codex до шостого кола
-    Огляд пам’яті: зауваги Codex до п’ятого кола
-    Огляд пам’яті: зауваги Codex до четвертого кола
-    Огляд пам’яті: зауваги Codex до третього кола
-    Огляд пам’яті: зауваги Codex до другого кола
-    Огляд пам’яті: зауваги Codex до першого кола
-    Огляд пам’яті двічі на добу: 03:00 і 15:00, старе завдання переходить на місці
+    Independent review of the tenth pass: the comments say what the shared reads give and that the CLI may fork a part after the decision
+    Tenth Codex review of the narrow rules: a decision carries the start of its run, a part takes one of a run started less than 0.4 s before it and read by 4.6 s of that run, tg-context-inject that recorded one ends no sooner than 0.5 s from its start, the parts read at the same moments; getChat's failures other than transport stay loud
+    Ninth Codex review of the narrow rules: a decision from the fork's tick, tg-context-inject ends after the tick it decided in, the commit only inside the deadline; the parts stop waiting before tg-context-inject's cancel; an upload's answer cut short is unknown
+    Eighth Codex review of the narrow rules: a hook counts from the shell's fork, a decision only from the tick after it, the commit waits only for what is left, an answer cut short is uncertain
+    Seventh Codex review of the narrow rules: a part's run counts from its fork, a notice no decision proves takes no rules away, senders follow no redirect
+    Sixth Codex review of the narrow rules: a task's notice decided in its own turn after the context, a notice sent to no request takes no rules away
+    Fifth Codex review of the narrow rules: a task's return or stop gets the rules of where it is told to answer
+    Fourth Codex review of the narrow rules: a task's return gets its request's rules, a restart's first message opens a turn of the new run, a set is followed only whole, the owner's notice reads Telegram's own refusal
+    Narrow rules: the pointer test lets the owner's notice end before its home goes, and a test's comment says how the parts render now
+    Third Codex review of the narrow rules: rules only for a proven conversation, each part renders on its own with its set's mark, the owner notice reaches groups and never goes twice
+    Second Codex review of the narrow rules: the turn's conversation from the receiver's ledger, one render per event in the hook's time, a notice kept only once it reached the owner
+    Codex review of the narrow rules in parts: one render per event, a proven route, failures said
+    Rules by scope reach every turn whole in parts: a conversation's narrower rules get 35 000 characters instead of 6 000
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

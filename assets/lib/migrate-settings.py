@@ -36,8 +36,9 @@ MANAGED_HOOKS = (
     ("SessionStart", "startup|resume", "{H}/bin/tg-context-inject --instructions-read", 5),
     ("UserPromptSubmit", None, "{H}/bin/tg-context-inject", 5),
     # Owner, 05.12.2026 («Откуда опять 3500 знаков?»): the owner's section whole however long, in parts the CLI passes
-    # whole (owner-rules-part PARTS), with every message, after a compaction and at every helper's start.
-    *((event, matcher, f"{{H}}/bin/owner-rules-part {number}", 5)
+    # whole (owner-rules-part PARTS), with every message, after a compaction and at every helper's start. 10 s: a task's
+    # return waits for tg-context-inject's decision, which may take its whole 5 s, and is rendered after it.
+    *((event, matcher, f"{{H}}/bin/owner-rules-part {number}", 10)
       for event, matcher in (("UserPromptSubmit", None), ("SessionStart", "compact"), ("SubagentStart", None))
       for number in range(1, 5)),
     # In the template since 18.08.2026 and missing here until 10.11.2026: an agent installed earlier had the file and
@@ -225,7 +226,8 @@ def migrate(
             for action in entry.get("hooks", [])
             if isinstance(entry.get("hooks"), list)
         )
-        if already_present and event == "Stop":
+        # A registration whose time the kit raised keeps none of an older kit's 5 s (the parts had 5 s until 05.12.2026).
+        if already_present and (event == "Stop" or "/bin/owner-rules-part " in command):
             for entry in entries:
                 if not isinstance(entry, dict):
                     continue

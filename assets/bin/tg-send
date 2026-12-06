@@ -22,9 +22,20 @@ send (limit notices) records no row at all, as before: every watchdog reads any
 outbound row as "the chat was answered".
 """
 import sys, os, re, json, sqlite3, subprocess, time, urllib.parse, urllib.request
-import urllib.error, hashlib, tempfile, fcntl, signal
+import urllib.error, hashlib, tempfile, fcntl, signal, socket
 from datetime import datetime
 from pathlib import Path
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """This program follows no redirect: an answer that sends a request elsewhere is not Telegram's and ends it as an
+    error (a send as delivery_unknown, a quiet record as uncertain, the chat's check, before any send, as not sent),
+    never as a new request whose refusal would read as never sent or as Telegram's own (sixth review, 05.12.2026).
+    Installed for this program's own run (below), never by a program that loads this one for its helpers (seventh
+    review: tg-send-file's upload followed what tg-send's load decided)."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
 
 
 def telegram_api_base():
@@ -1504,8 +1515,13 @@ def quiet_send_record(path, record):
                 payload = json.loads(response.read())
         except urllib.error.HTTPError as error:
             try:
-                payload = json.loads(error.read())
-            except (ValueError, UnicodeError):
+                body = error.read()
+            except Exception:  # an answer cut short (IncompleteRead) proves nothing by its status alone (eighth review, 05.12.2026)
+                quiet_failure(record, path, None)
+                return record["state"]
+            try:
+                payload = json.loads(body)
+            except Exception:
                 payload = None
             quiet_failure(record, path, error.code, payload)
             return record["state"]
@@ -1670,14 +1686,20 @@ def main(argv):
         except urllib.error.HTTPError as error:
             try:
                 payload = json.loads(error.read().decode())
-            except (ValueError, UnicodeError, OSError):
+            except Exception:  # a body cut short (IncompleteRead) is no answer either (fifth review, 05.12.2026)
                 payload = None
             if not (definite_bot_api_rejection(payload) and payload["error_code"] == error.code):
                 note = abandon_attempt(context, sent_ids, rejected=False)
                 print(json.dumps({"status": "delivery_unknown", "sent_ids": sent_ids}))
                 sys.exit("delivery state unknown: transport or response failed; do not retry acknowledged parts"
                          + note)
-        except Exception:
+        except Exception as error:
+            if (context is None and not sent_ids and isinstance(error, urllib.error.URLError)
+                    and isinstance(error.reason, (ConnectionRefusedError, socket.gaierror))):
+                # No connection was made, so nothing was asked of Telegram: a send bound to no request ends with no
+                # status line, as one that ended before Telegram does, and may be made again (independent review,
+                # 05.12.2026: the owner's notice was marked told for a Bot API that was restarting).
+                sys.exit(f"tg-send: not delivered: no connection to the Bot API ({error.reason})")
             note = abandon_attempt(context, sent_ids, rejected=False)
             print(json.dumps({"status": "delivery_unknown", "sent_ids": sent_ids}))
             sys.exit("delivery state unknown: transport or response failed; do not retry acknowledged parts" + note)
@@ -1730,4 +1752,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    urllib.request.install_opener(urllib.request.build_opener(NoRedirect))  # urlopen's, for every call of this run
     main(sys.argv)

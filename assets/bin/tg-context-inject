@@ -16,6 +16,7 @@ import json
 import hashlib
 import os
 import re
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -23,18 +24,65 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+
+def boot_clock() -> float:
+    """The kernel's clock since boot (suspend included): owner-rules-part reads this hook's decisions by it."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic()
+
+
+def fork_time(proc: str = "/proc", argv: list[str] | None = None) -> float:
+    """When the CLI forked this run, by boot_clock() and never after it, so this hook's time is never counted short:
+    /proc counts whole clock ticks since boot; without /proc, now. The CLI runs a hook's command with sh -c, and
+    Debian's and Ubuntu's sh runs a lone command as its child, not in its own place (eighth review, 05.12.2026): where
+    this run's parent is such a shell, given this run's own command and nothing else, the shell's fork is the CLI's (as
+    owner-rules-part reads its own)."""
+    try:
+        with open(f"{proc}/self/stat", "rb") as stat:
+            fields = stat.read().rsplit(b")", 1)[1].split()
+        ticks, parent, hertz = int(fields[19]), int(fields[1]), os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, AttributeError):
+        return boot_clock()
+    try:
+        with open(f"{proc}/{parent}/cmdline", "rb") as cmdline:
+            words = cmdline.read().split(b"\0")[:-1]
+        if (len(words) == 3 and os.path.basename(words[0]) in (b"sh", b"dash", b"bash") and words[1] == b"-c"
+                and shlex.split(os.fsdecode(words[2])) == (sys.argv if argv is None else argv)):
+            with open(f"{proc}/{parent}/stat", "rb") as stat:
+                ticks = min(ticks, int(stat.read().rsplit(b")", 1)[1].split()[19]))
+    except (OSError, ValueError, IndexError):
+        pass  # no shell of this run's own: its own fork is the CLI's
+    return ticks / hertz
+
+
+BORN = min(fork_time(), boot_clock())  # this run began before now, whatever a /proc that counts otherwise says
+# The CLI cancels this hook at 5 s from before it starts it (settings.json), and keeps nothing it printed unless it has
+# ended by then. Work the model can do without (the installer's notes, recall) ends by CONTEXT_BY of the run; where a
+# task's notice goes is recorded once the context is out, only before DECIDE_BY, and the program ends at once (sixth
+# review, 05.12.2026: a slow brief let the CLI cancel the hook after its binding, and the parts gave the rules of a
+# dispatch the model never got).
+CONTEXT_BY, DECIDE_BY = 4.0, 4.5
+# Once it has recorded a decision, the program ends no sooner than HOLD from its start: the CLI forks the next event's
+# hooks only once this one's have ended, so they start more than owner-rules-part's SIBLING after this run, and their
+# parts never take its decision for their event's (tenth review, 05.12.2026).
+HOLD = 0.5
+# The prompts a part waits for a decision on (owner-rules-part's returned_route): a task's notice, alone.
+TASK_NOTICE = re.compile(r"\s*<task-notification>.*</task-notification>\s*", re.DOTALL)
+
+
+def left(by: float) -> float:
+    """Seconds left of this run before `by` seconds from its start."""
+    return by - (boot_clock() - BORN)
+
+
 # The owner's section of ~/CLAUDE.md reaches the model whole from ~/bin/owner-rules-part, a program of its own that
 # settings.json runs in parts (Арти, 05.12.2026: past 3 500 characters this hook printed one line saying where the
 # section was, and from 11.11 his 12 000 never reached a turn). This hook no longer repeats it.
 
 
 # Agents moved to rules by scope (docs/plans/2026-10-31-2116-feat-agent-rules-by-scope-plan.md) carry a MIGRATED
-# marker; their rules come from ~/bin/agent-rules for the conversation at hand instead of the owner's section of
-# ~/CLAUDE.md. Without the marker nothing here changes.
+# marker; the rules of the conversation at hand reach them whole from ~/bin/owner-rules-part too, in its parts
+# (05.12.2026: here they had 6 000 characters next to this hook's own parts). This hook says how to save one.
 RULES_DIR = Path(os.environ.get("AGENT_RULES_DIR") or Path.home() / ".local/share/agent-rules")
-# The scheduled-task branch below runs before the rest of this file is defined; it uses this copy of
-# CLI_HOOK_CONTEXT_LIMIT (tests/test_agent_rules_budget.py keeps the two equal).
-RULES_HOOK_ROOM = 10000
 RULES_SAVE_NOTE = ("Saving a lasting rule: use `~/bin/agent-rules save|replace|retire --scope company|person|chat|topic "
                    "--delivery <this request's delivery_id>`; never by editing ~/CLAUDE.md or a file it imports.")
 
@@ -47,34 +95,6 @@ def units(text: str) -> int:
 def rules_migrated() -> bool:
     marker = RULES_DIR / "MIGRATED"
     return marker.is_file() and not marker.is_symlink()
-
-
-def scoped_rules(chat_id: str | None, thread_id: str | None, room: int, session: str | None = None,
-                 fresh: bool = False) -> str:
-    """This conversation's rules, whole, from agent-rules; with no chat, the owner's private chat. A set that cannot
-    fit in `room` comes back as agent-rules' flagged pointer, never cut. Where the company rules are part of the
-    instructions (owner, 18.11.2026), a session agent-rules knows gets the rest and what changed since it read them;
-    `fresh` is a run that has just read them."""
-    chat = chat_id or _owner_chat_id()
-    if not chat:
-        return ""
-    command = [str(Path(__file__).resolve().with_name("agent-rules")), "render", "--chat", str(chat),
-               "--max-chars", str(max(room, 1))] + (["--thread", str(thread_id)] if thread_id else [])
-    named = ["--session", "fresh" if fresh else session] if fresh or session else []
-    result = None
-    # An agent-rules older than this hook (a helper its owner edited is not replaced by an update) knows no
-    # sessions and refuses the option: it is asked again the old way and gives the whole set.
-    for extra in ([named, []] if named else [[]]):
-        try:
-            result = subprocess.run(command + extra, capture_output=True, text=True, timeout=20)
-        except (OSError, subprocess.SubprocessError):
-            result = None
-        if result is not None and result.returncode == 0:
-            break
-    if result is None or result.returncode != 0:
-        return ("AGENT RULES could not be read this turn (agent-rules failed); act on the rules you already know "
-                "and tell the owner the rules did not load.")
-    return result.stdout.strip()
 
 
 # The moments a session reads its instructions, ~/CLAUDE.md with the company rules in it: a new process. What it
@@ -131,8 +151,9 @@ def developer_brief(delivery: str | None) -> str:
     if delivery is None:
         return ""
     command = [str(Path(__file__).resolve().with_name("agent-rules")), "brief"] + (["--delivery", delivery] if delivery else [])
+    timeout = min(20.0, left(CONTEXT_BY))  # never past the hook's own time: the rest of the context would go with it
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout) if timeout > 0 else None
     except (OSError, subprocess.SubprocessError):
         result = None
     if result is None or result.returncode != 0:
@@ -158,65 +179,6 @@ def verified_turn_chat(prompt) -> tuple[str | None, str | None]:
     return attrs["chat_id"], thread if thread and re.fullmatch(r"[1-9]\d{0,19}", thread) else None
 
 
-def rules_first(parts: list[str], rules_index: int) -> list[str]:
-    """Keep the rules whole inside the CLI limit: when the essential parts together would pass it, every part except
-    the moment, the rules and the answer check moves, whole, to a private file named in one line."""
-    if sum(units(part) + 2 for part in parts) <= CLI_HOOK_CONTEXT_LIMIT:
-        return parts
-    kept, moved = [], []
-    for index, part in enumerate(parts):
-        if index in (0, rules_index) or part.startswith("ANSWER CHECK"):
-            kept.append(part)
-        else:
-            moved.append(part)
-    if not moved:
-        return parts
-    text = "\n\n".join(moved)
-    folder = RULES_DIR / "overflow"
-    try:
-        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        path = folder / f"turn-{hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]}.md"
-        path.write_text(text, encoding="utf-8")
-        path.chmod(0o600)
-    except OSError:
-        return parts
-    return kept + [turn_pointer(path)]
-
-
-def turn_pointer(path) -> str:
-    return (f"This turn's recovery and task context did not fit next to the rules; the complete text is in {path}. "
-            "Read it before acting on this request.")
-
-
-def verified_compact_chat(data: dict) -> tuple[str | None, str | None]:
-    """After compaction: the chat and topic of the latest user turn, only when that turn opens with a Telegram
-    envelope. A service or task prompt that merely quotes another chat selects nothing (the owner's rules apply)."""
-    raw_path = data.get("transcript_path") if isinstance(data, dict) else None
-    if not isinstance(raw_path, str) or not raw_path:
-        return None, None
-    try:
-        root = PROJECTS_ROOT.resolve(strict=True)
-        transcript = Path(raw_path).expanduser().resolve(strict=True)
-        if not transcript.is_file() or not transcript.is_relative_to(root):
-            return None, None
-        with transcript.open("rb") as handle:
-            handle.seek(0, os.SEEK_END)
-            start = max(0, handle.tell() - TRANSCRIPT_TAIL_CAP)
-            handle.seek(start)
-            chunk = handle.read()
-    except OSError:
-        return None, None
-    for raw_line in reversed(chunk.splitlines()[1:] if start else chunk.splitlines()):
-        try:
-            entry = json.loads(raw_line)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            continue
-        text = user_text(entry)
-        if text.strip():
-            return verified_turn_chat(text.lstrip())
-    return None, None
-
-
 def _owner_chat_id() -> str:
     try:
         config = Path(os.environ.get("TELEGRAM_STATE_DIR") or Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
@@ -233,22 +195,10 @@ def _owner_chat_id() -> str:
 # (nested claude -p workers, cron sessions). Injecting the owner's private chat
 # there leaks his conversation into non-owner contexts and hands them his
 # chat_id — skip entirely. A scheduled task of the agent itself
-# (ATARAX_TASK_DELIVERY=1) still gets the owner's rules (a migrated agent's here;
-# the owner's section from owner-rules-part), and nothing of his chat.
+# (ATARAX_TASK_DELIVERY=1) gets its rules from owner-rules-part, and nothing of
+# his chat.
 if os.environ.get("ATARAX_SUPPRESS_TELEGRAM") == "1":
-    rules = ""
-    if os.environ.get("ATARAX_TASK_DELIVERY") == "1":
-        try:
-            if json.loads(sys.stdin.read() or "{}").get("hook_event_name") == "UserPromptSubmit":
-                # A migrated agent's task renders the context it was created in (the tick passes it). A run inside
-                # the agent's home has just read ~/CLAUDE.md, the company rules with it.
-                rules = (scoped_rules(os.environ.get("ATARAX_RULES_CHAT"), os.environ.get("ATARAX_RULES_THREAD") or None,
-                                      RULES_HOOK_ROOM, fresh=not INSTRUCTIONS_OFF)
-                         if rules_migrated() else "")
-        except Exception:
-            rules = ""
-    print(json.dumps({"continue": True, "hookSpecificOutput": {
-        "hookEventName": "UserPromptSubmit", "additionalContext": rules}} if rules else {"continue": True}))
+    print(json.dumps({"continue": True}))
     sys.exit(0)
 
 CONFIG_ROOT = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
@@ -377,7 +327,18 @@ def session_of(data: dict) -> dict | None:
 
 
 def open_turn(conn: sqlite3.Connection, session: dict, now: int) -> int:
-    """The session's open turn, or a new one: at most one open turn per session."""
+    """The session's open turn, or a new one: at most one open turn per session. A turn opened before the session's
+    current start (a restart resumed the same session id, and tg-turn-end moved its start) is dead: the receiver closes
+    it as session_replaced on its next tick (settleTurnLedger), by the same test, and nothing joins it before that
+    (fourth review, 05.12.2026: the first message after a restart was claimed into such a turn, and its helpers' rules
+    were refused as an earlier run's)."""
+    if "stamp" in {row[1] for row in conn.execute("PRAGMA table_info(delivery_sessions)")}:
+        conn.execute(
+            "UPDATE delivery_turns SET closed_at=?, close_kind='session_replaced' WHERE session_id=? "
+            "AND closed_at IS NULL AND opened_at < (SELECT started_at FROM delivery_sessions "
+            "WHERE session_id=? AND stamp IS NOT NULL)",
+            (now, session["session_id"], session["session_id"]),
+        )
     row = conn.execute(
         "SELECT turn_id FROM delivery_turns WHERE session_id=? AND closed_at IS NULL "
         "ORDER BY turn_id DESC LIMIT 1",
@@ -849,6 +810,8 @@ def continuation_wake(conn: sqlite3.Connection, session_id: str, stamp: str, tas
             return None
         return (waiting[0][0], waiting[0][1]), bool(waiting[0][2])
     except sqlite3.Error as error:
+        if not conn.in_transaction:  # the error ended the binding's transaction: the binding fails whole
+            raise
         ledger_log(f"continuation of {task_id} unreadable; its end with no launch id stays unbound: {error}")
         return None
 
@@ -868,6 +831,8 @@ def fresh_agent(conn: sqlite3.Connection, session_id: str, stamp: str, task_id: 
                                  "AND NOT (session_id=? AND stamp=?)", (task_id, session_id, stamp)).fetchone() is None
                 and conn.execute("SELECT 1 FROM delivery_task_returns WHERE task_id=?", (task_id,)).fetchone() is None)
     except sqlite3.Error as error:
+        if not conn.in_transaction:  # the error ended the binding's transaction: the binding fails whole
+            raise
         ledger_log(f"launch history of {task_id} unreadable; its end without a launch id stays unbound: {error}")
         return False
 
@@ -921,6 +886,78 @@ def reopen_request(conn: sqlite3.Connection, delivery: str, request: tuple, turn
     return [{"delivery_id": delivery, "chat_id": request[0], "thread_id": request[1]}]
 
 
+def record_routes(session_id: object, prompt_id: object, prompt: str, results: list[dict]) -> None:
+    """Where this task's notice goes, as main() has just told the model, and then the end of the program: it never
+    returns. owner-rules-part renders that conversation's rules in this same event and reads it here, never the bindings
+    themselves (fifth review, 05.12.2026: a return's record named a request the model was not told to answer, and a stop
+    reopened one with no record). Every notice gets one, [] for one sent to no request, so the parts never wait for a
+    decision not coming. Sixth review: written in the binding's transaction, a failure that ended that transaction cost
+    the binding, and written before the context, it outlived a context the CLI cancelled. So it is written once the
+    context is out, in a transaction of its own, under the CLI's turn (prompt_id), stamped by boot_clock() and with this
+    run's start (BORN: a part takes only the decision of a run started just before its own); its commit begins only
+    inside DECIDE_BY and waits for no checkpoint, and for a lock only for what was left then (its own write is not
+    bounded: a ledger not in WAL syncs every commit, and in WAL the first after the log restarts syncs its header;
+    independent review of the eighth pass, 05.12.2026). The program then ends, the connection unclosed (closing the last
+    one would checkpoint), for the CLI keeps the context only if the hook ends inside its 5 s, but no sooner than HOLD
+    from its start (tenth review, 05.12.2026: ending once the clock tick it decided in was over, it ended inside that
+    tick where a float rounded down, and the next event's parts could take its decision). Any failure leaves no
+    decision, and the parts give nobody's rules. A table of this hook's own, kept a day; not prompt_routes, an
+    unreleased version's with other columns, which a ledger that version ran on keeps."""
+    recorded = False
+    try:
+        stamp = os.environ.get("TG_DELIVERY_STAMP")
+        if not stamp or not isinstance(session_id, str) or not session_id:
+            return  # owner-rules-part waits for no decision without them
+        digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        routes = json.dumps([[str(task["chat_id"]), None if task["thread_id"] in (None, "") else str(task["thread_id"])]
+                             for task in results])
+        if left(DECIDE_BY) <= 0:
+            raise TimeoutError("too late in the run")
+        conn = sqlite3.connect(f"file:{DB}?mode=rw", uri=True, timeout=min(DB_TIMEOUT, left(DECIDE_BY)),
+                               isolation_level=None)
+        try:
+            conn.execute("PRAGMA wal_autocheckpoint=0")  # the receiver checkpoints the ledger
+            if conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
+                conn.execute("PRAGMA synchronous=NORMAL")  # a decision is read within its event, never after a crash
+            # Reading the journal mode may have waited for a lock too (independent review of the seventh pass,
+            # 05.12.2026): the lock is waited for only for what is left.
+            conn.execute(f"PRAGMA busy_timeout={max(0, int(left(DECIDE_BY) * 1000))}")
+            conn.execute("BEGIN IMMEDIATE")
+            decided = boot_clock()
+            if decided - BORN > DECIDE_BY:
+                raise TimeoutError("too late in the run")
+            # The lock is held: nothing after this waits past DECIDE_BY (a ledger not in WAL waits for its readers)
+            conn.execute(f"PRAGMA busy_timeout={int((DECIDE_BY - (decided - BORN)) * 1000)}")
+            conn.execute("CREATE TABLE IF NOT EXISTS prompt_decisions (session_id TEXT NOT NULL, stamp TEXT NOT NULL, "
+                         "prompt_hash TEXT NOT NULL, prompt_id TEXT, decided_at REAL NOT NULL, born REAL NOT NULL, "
+                         "created_at INTEGER NOT NULL, routes TEXT NOT NULL)")
+            now = int(time.time() * 1000)
+            conn.execute("DELETE FROM prompt_decisions WHERE created_at < ?", (now - 24 * 60 * 60 * 1000,))
+            conn.execute("INSERT INTO prompt_decisions (session_id, stamp, prompt_hash, prompt_id, decided_at, born, "
+                         "created_at, routes) VALUES (?,?,?,?,?,?,?,?)",
+                         (session_id, stamp, digest, prompt_id if isinstance(prompt_id, str) else None, decided, BORN,
+                          now, routes))
+            # The statements above may take the time too (a slow disk; seventh review, 05.12.2026): only the commit and
+            # the end are left after this. The commit waits for readers only for what is left (eighth review), and
+            # begins only inside DECIDE_BY, checked once that wait is set (ninth review, 05.12.2026).
+            conn.execute(f"PRAGMA busy_timeout={max(0, int(left(DECIDE_BY) * 1000))}")
+            if boot_clock() - BORN > DECIDE_BY:
+                raise TimeoutError("too late in the run")
+            conn.execute("COMMIT")
+            recorded = True
+        except BaseException:
+            rollback(conn)
+            raise
+    except Exception as error:  # the context is printed already: nothing here may print a second answer
+        ledger_log(f"where a task's notice goes is not recorded: {error!r}")
+    finally:
+        try:
+            while recorded and (wait := BORN + HOLD - boot_clock()) > 0:
+                time.sleep(wait)
+        finally:
+            os._exit(0)
+
+
 def open_service_turn(data: dict, prompt: str) -> list[dict]:
     session = session_of(data)
     if session is None:
@@ -945,6 +982,10 @@ def open_service_turn(data: dict, prompt: str) -> list[dict]:
                     conn.execute("INSERT OR IGNORE INTO delivery_shadow (created_at,class,turn_id,detail) "
                                  "VALUES (?,'unrecognized_task_end',?,?)", (now, turn_id, unread))
                 except sqlite3.Error as error:
+                    # An error that ended the transaction fails the binding whole (sixth review, 05.12.2026: what
+                    # followed it committed statement by statement).
+                    if not conn.in_transaction:
+                        raise
                     ledger_log(f"unrecognized_task_end not recorded: {error}")
             unfamiliar = unfamiliar_end(prompt) if unread else None
             if unfamiliar and stamp and conn.execute(
@@ -952,6 +993,8 @@ def open_service_turn(data: dict, prompt: str) -> list[dict]:
                 try:
                     record_unfamiliar_end(conn, session["session_id"], stamp, turn_id, unfamiliar, prompt, now)
                 except sqlite3.Error as error:
+                    if not conn.in_transaction:  # the error ended the transaction: the binding fails whole
+                        raise
                     ledger_log(f"unfamiliar end of {unfamiliar[0]} not recorded: {error}")
             if notice and stamp and results_present(conn) and {"state", "launch_ref"} <= {
                     row[1] for row in conn.execute("PRAGMA table_info(delivery_task_owners)")}:
@@ -1341,7 +1384,8 @@ def recalled_chat(chat_id: str, prompt: str, before_message_id: str | None = Non
     if len(query.split()) < MIN_RECALL_WORDS:
         return ""
     searcher = Path(os.environ.get("AGENT_ROOT") or Path.home()) / "bin" / "memory-search"
-    if not searcher.is_file():
+    timeout = min(RECALL_TIMEOUT, left(CONTEXT_BY))  # never past the hook's own time (sixth review, 05.12.2026)
+    if not searcher.is_file() or timeout <= 0:
         return ""
     try:
         # --no-refresh on purpose: the cron keeps the index current, and
@@ -1357,7 +1401,7 @@ def recalled_chat(chat_id: str, prompt: str, before_message_id: str | None = Non
             ],
             capture_output=True,
             text=True,
-            timeout=RECALL_TIMEOUT,
+            timeout=timeout,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -1546,6 +1590,7 @@ def main() -> None:
         return
     prompt = data.get("prompt") or ""
     completed_tasks = []
+    notice = False  # a task's notice: where it goes is recorded once the context is out (record_routes)
     if hook_event == "UserPromptSubmit" and os.environ.get("TG_TRANSPORT") != "daemon":
         if (
             isinstance(prompt, str)
@@ -1559,12 +1604,11 @@ def main() -> None:
                 }))
                 return
         else:
+            notice = isinstance(prompt, str) and TASK_NOTICE.fullmatch(prompt) is not None
             completed_tasks = open_service_turn(data, prompt if isinstance(prompt, str) else "")
 
-    parts = [current_moment()]
-    migrated = rules_migrated()
-    session = data.get("session_id") if isinstance(data.get("session_id"), str) and not INSTRUCTIONS_OFF else None
-    # The owner's section comes whole from owner-rules-part, not in this context.
+    # The rules come whole from owner-rules-part, not in this context; a migrated agent's are saved with agent-rules.
+    parts = [current_moment()] + ([RULES_SAVE_NOTE] if rules_migrated() else [])
     # The installer's notes about the owner belong to turns of the owner's own private chat alone: the request is
     # the one the Telegram envelope that opens the turn names, and agent-rules proves it in the ledger.
     brief = ""
@@ -1574,7 +1618,7 @@ def main() -> None:
         # return) and a session start decide by the requests the open turn owes an answer.
         opened = hook_event != "SessionStart" and isinstance(prompt, str) and prompt.startswith("<channel")
         brief = developer_brief(turn_delivery(prompt) if opened else "")
-    if brief and not migrated:
+    if brief:
         parts.append(brief)
     if isinstance(prompt, str):
         recovered = recovery_context(prompt, data)
@@ -1626,21 +1670,6 @@ def main() -> None:
         # memory-search's chat-only filter is not a forum-topic boundary.
         recalled = recalled_chat(chat_id, data.get("prompt") or "", skip_msg_id) if thread_id is None else ""
 
-    if migrated:
-        rules_chat, rules_thread = verified_compact_chat(data) if hook_event == "SessionStart" else verified_turn_chat(prompt)
-        # The rules come first and whole: only a set larger than the CLI limit on its own becomes a pointer, and the
-        # other essential parts that no longer fit beside it move to a file (rules_first).
-        fixed = [part for index, part in enumerate(parts) if index == 0 or part.startswith("ANSWER CHECK")]
-        movable = len(parts) > len(fixed)
-        room = (CLI_HOOK_CONTEXT_LIMIT - sum(units(part) + 2 for part in fixed) - units(RULES_SAVE_NOTE) - 3
-                - (units(turn_pointer(RULES_DIR / "overflow" / ("turn-" + "0" * 16 + ".md"))) + 2 if movable else 0)
-                - (units(brief) + 2 if brief else 0))
-        scoped = scoped_rules(rules_chat, rules_thread, room, session)
-        # The notes stay with the rules block, which never moves to a file.
-        parts.insert(1, "\n\n".join(part for part in (scoped + "\n" + RULES_SAVE_NOTE if scoped else RULES_SAVE_NOTE, brief)
-                                    if part))
-        parts = rules_first(parts, 1)
-
     since, remember = _since_last_turn(hook_event, data, chat_id, thread_id, skip_msg_id)
 
     def chat(cap: int) -> str:
@@ -1658,6 +1687,9 @@ def main() -> None:
             "additionalContext": bounded_context(parts, recalled, chat),
         },
     }))
+    if notice:
+        sys.stdout.flush()  # what the model is told is out before the parts are told where it goes
+        record_routes(data.get("session_id"), data.get("prompt_id"), prompt, completed_tasks)  # and the program ends
 
 
 try:

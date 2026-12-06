@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "ad23999b41f471ab1b68f5b8355fcf4329070853",
+  "sourceRevision": "806823f7b2611f6d32b5e54a04ed96419a460be5",
   "sourceDirty": false,
   "features": [
     "browser"
@@ -93,7 +93,7 @@
     "assets/bin/skill-doctor": "23f9dd86a9302eaec6ee43a470d8dc0bc2d60758dde54bc1f43a99679e64510d",
     "assets/bin/speak": "1d88fa4981403f1fc129e4721138103085d09ad47275fb3398e82d8c77acfae3",
     "assets/bin/telegram-backup-chat.ts": "2f89d86be09fdfff5bec8ac5046f54a7015232bb9f1c9cfdcaf23234731a020b",
-    "assets/bin/tg-send-file": "0c5c0c9564337c8d8bce172b6447a47fb4b1361507a5a796373f352f7fc29b4e",
+    "assets/bin/tg-send-file": "acf99c1781d2e968d4c041039e538f373052f335d95114b393dfdca982061cc1",
     "assets/bin/transcribe": "a29945b14504f50faf6cac5902aa9fd8a5e451b6f99a7fdaf2d680c45bd08eab",
     "assets/bin/transcribe-telegram": "4915b7c98635f5338ea6ab9a246d739c3e649b0c509fc5cbec1780c8f4f0f049",
     "assets/bin/ukargparse.py": "50bae922beaa0173a070b5d27aefefa73f64bcd89bb18223f4c3a29ca3e28ecc",
@@ -148,7 +148,7 @@
     "modules/telegram-corporate/native-capability-bundle.ts": "65493e70c142c88001c82a017c6e38fd54b59629b844102e2ffaeac6381f0422",
     "modules/telegram-corporate/native-download.ts": "22165d298f49db9d8624d960fbba8fc82ab38ff594b273afbb676b4a7cce9943",
     "modules/telegram-corporate/native-file-reply.ts": "e053520d7886880825d7cdf22c3a8796634cfeae3c3b32056fd14b3f381b9a99",
-    "modules/telegram-corporate/native-mcp.ts": "d8fb03531644622734f63cca07436d762c5e6ce8950be2029d0ddce3f93325e4",
+    "modules/telegram-corporate/native-mcp.ts": "73cd702f472099990100e3d52aa3211b1e2880f43aa94da729919b35f55a7f4e",
     "modules/telegram-corporate/native-profile.ts": "412eece42b8b5b7270c51850e2f590e1b519c92edcb59209f2a9c7260aac0c8d",
     "modules/telegram-corporate/native-readiness.ts": "ecff867750a70ca61f242ccddd4d85eefc55bd5383fbeb1e4cde17198ed419d7",
     "modules/telegram-corporate/native-reminder.ts": "8b6b822fc41aee3ea792c058b38ce877f6c655bc7a66de4b74c0096a2c0f7a33",
@@ -220,7 +220,7 @@
     "home/bin/skill-doctor": "23f9dd86a9302eaec6ee43a470d8dc0bc2d60758dde54bc1f43a99679e64510d",
     "home/bin/speak": "1d88fa4981403f1fc129e4721138103085d09ad47275fb3398e82d8c77acfae3",
     "home/bin/telegram-backup-chat.ts": "2f89d86be09fdfff5bec8ac5046f54a7015232bb9f1c9cfdcaf23234731a020b",
-    "home/bin/tg-send-file": "0c5c0c9564337c8d8bce172b6447a47fb4b1361507a5a796373f352f7fc29b4e",
+    "home/bin/tg-send-file": "acf99c1781d2e968d4c041039e538f373052f335d95114b393dfdca982061cc1",
     "home/bin/transcribe": "a29945b14504f50faf6cac5902aa9fd8a5e451b6f99a7fdaf2d680c45bd08eab",
     "home/bin/transcribe-telegram": "4915b7c98635f5338ea6ab9a246d739c3e649b0c509fc5cbec1780c8f4f0f049",
     "home/bin/ukargparse.py": "50bae922beaa0173a070b5d27aefefa73f64bcd89bb18223f4c3a29ca3e28ecc",

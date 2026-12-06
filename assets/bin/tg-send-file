@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import http.client
 import fcntl
 import mimetypes
 import os
@@ -33,6 +34,14 @@ CLOUD_UPLOAD_SECONDS = 90
 # The scheduler tick (960 s) drains saved scheduled files before it reads reminders. A cloud upload starts only while
 # a whole slow one (upload and group check) still fits this share; the rest stay ready for the next tick.
 QUIET_DRAIN_SECONDS = 240
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """This program follows no redirect, as tg-send: an answer that sends the upload elsewhere is not Telegram's, and
+    the refusal of a request made there read as a file never sent (seventh review, 05.12.2026)."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
 
 
 def max_file_bytes():
@@ -364,7 +373,9 @@ def destination_status(chat_id: str, thread_id: int | None, general_topic: bool,
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = json.loads(response.read())
-    except (OSError, ValueError, urllib.error.URLError):
+    # An answer cut short proves no destination either (review of the eighth pass, 05.12.2026); any other failure is
+    # this program's own and stays loud (tenth review).
+    except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException):
         return None
     result = payload.get("result") if isinstance(payload, dict) and payload.get("ok") is True else None
     if result is None:
@@ -412,7 +423,7 @@ def send(chat_id: str, filename: str, data: bytes, caption: str, thread_id: int 
     except urllib.error.HTTPError as error:
         try:
             rejected = json.loads(error.read())
-        except (ValueError, UnicodeError, OSError):
+        except Exception:  # an answer cut short (IncompleteRead) proves no rejection (eighth review, 05.12.2026)
             rejected = None
         if (isinstance(rejected, dict) and rejected.get("ok") is False
                 and type(rejected.get("error_code")) is int
@@ -422,7 +433,7 @@ def send(chat_id: str, filename: str, data: bytes, caption: str, thread_id: int 
         if error.code >= 500:
             fail("delivery state unknown: Telegram server failed; do not retry", code=2)
         fail("delivery state unknown: Telegram did not prove rejection; do not retry", code=2)
-    except (OSError, TimeoutError, urllib.error.URLError):
+    except Exception:  # a 200 cut short included: Telegram may have the file (review of the eighth pass, 05.12.2026)
         fail("delivery state unknown: transport failed; do not retry", code=2)
 
     try:
@@ -662,8 +673,13 @@ def quiet_file_send(root: Path, path: Path, record: dict, helpers: dict) -> str:
             payload = json.loads(response.read())
     except urllib.error.HTTPError as error:
         try:
-            payload = json.loads(error.read())
-        except (ValueError, UnicodeError, OSError):
+            body = error.read()
+        except Exception:  # an answer cut short (IncompleteRead) proves nothing by its status alone (eighth review, 05.12.2026)
+            helpers["quiet_failure"](record, path, None)
+            return record["state"]
+        try:
+            payload = json.loads(body)
+        except Exception:
             payload = None
         helpers["quiet_failure"](record, path, error.code, payload)
         return record["state"]
@@ -822,4 +838,5 @@ def main(argv: list[str]) -> None:
 
 
 if __name__ == "__main__":
+    urllib.request.install_opener(urllib.request.build_opener(NoRedirect))  # urlopen's, for every call of this run
     main(sys.argv)

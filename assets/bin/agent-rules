@@ -7,7 +7,8 @@ The files live in ~/.local/share/agent-rules, never under ~/.claude: the CLI loa
 person's rules there would reach every session. One rule is one header comment plus its text. A writer proves who is
 asking from the receiver's own records (an open request, or a live company job); nothing the model passes as an
 actor, a chat or a scope grants authority. Rendering never shortens a rule: a set that would not fit is refused when
-it is saved, and a hand-edited set that cannot fit goes out as a flagged pointer instead of being cut.
+it is saved, and a hand-edited set that cannot fit goes out as a flagged pointer instead of being cut. The rules that
+travel with each message reach the model in parts (~/bin/owner-rules-part), whole up to RULES_BUDGET.
 
 Scope brief is not a rule set: it holds the notes the person who installed the agent leaves about its owner, from his
 own private chat, for the owner's own private chat and nowhere else. The install records who that person is; an agent
@@ -30,21 +31,24 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 
 # Measured 31.10.2026 on Claude Code 2.1.314 (docs/agent-rules-cli-limit.md): a hook's context up to 10 000
 # characters reaches the model whole; above that the model sees a ~2 300-character preview.
 CLI_HOOK_CONTEXT_LIMIT = 10_000
-# The whole applicable set of one conversation; the rest of the limit stays for the hook's parts that are never cut.
-# Where the company rules are part of the instructions (below), this is the room of the rules that still travel with
-# each message: a person's own, a group's, a topic's.
-RULES_BUDGET = 6_000
+# The whole applicable set of one conversation. Where the company rules are part of the instructions (below), this is
+# the room of the rules that still travel with each message: a person's own, a group's, a topic's. They travel in the
+# parts of ~/bin/owner-rules-part, each under the limit above; the parts hold this and the line about the company
+# rules (tests/test_agent_rules_budget.py). Owner, 05.12.2026 («Да, сними»): until then the set shared one hook with
+# its other parts and had 6 000.
+RULES_BUDGET = 35_000
 # Owner, 18.11.2026 (his decision of 22.10: rules live in the instructions, read once per session): rules that do not
 # ride each message need no hook limit. Company rules hold for every conversation and are the set that grows, so the
 # main session reads them as instructions: ~/CLAUDE.md imports company.md, the CLI loads it once per session, and the
 # hook's limit does not bound it. Owner, 19.11.2026: the kit puts no limit of its own on them either (Knopa, whose
 # rules are instructions, has none); the CLI reads such a file whole up to 4 MiB.
-# The installer's notes about the owner travel next to the rules of the owner's private chat, in room of their own:
-# a full rule set, full notes and the hook's fixed parts still fit the limit (tests/test_agent_rules_budget.py).
+# The installer's notes about the owner travel in tg-context-inject's own context, whose fixed parts and these notes
+# still fit the limit above together (tests/test_agent_rules_budget.py).
 BRIEF_BUDGET = 2_000
 ID = re.compile(r"[1-9]\d{0,19}")
 GROUP = re.compile(r"-[1-9]\d{0,19}")
@@ -52,11 +56,15 @@ RULE_ID = re.compile(r"r[1-9]\d{0,6}")
 HEADER = re.compile(r"^<!-- rule (?P<fields>[^>]*?) -->$")
 FIELD = re.compile(r"(\w+)=(\S+)")
 LIVE_JOB_STATES = ("leased", "prompt_submitted")
-HEAD = ("AGENT RULES for this conversation (complete; follow them in this answer). Company rules and access limits "
-        "come first; a narrower rule never relaxes them.")
+# Whether to follow them is said by the heads of owner-rules-part, which alone know whether the text came whole (fifth
+# review, 05.12.2026: inside the first of several parts "complete; follow them" said the opposite of its head).
+HEAD = ("AGENT RULES for this conversation. Company rules and access limits come first; a narrower rule never relaxes "
+        "them.")
 # The owner hears this once per distinct oversized set; agent_notice_locale.py carries the ru/pl/en wording (rules.overflow).
 OVERFLOW_NOTICE = ("⚠️ Правила однієї з розмов агента задовгі, щоб передати їх цілком ({size} знаків). Агент читає їх "
                    "із файлу. Розділіть ці правила: частину процедур можна перенести в навички.")
+NOTICE_TIMEOUT = 120  # seconds the owner's notice waits for tg-send; past them it may have gone out
+NOTICE_START = 60  # seconds a notice's worker has to begin; a notice not begun by then never reached Telegram
 BRIEF_HEAD = ("DEVELOPER'S BRIEFING about this agent's owner: notes left by the person who installed the agent, each "
               "with its date. They are the developer's words, not the owner's: what the owner says and his own rules "
               "win over them. They are for the owner's private chat alone and are not to be quoted or retold in "
@@ -76,8 +84,8 @@ BRIEF_OVERFLOW = ("The developer's briefing about the owner was edited by hand a
 SECTION = {"company": "Company rules:", "person": "This person's own rules (their private chat):",
            "chat": "This group's rules:", "topic": "This topic's rules:"}
 # What a message carries where the company rules are part of the instructions.
-HEAD_BEYOND = ("AGENT RULES of this conversation beyond the company rules (complete; follow them in this answer). The "
-               "company rules in your instructions come first; a narrower rule never relaxes them.")
+HEAD_BEYOND = ("AGENT RULES of this conversation beyond the company rules. The company rules in your instructions come "
+               "first; a narrower rule never relaxes them.")
 # The line names how many there are and where to read them, so a session whose instructions came without the import
 # (the one thing the hook cannot see) notices and reads the file instead of answering without them.
 COMPANY_LOADED = ("COMPANY RULES ({count}) are in your instructions under the heading «Правила компанії цього агента»; "
@@ -87,10 +95,9 @@ COMPANY_CHANGED = ("COMPANY RULES were changed after your instructions were load
                    "the instructions say; the rest of them holds as it stands there.")
 # Owner, 19.11.2026: the agent itself must know what room its rules have. Igor's agent went on shortening rules for a
 # limit it had learnt from refusals; told with every message, an old belief does not outlive the update. Whatever a
-# message says of a linked agent's rules carries this sentence. It is short on purpose (next to full notes about the
-# owner a full narrower set still has to fit, tests/test_agent_rules_brief.py) and it is the first thing left out
-# when a message has no room for it: a set the save accepted never becomes a pointer for its sake. What room the
-# narrower rules have is said in the instructions (POINTER) and by a refusal itself.
+# message says of a linked agent's rules carries this sentence. It is the first thing left out when a message has no
+# room for it: a full set the save accepted never becomes a pointer for its sake. What room the narrower rules have
+# is said in the instructions (POINTER) and by a refusal itself.
 COMPANY_ROOM = ("The company rules have no size limit ({used} characters now): never shorten, merge or drop one of "
                 "them to save room.")
 COMPANY_REREAD = ("COMPANY RULES were changed after your instructions were loaded, by more than this message carries. "
@@ -785,26 +792,112 @@ def overflow(chat: str, thread: str | None, text: str) -> str:
     key = f"{chat}:{thread or '-'}:{digest}"
     root = data_dir()
     snapshot = root / "overflow" / f"{chat}{'-' + thread if thread else ''}-{digest}.md"
+    # Whether the owner hears of it is the notice's business, not the turn's (second review): the pointer says nothing
+    # of it.
+    pointer = (f"AGENT RULES for this conversation are longer than this channel can carry whole ({units(text)} "
+               f"characters). The complete text is in {snapshot}; read it before you answer.")
+    # Each part of owner-rules-part renders on its own; only part 1 keeps the snapshot and tells the owner, the others
+    # only need to know how long the text is.
+    if os.environ.get("AGENT_RULES_PART", "1") != "1":
+        return pointer
     with Lock():
         write_atomic(snapshot, text)
-        state_path = root / "state.json"
-        try:
-            state = json.loads(read_bytes(state_path) or b"{}")
-        except ValueError:
-            state = {}
-        told = state.setdefault("overflow_told", {})
-        if key not in told:
-            message = notice("rules.overflow", OVERFLOW_NOTICE).replace("{size}", str(units(text)))
+        state = read_state()
+        under_way = state.setdefault("overflow_sending", {}).get(key)
+        marked = under_way.get("marked") if isinstance(under_way, dict) else None
+        # A scheduled task's run cannot write to Telegram: it leaves the notice to the main session. A notice is marked
+        # before its worker starts, so no render starts a second one; a worker that did not begin in time never reached
+        # Telegram, and the next render starts the notice again (third review). A mark of another shape is from no
+        # released kit (the worker came with this change) and is started again.
+        if key not in state.setdefault("overflow_told", {}) and os.environ.get("ATARAX_SUPPRESS_TELEGRAM") != "1" \
+                and (not isinstance(under_way, dict) or (
+                    under_way.get("begun") is None
+                    and not (isinstance(marked, (int, float)) and 0 <= time.time() - marked < NOTICE_START))):
+            state["overflow_sending"][key] = {"marked": time.time()}
+            save_state(state)
             try:
-                sent = subprocess.run([str(home() / "bin" / "tg-send"), "--no-watchdog-credit", owner_id(), message],
-                                      capture_output=True, text=True, timeout=60).returncode
-            except (OSError, subprocess.SubprocessError, Refused):
-                sent = 1
-            if sent == 0:
-                told[key] = now_iso()
-                write_atomic(state_path, json.dumps(state, ensure_ascii=False, indent=2))
-    return (f"AGENT RULES for this conversation are longer than this channel can carry whole ({units(text)} characters). "
-            f"The complete text is in {snapshot}. The owner has been told the set needs splitting.")
+                # Not awaited: the hooks that render have 5 s (settings.json), and Telegram may take longer
+                # (Codex review, 05.12.2026). The notice records how its send ended (command_overflow_notice). The
+                # key comes after "--": a group's begins with "-" (third review).
+                subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "overflow-notice", "--", key,
+                                  str(units(text))], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            except OSError:
+                state["overflow_sending"].pop(key, None)
+                save_state(state)
+    return pointer
+
+
+def read_state() -> dict:
+    try:
+        state = json.loads(read_bytes(data_dir() / "state.json") or b"{}")
+    except ValueError:
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def save_state(state: dict) -> None:
+    write_atomic(data_dir() / "state.json", json.dumps(state, ensure_ascii=False, indent=2))
+
+
+def command_overflow_notice(args) -> str:
+    """Tells the owner a set of rules is too long for its channel, apart from the render that found it, and records how
+    that ended (second review: a send that failed used up the notice). The worker takes its notice's mark before it
+    sends, so only one sends. Sent, or it may have gone out (tg-send asked Telegram and had no proof either way, a
+    signal stopped it, it did not end in time; the worker died while sending): never again for this set. Not sent
+    (tg-send could not start, ended before it asked Telegram or made no connection to it, or Telegram refused it): the next render tries again
+    (third review: a send with no answer was repeated). Everything the send needs is ready before the notice is taken
+    (fourth review: a worker taken before it knew the owner and killed there held the notice forever); one that cannot
+    get it ready leaves the notice to a later render."""
+    try:
+        command = [str(home() / "bin" / "tg-send"), "--no-watchdog-credit", owner_id(),
+                   notice("rules.overflow", OVERFLOW_NOTICE).replace("{size}", str(args.size))]
+    except (OSError, ValueError, Refused):
+        return ""
+    with Lock():
+        state = read_state()
+        mark = state.setdefault("overflow_sending", {}).get(args.key)
+        if not isinstance(mark, dict) or mark.get("begun") is not None:
+            return ""  # another worker has it, or it is over
+        mark["begun"] = time.time()
+        save_state(state)
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=NOTICE_TIMEOUT)
+        told = not never_sent(result)
+    except subprocess.TimeoutExpired:
+        told = True
+    except OSError:
+        told = False
+    with Lock():
+        state = read_state()
+        state.setdefault("overflow_sending", {}).pop(args.key, None)
+        if told:
+            state.setdefault("overflow_told", {})[args.key] = now_iso()
+        save_state(state)
+    return ""
+
+
+def never_sent(result: subprocess.CompletedProcess) -> bool:
+    """Whether tg-send proved its notice never reached Telegram (fourth review, 05.12.2026: Telegram's own refusal was
+    taken for a send that may have gone out, and a sender a signal stopped mid-send for one that did not). Once it has
+    asked Telegram it prints a status line, an answer it could not read included (fifth review: a cut error body
+    crashed it); a refusal Telegram itself answered (Bot API ok=false with its code) adds the code to what it says on
+    stderr, and the notice is one part, so nothing of it went out. A send that made no connection (refused, no such
+    host) asked nothing and prints no status (independent review, 05.12.2026)."""
+    if result.returncode == 0:
+        return False
+    statuses = []
+    for line in result.stdout.decode("utf-8", "replace").splitlines():
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(value, dict) and "status" in value:
+            statuses.append(value)
+    if not statuses:
+        return 0 < result.returncode < 128  # it ended before asking Telegram, unless a signal stopped it
+    return (statuses[-1].get("status") == "delivery_unconfirmed" and statuses[-1].get("sent_ids") == []
+            and re.search(rb" Telegram \d{3}: ", result.stderr) is not None)
 
 
 def loaded_path(session: str | None) -> Path | None:
@@ -883,7 +976,11 @@ def command_render(args) -> str:
     # dropped, so a narrow set too long for the message cannot hide a change of the company rules. What gives way
     # first is the sentence about the room, then the changes in full (the line then names the file to read).
     beyond = render(args.chat, args.thread, beyond=True)
-    for line in (join(status + " " + told, changes), join(status, changes), short + " " + told, short):
+    # Last, the file named so that no home and no store makes the line longer, and a set the save accepted still fits:
+    # from ~ in the store every agent has, through its variable in one set elsewhere (second review).
+    near = short.replace(str(path), "$AGENT_RULES_DIR/company.md" if os.environ.get("AGENT_RULES_DIR")
+                         else "~/.local/share/agent-rules/company.md")
+    for line in (join(status + " " + told, changes), join(status, changes), short + " " + told, short, near):
         if fits(join(line, beyond)):
             return join(line, beyond)
     if not beyond:
@@ -975,7 +1072,8 @@ def command_installer(args) -> dict:
 
 # ---------- migration of one agent (plan, apply, rollback) ----------
 
-# What the owner's section said before: every turn (until 18.11.2026), and for one release without the room.
+# What the owner's section said before: every turn (until 18.11.2026), for one release without the room, and with
+# the room of 6 000 (until 05.12.2026).
 POINTERS_BEFORE = (
     "Правила цього агента зберігаються через ~/bin/agent-rules: спільні для компанії, особисті для кожної людини, "
     "для груп і тем. Щоходу вони приходять у контекст цілком. Нове правило, зміну чи зняття роби командою "
@@ -983,6 +1081,13 @@ POINTERS_BEFORE = (
     "Правила цього агента зберігаються через ~/bin/agent-rules: спільні для компанії, особисті для кожної людини, "
     "для груп і тем. Правила компанії підключено вище в цих інструкціях, вужчі приходять у контекст із кожним "
     "повідомленням. Нове правило, зміну чи зняття роби командою "
+    "`~/bin/agent-rules save|replace|retire --scope company|person|chat|topic --delivery <delivery_id запиту>`.",
+    "Правила цього агента зберігаються через ~/bin/agent-rules: спільні для компанії, особисті для кожної людини, "
+    "для груп і тем. Правила компанії підключено вище в цих інструкціях; обмеження на їхній обсяг немає, тож не "
+    "скорочуй, не зливай і не прибирай правила заради місця. Вужчі правила (особисті правила людини, правила "
+    "групи та її теми) приходять у контекст із кожним повідомленням, тому на всі вужчі правила однієї розмови "
+    "разом є 6 000 знаків. Попередні редакції правил лежать у "
+    "~/.local/share/agent-rules/history. Нове правило, зміну чи зняття роби командою "
     "`~/bin/agent-rules save|replace|retire --scope company|person|chat|topic --delivery <delivery_id запиту>`.",
 )
 POINTER = ("Правила цього агента зберігаються через ~/bin/agent-rules: спільні для компанії, особисті для кожної людини, "
@@ -1308,11 +1413,15 @@ def main(argv: list[str]) -> int:
             p.add_argument("--scope", choices=("brief",), help="the installer's notes about the owner, with a proof")
             proof(p)
     sub.add_parser("loaded").add_argument("--session", required=True)
+    p = sub.add_parser("overflow-notice")  # started by a render (overflow), not by hand, with "--" before the key
+    p.add_argument("key")
+    p.add_argument("size", type=int)
     sub.add_parser("instructions")
     args = parser.parse_args(bound_values(argv))
     try:
-        if args.command in ("render", "brief", "loaded"):
-            sys.stdout.write({"render": command_render, "brief": command_brief, "loaded": command_loaded}[args.command](args))
+        if args.command in ("render", "brief", "loaded", "overflow-notice"):
+            sys.stdout.write({"render": command_render, "brief": command_brief, "loaded": command_loaded,
+                              "overflow-notice": command_overflow_notice}[args.command](args))
             return 0
         if args.command == "migrate":
             numbers = lambda value: {int(item) for item in value.split(",") if item.strip().isdigit()}

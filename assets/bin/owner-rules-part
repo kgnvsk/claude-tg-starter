@@ -1,27 +1,152 @@
 #!/usr/bin/env python3
-"""The owner's section of ~/CLAUDE.md in front of the model, whole, however long it is.
+"""The rules in front of the model whole, however long they are.
 
 Арти, 05.12.2026 (owner: «Откуда опять 3500 знаков? … сделай уже просто так, чтобы все четко работало»): until then
-tg-context-inject repeated the section only up to 3 500 characters and past that printed one line saying where it was;
-from 11.11 Arti's 12 000 never reached a turn. One hook's text passes the CLI whole only up to 10 000 characters, so
-settings.json runs `owner-rules-part N` for N = 1..PARTS, and each run prints its own part or nothing: with every
-message, after a compaction and at every helper's start (owner, 04.12.2026: «если где-то работают помощники, они тоже
-должны работать по правилам Артура»). A scheduled task of the agent (ATARAX_TASK_DELIVERY) and its helpers get them too;
-other suppressed sessions nothing. An agent moved to rules by scope (agent-rules' MIGRATED marker) gets its rules from
-tg-context-inject. A program of its own, so an older tg-context-inject (a kit put back) never meets these registrations:
+tg-context-inject repeated the owner's section of ~/CLAUDE.md only up to 3 500 characters and past that printed one
+line saying where it was; from 11.11 Arti's 12 000 never reached a turn. One hook's text passes the CLI whole only up
+to 10 000 characters, so settings.json runs `owner-rules-part N` for N = 1..PARTS, and each run prints its own part or
+nothing: with every message, after a compaction and at every helper's start (owner, 04.12.2026: «если где-то работают
+помощники, они тоже должны работать по правилам Артура»). A scheduled task of the agent (ATARAX_TASK_DELIVERY) and its
+helpers get them too; other suppressed sessions nothing.
+An agent moved to rules by scope (agent-rules' MIGRATED marker) gets the rules of the conversation at hand the same way,
+from `agent-rules render`: a person's own, a group's and its topic's, and a line about the company rules its
+instructions hold (owner, 05.12.2026, «Да, сними»: until then tg-context-inject carried them inside its own context,
+6 000 characters at most).
+A program of its own, so an older tg-context-inject (a kit put back) never meets these registrations:
 it would take them for its own message run and claim the message a second time.
 Reads hook JSON from stdin, prints hook JSON. Fails open: any trouble prints {"continue": true}.
 """
-import json
 import os
+import shlex
 import sys
+import time
+
+
+def boot_clock() -> float:
+    """The kernel's clock since boot (suspend included), which tg-context-inject stamps its decisions by."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic()
+
+
+def fork_time(proc: str = "/proc", argv: list[str] | None = None) -> float:
+    """When the CLI forked this run, by boot_clock() and never after it, as tg-context-inject reads its own: the start
+    of the clock tick /proc counts the fork in, in whole ticks since boot; without /proc, now. The CLI runs a hook's
+    command with sh -c, and Debian's and Ubuntu's sh runs a lone command as its child, not in its own place (eighth
+    review, 05.12.2026): where this run's parent is such a shell, given this run's own command and nothing else, the
+    shell's fork is the CLI's."""
+    try:
+        with open(f"{proc}/self/stat", "rb") as stat:
+            fields = stat.read().rsplit(b")", 1)[1].split()
+        ticks, parent, hertz = int(fields[19]), int(fields[1]), os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, AttributeError):
+        return boot_clock()
+    try:
+        with open(f"{proc}/{parent}/cmdline", "rb") as cmdline:
+            words = cmdline.read().split(b"\0")[:-1]
+        if (len(words) == 3 and os.path.basename(words[0]) in (b"sh", b"dash", b"bash") and words[1] == b"-c"
+                and shlex.split(os.fsdecode(words[2])) == (sys.argv if argv is None else argv)):
+            with open(f"{proc}/{parent}/stat", "rb") as stat:
+                ticks = min(ticks, int(stat.read().rsplit(b")", 1)[1].split()[19]))
+    except (OSError, ValueError, IndexError):
+        pass  # no shell of this run's own: its own fork is the CLI's
+    return ticks / hertz
+
+
+# This run's start is the CLI's fork of it, not when its Python got to run (seventh review, 05.12.2026: on a busy
+# machine tg-context-inject decided before that, and the part waited in vain); returned_route tells this event's
+# decision by it.
+BORN = min(fork_time(), boot_clock())
+# The budget counts from the same moment, as the CLI's timer does (it starts before the fork), so a part that got to run
+# late still ends inside the CLI's time (third review: the imports' time included).
+STARTED = time.monotonic() - (boot_clock() - BORN)
+
+import hashlib
+import json
+import re
+import sqlite3
+import subprocess
+from contextlib import closing
 from pathlib import Path
 
 PARTS = 4
 PART_ROOM = 9500  # one part with its head: the CLI hands a hook's text on whole only up to 10 000 characters
-HEAD_ROOM = 250
-TAIL_ROOM = 400
+HEAD_ROOM = 300  # a head with its set's mark is at most 290
+TAIL_ROOM = 350  # the owner's section's tail: under 330 with 80 characters of emoji
+# What the parts carry whole even cut at any character: the most `agent-rules render` is asked for. agent-rules'
+# RULES_BUDGET keeps the line about the company rules inside it (tests/test_agent_rules_budget.py).
+RULES_ROOM = PARTS * (PART_ROOM - HEAD_ROOM - TAIL_ROOM)
 RULES_DIR = Path(os.environ.get("AGENT_RULES_DIR") or Path.home() / ".local/share/agent-rules")
+CONFIG_ROOT = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+STATE_DIR = Path(os.environ.get("TELEGRAM_STATE_DIR") or CONFIG_ROOT / "channels" / "telegram")
+# Fourth review, 05.12.2026: "act on the rules you already know" let the model carry another conversation's rules, seen
+# earlier in the session, into this work; fifth: the ban held only when no whole set came with the failure.
+RULES_FAILED = ("AGENT RULES could not be read in this part (agent-rules failed). Apply no rules given earlier for a "
+                "particular person or group. Follow rules of this conversation only from a set shown with this message "
+                "whose every part is here; if there is none, keep to your instructions. Tell the owner the rules did "
+                "not load.")
+RULES_UNPROVEN = ("AGENT RULES of a conversation are not given here: this work is not proven to answer one conversation "
+                  "(a prompt with no Telegram message, no open turn of the session, a turn with messages of more than "
+                  "one conversation, or a record that cannot be read). Keep to your instructions and apply no rules "
+                  "given earlier for a particular person or group; the next message brings its conversation's rules.")
+# A task's notice tg-context-inject sends to no request: a command the model started, finishing while it answers a
+# message; a worker whose request already has its answer; a replay; a binding that failed and so named none. Sixth
+# review, 05.12.2026: RULES_UNPROVEN there took the rules of the answer under way away from it, and the rules of the
+# turn the notice joins can be another conversation's work: so it brings none and takes none away. The same for a
+# notice whose decision does not come (too late, a write that failed, two of them; independent review of the seventh
+# pass, 05.12.2026: it still took them away).
+RULES_NO_REQUEST = ("AGENT RULES are not given with this background task's notice: no request of a conversation is "
+                    "proven for it. Rules given earlier in this same turn still hold, each set only for the answer to "
+                    "its own conversation; apply no rules of a particular person or group to anything else this notice "
+                    "leads to.")
+NO_REQUEST = ()  # returned_route: tg-context-inject sends the notice to no request
+# A task's notice alone, as tg-context-inject tells it (TASK_NOTICE there): the prompts that wait for a decision.
+TASK_NOTICE = re.compile(r"\s*<task-notification>.*</task-notification>\s*", re.DOTALL)
+# The parts of one event are separate runs, and each renders on its own: the CLI gives them no event of their own to
+# share one result by (third review, 05.12.2026: a result kept for the event's other parts, keyed by their hook input,
+# could serve the next event and mix renders). A save between them is told by the mark of the set each part is of, and
+# a set counts only whole (fourth review: a part of a longer set beside a whole shorter one asked to follow both). What
+# to follow is said by the parts' heads alone (fifth review: agent-rules' own head said "complete" inside part 1).
+WHOLE_ONLY = ("follow them in this answer once all are here; a part missing or of another set: follow none of them nor "
+              "rules given earlier for another person or group, tell the owner")
+# The owner's section is in ~/CLAUDE.md as well, so a set of it that did not come whole sends the model there (an
+# agent not moved to rules by scope; independent review, 05.12.2026: "follow none" dropped all his rules).
+OWNER_WHOLE_ONLY = ("follow them in this answer once all are here; a part missing or of another set: follow it in "
+                    "~/CLAUDE.md, tell the owner")
+# The CLI cancels these hooks at 10 s (settings.json): BUDGET from the start of the run, RESERVE of it kept to print. A
+# budget, not a wall: starting the render and the reads between checks run past it by a little, well inside the 10 s.
+BUDGET, RESERVE = 9.0, 0.5
+# A background task's return: tg-context-inject decides where its result goes in this same event (the hooks of one
+# event run in parallel, tg-context-inject forked first) and records that once its context is out, its commit begun by
+# 4.5 s of its run or never (fifth review, 05.12.2026: the wait ended before a binding that still waited for its lock).
+# The CLI cancels tg-context-inject at 5 s (settings.json) from before it forks it and drops its context: a decision
+# whose commit's write stalled past that is of a run whose context the model never got (independent review of the
+# eighth pass, 05.12.2026). So a decision counts only if read by DECISION_WAIT from the start of the run that made it,
+# which leaves that run 0.4 s to end, and a part waits for it as long from its own start: the 3.9 s of the budget left
+# are the render's (tenth review: counted from the part's own start, a part the CLI forked late took a decision whose
+# commit landed past the cancel).
+DECISION_WAIT = 4.6
+# This event's tg-context-inject was forked before this part, less than SIBLING before it however busy the machine (the
+# CLI forks an event's hooks one after another). An earlier event's started at least 0.5 s before (tg-context-inject's
+# HOLD: one that recorded a decision ends no sooner, and the CLI forks the next event's hooks only once all of an
+# event's have ended), more than SIBLING before this run's start in whole clock ticks (tenth review, 05.12.2026: told
+# by when the decision was made, a part the CLI forked after it refused its own event's, and where a float rounded
+# down the next event's parts took it).
+SIBLING = 0.4
+# How often a part reads for the decision: at the same moments of the boot clock as the event's other parts, so a
+# commit between two reads is seen by all of them at the next (tenth review: one took a decision another gave up on).
+# Each still checks the cutoff when its own read ends: at the last read before it, parts whose reads end on either side
+# disagree, an incomplete set none of which is followed (a stated limit).
+POLL = 0.05
+# The Telegram envelope as tg-context-inject reads it (its developer's notes go by the same one): only the opening
+# tag counts, every value quoted, no attribute twice.
+_CHANNEL_OPEN_RE = re.compile(
+    r"\A<channel(?P<attrs>(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*\s*=\s*"
+    r"(?:\"[^\"]*\"|'[^']*'))+)\s*>",
+    re.DOTALL,
+)
+_CHANNEL_ATTR_RE = re.compile(
+    r"\s+([A-Za-z_:][A-Za-z0-9_.:-]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')"
+)
+_TELEGRAM_SOURCE = "plugin:telegram:telegram"
 
 
 def units(text: str) -> int:
@@ -66,13 +191,20 @@ def owner_section(path: Path | None = None) -> str:
     return "\n".join(body).strip()
 
 
-def rules_head(number: int, count: int, whole: bool = True) -> str:
+def set_mark(text: str) -> str:
+    """The set a part is of: parts of one text carry one mark."""
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+
+
+def rules_head(number: int, count: int, whole: bool = True, mark: str = "") -> str:
     if count == 1 and whole:
         return "OWNER RULES (the owner's section of ~/CLAUDE.md, re-read every turn; follow them in this answer):\n"
-    together = (f"the {count} parts together are the whole section" if whole
-                else f"these {count} parts are its beginning, and the last one says where the rest is")
-    return (f"OWNER RULES, part {number} of {count} (the owner's section of ~/CLAUDE.md, re-read every turn; {together}; "
-            "follow every rule in this answer):\n")
+    if not whole:  # sixth review, 05.12.2026: "its beginning" and then "follow them once all are here" applied a part
+        return (f"OWNER RULES, part {number} of {count} (set {mark}; only the beginning of the owner's section of "
+                f"~/CLAUDE.md, re-read every turn: read the whole section there before you apply any of it; if you "
+                f"cannot, tell the owner):\n")
+    return (f"OWNER RULES, part {number} of {count} (set {mark}; the owner's section of ~/CLAUDE.md, re-read every turn; "
+            f"the {count} parts of the set are the whole section; {OWNER_WHOLE_ONLY}):\n")
 
 
 def _size(char: str) -> int:
@@ -115,6 +247,20 @@ def _slices(text: str, room: int, nice: bool = True) -> list[str]:
     return pieces
 
 
+def _pieces(text: str, room: int, limit: int) -> list[str]:
+    """`text` in pieces that each fit a part next to its head, at line ends and words where that still fits `limit`
+    parts; cuts at any character hold the most, so a text that fits the parts goes whole. Past them the rest begins at
+    a line or a word, easy to find."""
+    body = room - HEAD_ROOM - TAIL_ROOM
+    chunks = _slices(text, body)
+    if len(chunks) > limit:
+        # One unit from the head's reserve (a head is under HEAD_ROOM): an emoji kept whole can leave a unit of a part
+        # empty.
+        hard = _slices(text, body + 1, nice=False)
+        chunks = hard if len(hard) <= limit else chunks
+    return chunks
+
+
 def owner_rules(path: Path | None = None, room: int = PART_ROOM, limit: int = PARTS) -> list[str]:
     """The owner's section whole, in parts that each pass the CLI whole and that join back into it exactly. Nothing is
     cut (owner, 23.10.2026); a section longer than `limit` parts says so in every head and in its last part where the
@@ -124,12 +270,7 @@ def owner_rules(path: Path | None = None, room: int = PART_ROOM, limit: int = PA
         return []
     if units(rules_head(1, 1)) + units(text) <= room:
         return [rules_head(1, 1) + text]
-    body = room - HEAD_ROOM - TAIL_ROOM
-    chunks = _slices(text, body)
-    if len(chunks) > limit:  # cuts at any character hold the most: a section that fits the parts goes whole
-        # One unit from the head's reserve (a head is under 200): an emoji kept whole can leave a unit of a part empty.
-        hard = _slices(text, body + 1, nice=False)
-        chunks = hard if len(hard) <= limit else chunks  # past them, the rest begins at a line or a word, easy to find
+    chunks = _pieces(text, room, limit)
     tail = ""
     if len(chunks) > limit:
         rest = "".join(chunks[limit:])
@@ -137,9 +278,264 @@ def owner_rules(path: Path | None = None, room: int = PART_ROOM, limit: int = PA
         tail = (f"\n\n[The owner's section goes on past these {limit} parts: {units(rest)} more characters. Read them in "
                 f"~/CLAUDE.md, from the words «{first}» to the end of the section, before you answer.]")
         chunks = chunks[:limit]
-    parts = [rules_head(number, len(chunks), whole=not tail) + chunk for number, chunk in enumerate(chunks, 1)]
+    mark = set_mark(text)
+    parts = [rules_head(number, len(chunks), not tail, mark) + chunk for number, chunk in enumerate(chunks, 1)]
     parts[-1] += tail
     return parts
+
+
+def scoped_parts(text: str, room: int = PART_ROOM, limit: int = PARTS) -> list[str]:
+    """What `agent-rules render` gave, whole, under heads that alone say what to follow: in one part when it holds it
+    with its head, else in parts that join back into it exactly. render is asked for no more than RULES_ROOM, which the
+    parts always hold; should it give more, every head says the set did not come whole and is not to be followed."""
+    if not text:
+        return []
+    mark = set_mark(text)
+    # One part says the set came whole, not that its text is the rules themselves: an agent-rules may give a file to
+    # read instead (sixth review, 05.12.2026: "the rules of this conversation, whole" above a pointer).
+    head = f"AGENT RULES (set {mark}; the set is this one part, for this conversation; follow it in this answer):\n"
+    if units(head) + units(text) <= room:
+        return [head + text]
+    chunks = _pieces(text, room, limit)
+    if len(chunks) > limit:
+        rest = units("".join(chunks[limit:]))
+        return [f"AGENT RULES, part {number} of {limit} (set {mark}; only the beginning of the rules of this conversation, "
+                f"{rest} more characters did not reach you: follow none of them nor rules given earlier for another "
+                f"person or group, tell the owner):\n" + chunk for number, chunk in enumerate(chunks[:limit], 1)]
+    count = len(chunks)
+    return [f"AGENT RULES, part {number} of {count} (set {mark}; the rules of this conversation; the {count} parts of the "
+            f"set are the whole text; {WHOLE_ONLY}):\n" + chunk for number, chunk in enumerate(chunks, 1)]
+
+
+def channel_envelope_attributes(prompt: str) -> dict[str, str] | None:
+    if not prompt.startswith("<channel"):
+        return None
+    match = _CHANNEL_OPEN_RE.match(prompt)
+    if not match:
+        raise ValueError("invalid channel envelope")
+    raw = match.group("attrs")
+    attrs = {}
+    position = 0
+    while position < len(raw):
+        attribute = _CHANNEL_ATTR_RE.match(raw, position)
+        if not attribute:
+            raise ValueError("invalid channel attribute")
+        name = attribute.group(1)
+        if name in attrs:
+            raise ValueError("duplicate channel attribute")
+        attrs[name] = attribute.group(2) if attribute.group(2) is not None else attribute.group(3)
+        position = attribute.end()
+    return attrs
+
+
+def verified_turn_chat(prompt) -> tuple[str | None, str | None]:
+    """The chat and topic of a Telegram envelope that opens this prompt; anything else is not a verified route."""
+    if not isinstance(prompt, str):
+        return None, None
+    try:
+        attrs = channel_envelope_attributes(prompt)
+    except ValueError:
+        return None, None
+    if not attrs or attrs.get("source") != _TELEGRAM_SOURCE or not re.fullmatch(r"-?[1-9]\d{0,19}", attrs.get("chat_id", "")):
+        return None, None
+    thread = attrs.get("thread_id") or None
+    return attrs["chat_id"], thread if thread and re.fullmatch(r"[1-9]\d{0,19}", thread) else None
+
+
+def turn_route(data: dict, deadline: float) -> tuple[str, str | None] | None:
+    """After a compaction and at a helper's start (its hook gets the main session's id): the chat and topic of the turn
+    at hand, from the receiver's ledger. tg-context-inject writes there, before the model sees it, every Telegram
+    message it lets into the session's open turn (it keeps one open): the one that opens it and those the CLI folds in
+    while it runs (a message it cannot claim it refuses); a background task's return binds the requests it answers to
+    the turn it opens. Only one open turn of this run of the session (opened since its start), whose messages and
+    requests are of one conversation, proves the route. Anything else is None, and nobody's rules are given (third
+    review, 05.12.2026: no record of a conversation gave the owner's private rules, to a compaction the receiver runs
+    between turns and to a task's return not yet bound): no open turn, a turn with no Telegram message, more than one,
+    ids that do not parse, a ledger that cannot be read in time. Codex review, 05.12.2026: the transcript, read until
+    then, is written after its hooks run and its newest entries need not be this turn's."""
+    session = data.get("session_id")
+    if not isinstance(session, str) or not session:
+        return None
+
+    def read(db: sqlite3.Connection) -> list:
+        turns = run_turns(db, session)
+        return db.execute("SELECT chat_id, thread_id FROM delivery_turn_messages WHERE turn_id=? UNION "
+                          "SELECT chat_id, thread_id FROM delivery_results WHERE response_turn_id=?",
+                          turns * 2).fetchall() if len(turns) == 1 else []
+    try:
+        return one_route(read_ledger(deadline - RESERVE, read))
+    except (OSError, ValueError, sqlite3.Error):
+        return None
+
+
+def read_ledger(limit: float, read):
+    """`read(db)` on the receiver's ledger, read-only and in one snapshot (every read sees one state of it), and never
+    past `limit` (time.monotonic())."""
+    ledger = STATE_DIR / "messages.db"
+    if ledger.is_symlink():
+        raise OSError("the ledger is a link")
+    # quoted, so a '#' or '?' in the path is not taken for the URI's own
+    with closing(sqlite3.connect(ledger.absolute().as_uri() + "?mode=ro", uri=True,
+                                 timeout=max(0.0, min(1.0, limit - time.monotonic())))) as db:
+        db.set_progress_handler(lambda: time.monotonic() > limit, 1000)  # no read outlasts the deadline
+        db.execute("BEGIN")
+        return read(db)
+
+
+def run_turns(db: sqlite3.Connection, session: str) -> list[int]:
+    """The session's open turns of its current run: opened since the start its session row records (tg-turn-end moves
+    it at every start but a compaction's, as the receiver counts a run). A turn whose session has no row proves nothing
+    (fourth review, 05.12.2026)."""
+    return [row[0] for row in db.execute(
+        "SELECT t.turn_id FROM delivery_turns t JOIN delivery_sessions s ON s.session_id=t.session_id "
+        "WHERE t.session_id=? AND t.closed_at IS NULL AND t.opened_at >= s.started_at", (session,))]
+
+
+def one_route(rows: list) -> tuple[str, str | None] | None:
+    """The one conversation (chat, topic) the rows are of, with ids that parse; None for none or more than one."""
+    routes = {(str(chat), None if thread in (None, "") else str(thread)) for chat, thread in rows}
+    if len(routes) != 1:
+        return None
+    chat, thread = routes.pop()
+    if not re.fullmatch(r"-?[1-9]\d{0,19}", chat) or (thread is not None and not re.fullmatch(r"[1-9]\d{0,19}", thread)):
+        return None
+    return chat, thread
+
+
+def returned_route(data: dict, prompt: object, deadline: float) -> tuple[str, str | None] | None:
+    """The main prompt of a background task's return or stop: the conversation tg-context-inject tells the model to
+    send its result to (fourth review, 05.12.2026: it got nobody's rules while told to answer there). tg-context-inject
+    decides that in this same event (the hooks of one event run in parallel) and, once its context is out, records the
+    decision by the prompt's hash, its service run and the CLI's turn (prompt_id), with the start of its own run on the
+    kernel's boot clock: the routes it names to the model, or none (fifth review: a replay, a stop that reopens nothing,
+    a wake whose request already has its final under way, a notice it does not bind). This event's is the decision of a
+    tg-context-inject started less than SIBLING before this run (BORN), however late this run got to run or the decision
+    came (seventh review, 05.12.2026: a part that got to run only after tg-context-inject decided waited in vain; tenth:
+    one the CLI forked after the decision refused it); an earlier event's started longer before (sixth review: a replay
+    at once took its original's from a window of a second; eighth to tenth: told by when the decision was made, a clock
+    tick and a float's rounding let it through). A turn an interrupt ended, whose tg-context-inject may still be
+    deciding, has a prompt_id of its own (a review of the sixth pass's fixes: the CLI stops waiting for the hooks of an
+    interrupted turn and may leave them running). Were two events of one turn ever to overlap, only the same notice
+    could meet the other's decision, and that names the notice's own request or none. A decision counts only if read by
+    DECISION_WAIT from the start of its run, and this waits for it as long from this run's start at most, reading when
+    the event's other parts read. One conversation named: it. None named: NO_REQUEST, and the notice brings no rules
+    and takes none away (RULES_NO_REQUEST). More than one, two decisions, or none in time: None, and nobody's rules are
+    given, a notice's with RULES_NO_REQUEST too; where no decision is made (daemon transport, no service stamp) nothing
+    is waited for."""
+    session, stamp = data.get("session_id"), os.environ.get("TG_DELIVERY_STAMP")
+    turn = data.get("prompt_id") if isinstance(data.get("prompt_id"), str) else None  # as tg-context-inject keeps it
+    if (not isinstance(prompt, str) or not TASK_NOTICE.fullmatch(prompt)
+            or not isinstance(session, str) or not session or not stamp or os.environ.get("TG_TRANSPORT") == "daemon"
+            or not (STATE_DIR / "messages.db").is_file()):
+        return None
+    try:
+        digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()  # as tg-context-inject names the prompt
+    except UnicodeError:
+        return None
+    limit = min(deadline - RESERVE, STARTED + DECISION_WAIT)
+
+    def read(db: sqlite3.Connection) -> list:
+        return db.execute("SELECT routes, born FROM prompt_decisions WHERE session_id=? AND stamp=? "
+                          "AND prompt_hash=? AND prompt_id IS ? AND born > ?",
+                          (session, stamp, digest, turn, BORN - SIBLING)).fetchall()
+    while True:
+        try:
+            found = read_ledger(limit, read)
+        except sqlite3.OperationalError:
+            found = []  # no decision yet (the first one makes its table), busy, or out of time: the loop's check ends it
+        except (OSError, ValueError, sqlite3.Error):
+            return None
+        if len(found) > 1:
+            return None
+        if found:
+            routes, born = found[0]
+            if not isinstance(born, float) or boot_clock() - born > DECISION_WAIT:
+                return None  # committed by now, maybe past the CLI's cancel of the run that made it
+            try:
+                routes = [(chat, thread) for chat, thread in json.loads(routes)]
+            except (ValueError, TypeError):
+                return None
+            return one_route(routes) if routes else NO_REQUEST
+        wait = POLL - boot_clock() % POLL
+        if time.monotonic() + wait >= limit:
+            return None
+        time.sleep(wait)
+
+
+def _owner_chat_id() -> str:
+    try:
+        config = STATE_DIR / ".env"
+        for line in config.read_text(encoding="utf-8").splitlines():
+            if line.startswith("OWNER_CHAT_ID="):
+                return line.split("=", 1)[1].strip().strip("\"'")
+    except OSError:
+        pass
+    return ""
+
+
+def _instructions_off() -> bool:
+    """A process started with its CLAUDE.md reading switched off, or outside the agent's home, holds no company rules as
+    instructions: the same test as tg-context-inject's, which notes the sessions that do read them."""
+    if os.environ.get("CLAUDE_CODE_DISABLE_CLAUDE_MDS") == "1":
+        return True
+    try:
+        return not Path.cwd().resolve().is_relative_to(Path.home().resolve())
+    except (OSError, RuntimeError):
+        return True
+
+
+def scoped_rules(number: int, event: object, data: dict, deadline: float) -> str | None:
+    """The rules of the conversation this work answers, from agent-rules, whole up to RULES_ROOM, only where that
+    conversation is proven: a message by the Telegram envelope that opens it, a scheduled task by the context it was
+    created in, a compaction and a helper by the receiver's ledger (turn_route), a background task's return or stop by
+    the request tg-context-inject sends it to (returned_route); one it sends to no request, or that no decision proves,
+    gets RULES_NO_REQUEST. Anything else gets RULES_UNPROVEN: a prompt with no envelope that answers no request (a prompt typed into the
+    session) brings nobody's rules (third review, 05.12.2026: it brought the owner's private ones). The session says
+    whether the company rules are in this process's instructions: a main session agent-rules noted at its start, a scheduled task's run that has just
+    read them ("fresh"); a compaction of a task and a helper (whose hook gets the main session's id; Explore and Plan
+    read no ~/CLAUDE.md) name none and get the company rules too, while they fit. None: the rules could not be read, in
+    the time the CLI gives the hook among others."""
+    task = os.environ.get("ATARAX_SUPPRESS_TELEGRAM") == "1"  # wanted() lets only the agent's own task through
+    if task:  # the context the task was created in (cash-reminder-tick passes it; the owner's for an older one)
+        chat, thread = os.environ.get("ATARAX_RULES_CHAT") or _owner_chat_id(), os.environ.get("ATARAX_RULES_THREAD")
+        if not chat:  # a migrated agent has an owner: without one no rules can load
+            return None
+    else:
+        if event == "UserPromptSubmit":
+            chat, thread = verified_turn_chat(data.get("prompt"))
+            if not chat:
+                route = returned_route(data, data.get("prompt"), deadline)
+                if route == NO_REQUEST or (route is None and isinstance(data.get("prompt"), str)
+                                           and TASK_NOTICE.fullmatch(data["prompt"])):
+                    return RULES_NO_REQUEST
+                chat, thread = route or (None, None)
+        else:
+            chat, thread = turn_route(data, deadline) or (None, None)
+        if not chat:
+            return RULES_UNPROVEN
+    session = None
+    if event != "SubagentStart" and not _instructions_off():
+        if task:
+            session = "fresh" if event == "UserPromptSubmit" else None
+        elif isinstance(data.get("session_id"), str):
+            session = data["session_id"]
+    command = [str(Path(__file__).resolve().with_name("agent-rules")), "render", "--chat", str(chat),
+               "--max-chars", str(RULES_ROOM)] + (["--thread", str(thread)] if thread else [])
+    # Only part 1 keeps the snapshot of a set too long for the parts and tells the owner; the others need only its size.
+    environment = {**os.environ, "AGENT_RULES_PART": str(number)}
+    # An agent-rules older than this program (a helper its owner edited is not replaced by an update) knows no
+    # sessions and refuses the option (argparse exits 2): only then is it asked again the old way, in the time left. Any
+    # other failure is said: asked again without the session, it would drop what changed in the company rules since the
+    # session read them.
+    for extra in ([["--session", session], []] if session else [[]]):
+        left = deadline - RESERVE - time.monotonic()
+        if left <= 0:
+            return None
+        result = subprocess.run(command + extra, capture_output=True, timeout=left, env=environment)
+        if not (extra and result.returncode == 2 and b"unrecognized arguments:" in result.stderr
+                and b"--session" in result.stderr):
+            break
+    return result.stdout.decode("utf-8").strip() if result.returncode == 0 else None
 
 
 def wanted(event: object, source: object = None) -> bool:
@@ -150,13 +546,32 @@ def wanted(event: object, source: object = None) -> bool:
     return os.environ.get("ATARAX_SUPPRESS_TELEGRAM") != "1" or os.environ.get("ATARAX_TASK_DELIVERY") == "1"
 
 
+def computed(number: int, event: object, data: dict, deadline: float) -> list[str]:
+    """This event's parts, rendered by part `number` on its own."""
+    if not rules_migrated():
+        return owner_rules()
+    try:
+        text = scoped_rules(number, event, data, deadline)
+    except Exception:  # a start that failed, a timeout, a file or an output that is not UTF-8
+        text = None
+    # A failure is said in the part that met it, which would otherwise go missing unseen. Neither it nor a line that
+    # gives no rules has a head that says what to follow (sixth review, 05.12.2026: the head of a whole set read "the
+    # rules of this conversation, whole" above "not given here"); such a line is said once, by part 1.
+    if text is None:
+        return [RULES_FAILED] * number
+    return [text] if text in (RULES_UNPROVEN, RULES_NO_REQUEST) else scoped_parts(text)
+
+
 def main() -> None:
+    deadline = STARTED + BUDGET
     output = {"continue": True}
     try:
         number = int(sys.argv[1])
         data = json.loads(sys.stdin.read() or "{}")
         event = data.get("hook_event_name")
-        parts = owner_rules() if wanted(event, data.get("source")) and not rules_migrated() else []
+        parts = []
+        if 1 <= number <= PARTS and wanted(event, data.get("source")):
+            parts = computed(number, event, data, deadline)
         if 1 <= number <= len(parts):
             output["hookSpecificOutput"] = {"hookEventName": event, "additionalContext": parts[number - 1]}
     except Exception:
