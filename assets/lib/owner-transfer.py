@@ -41,6 +41,7 @@ nothing changed; 3 busy, nothing changed; 1 failed, everything put back; 4 faile
 """
 from __future__ import annotations
 
+import base64
 import fcntl
 import importlib.util
 import io
@@ -476,6 +477,46 @@ def skills_command(a: Agent) -> list:
             "--baseline", a.home / ".claude/product/managed-skills-baseline.json"]
 
 
+def gog_signed(folder: Path) -> bool:
+    """Whether gog's folder holds more than the OAuth client the kit's install stores on every agent: the client's file,
+    its secret in gog's keyring and the keyring's lock. An account's sign-in (token:…, token-sub:…, its default account),
+    a service account, saved settings and anything else still count, as the folder alone did before (SDC, 06.12.2026:
+    the install's client alone stopped every transfer)."""
+    try:
+        os.lstat(folder)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True  # a folder root cannot even look at is no proof that nobody signed in
+    try:
+        if folder.is_symlink() or not folder.is_dir():
+            return True
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name == "keyring" and entry.is_dir(follow_symlinks=False):
+                    with os.scandir(entry.path) as items:
+                        if any(not item.is_file(follow_symlinks=False) or (item.name != ".lock" and not gog_client_secret(item.name))
+                               for item in items):
+                            return True
+                elif not (entry.is_file(follow_symlinks=False) and re.fullmatch(r"credentials(-[^/]+)?\.json", entry.name)):
+                    return True
+    except OSError:
+        return True
+    return False
+
+
+def gog_client_secret(name: str) -> bool:
+    """A keyring item of gog's file backend that holds an OAuth client's secret (client/<name>/client-secret): gog 0.34
+    names it "_gogcli_key_v1_" and the key in unpadded URL-safe base64, and takes back no other spelling."""
+    match = re.fullmatch(r"_gogcli_key_v1_([A-Za-z0-9_-]+)", name)
+    try:
+        key = base64.urlsafe_b64decode(match.group(1) + "=" * (-len(match.group(1)) % 4)).decode("utf-8") if match else ""
+    except ValueError:
+        return False
+    return (bool(re.fullmatch(r"client/[^/]+/client-secret", key))
+            and base64.urlsafe_b64encode(key.encode("utf-8")).decode("ascii").rstrip("=") == match.group(1))
+
+
 def personal_ties(a: Agent, r: dict, old: str) -> None:
     """What still belongs to the previous owner personally: the change waits until it is undone."""
     inbox = a.home / ".claude/personal-inbox"
@@ -484,7 +525,8 @@ def personal_ties(a: Agent, r: dict, old: str) -> None:
                "власник читав би його листування й відповідав би від його імені. Спершу попереднього власника відʼєднують: "
                "попроси агента відʼєднати особисті Telegram і WhatsApp (або прибери ~/.claude/personal-inbox на сервері), "
                "потім повтори передачу.")
-    signed = [(path, what) for path, what in ACCOUNTS if os.path.lexists(a.home / path)]
+    signed = [(path, what) for path, what in ACCOUNTS
+              if (gog_signed(a.home / path) if path.endswith("/gogcli") else os.path.lexists(a.home / path))]
     if signed:
         refuse(f"Агент входив в облікові записи попереднього власника ({', '.join(dict.fromkeys(what for _, what in signed))}): "
                "новий власник читав би його пошту й писав би від його імені. Спершу видали на сервері "

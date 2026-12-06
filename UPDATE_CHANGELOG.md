@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-06.3316bcf6aa57`
+- Реліз: `2026-12-06.58e498934d06`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `3316bcf6aa5736413ecd526f08e73f2542adcb18`
+- Ревізія вихідного комплекту: `58e498934d06315d98fb09db334772860802aea1`
 - Дата релізу: `2026-12-06`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,9 +19,8 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Settling test: Novsky asks to settle with the owner field of a status request
-    Owner transfer after review: the Mini App between restarts, its settings it cannot rewrite, settle and already, the local Bot API
-    Owner transfer stops Novsky's Mini App with the agent and names the new owner in it
+    Owner transfer: a gog folder root cannot look into still counts as a sign-in
+    Owner transfer: the Google client the install stores on every agent is nobody's sign-in
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не
