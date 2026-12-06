@@ -99,7 +99,8 @@ HOME_FILES = (".claude/channels/telegram/.env", ".claude/channels/telegram/acces
               PERSONA, PERSONA_BASELINE, "bin", ".claude/product/managed-runtime-baseline.json",
               ".claude/product/managed-skills.json", ".claude/product/managed-skills-baseline.json",
               ".claude/memory/USER.md", ".claude/memory/first-contact.done", ".novsky/client-context.md",
-              ".novsky/onboarding.json", ".novsky/miniapp.json", ".claude/fresh-start.flag", "CLAUDE.md", "obsidian-vault/OWNER.md",
+              ".novsky/onboarding.json", ".novsky/miniapp.json", ".novsky/capabilities.json", ".claude/fresh-start.flag", "CLAUDE.md",
+              "obsidian-vault/OWNER.md",
               "obsidian-vault/wiki/hot.md", ".novsky-installation-people.json", "logs/access-grants.log",
               ".claude/.credentials.json", ".claude/.credentials.json.relogin", ".claude/auth-rescue-auto-attempts",
               "logs/auth-rescue.state", ".claude.json")
@@ -182,27 +183,38 @@ if path.is_file() and not path.is_symlink():
         os.chmod(temporary, mode)
         os.replace(temporary, path)
 """
-# Novsky's Mini App (the «Агент» button) opens for the owner its settings name, and Novsky writes them only at install:
-# without this the previous owner kept the button and the agent's setup in it (SDC, 06.12.2026). Settings it cannot
-# rewrite stop the change: the Mini App reads them through a link too, and would go on naming the previous owner.
-MINIAPP_OWNER = r"""
+# Novsky's files that name the owner (ownerChatId, and ownerName when one is given), written by Novsky at install:
+# - miniapp.json: its Mini App (the «Агент» button) opens for the owner it names. Novsky never rewrites it, so the
+#   previous owner kept the button and the agent's setup in it (SDC, 06.12.2026);
+# - capabilities.json: Novsky's onboarding gives its owner-only hook context to the chat it names. Only a Novsky with the
+#   onboarding rewrites it after a transfer; the release line has none (Windows 0.1.243), so SDC's new owner was not the
+#   owner there (06.12.2026).
+# Settings it cannot rewrite stop the change: Novsky reads them through a link too, and would go on naming the previous owner.
+NOVSKY_OWNER = r"""
 import json, os, pathlib, sys, tempfile
-path = pathlib.Path(sys.argv[1])
+path, owner = pathlib.Path(sys.argv[1]), {"ownerChatId": sys.argv[2]}
+if sys.argv[3:] and sys.argv[3]:
+    owner["ownerName"] = sys.argv[3]
 if os.path.lexists(path):
     if path.is_symlink() or not path.is_file():
         sys.exit(f"{path} не звичайний файл")
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         sys.exit(f"{path} не обʼєкт JSON")
-    if data.get("ownerChatId") != sys.argv[2]:
-        data["ownerChatId"] = sys.argv[2]
+    if any(data.get(key) != value for key, value in owner.items()):
+        data.update(owner)
         mode = path.stat().st_mode & 0o777
-        descriptor, temporary = tempfile.mkstemp(prefix=".miniapp.json.", dir=path.parent)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as out:
-            json.dump(data, out, ensure_ascii=False)
-            out.write("\n")
-        os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as out:
+                json.dump(data, out, ensure_ascii=False)
+                out.write("\n")
+            os.chmod(temporary, mode)
+            os.replace(temporary, path)
+        except BaseException:
+            # The copies do not know this file: a way back would leave it behind.
+            os.unlink(temporary)
+            raise
 """
 # Whether Claude Code reaches the model with a key from apiKeyHelper (a Nooman agent), read as the kit's own notices read it.
 API_KEY = r"""
@@ -844,8 +856,10 @@ def change(a: Agent, r: dict, old: str, values: dict[str, str], stamp: str, at: 
     must(as_agent(a, ["install", "-m", "600", "-T", KIT / "assets/templates/USER.md", memory / "USER.md"]), "новий профіль власника")
     must(as_agent(a, ["rm", "-f", "--", memory / "first-contact.done"]), "знайомство з власником")
     done("знайомство з власником")
-    must(as_agent(a, [PY, "-c", MINIAPP_OWNER, novsky / "miniapp.json", r["owner"]]), "Mini App Novsky")
+    must(as_agent(a, [PY, "-c", NOVSKY_OWNER, novsky / "miniapp.json", r["owner"]]), "Mini App Novsky")
     done("Mini App Novsky")
+    must(as_agent(a, [PY, "-c", NOVSKY_OWNER, novsky / "capabilities.json", r["owner"], r["name"]]), "знайомство Novsky")
+    done("знайомство Novsky")
     # The memory review goes to the owner's chat as install-core puts it in (ensure_memory_review_task).
     if any((a.home / REMINDERS).glob("*-memory-review.rem")):
         task = [PY, KIT / "assets/bin/reminder-task"]
@@ -979,7 +993,8 @@ def settle_owner(a: Agent, saved: dict[str, str], live: str, chosen: str) -> tup
         merge_agent_file(a, a.state / ".env", owner, "налаштування каналу")
         merge_agent_file(a, a.home / ".agent-profile.env", {**owner, "OWNER_TG_USERNAME": names["OWNER_TG_USERNAME"]}, "профіль агента")
         merge_root_file(a.config, {**owner, "OWNER_TG_USERNAME": names["OWNER_TG_USERNAME"]}, "збережені налаштування")
-        must(as_agent(a, [PY, "-c", MINIAPP_OWNER, a.home / ".novsky/miniapp.json", chosen]), "Mini App Novsky")
+        must(as_agent(a, [PY, "-c", NOVSKY_OWNER, a.home / ".novsky/miniapp.json", chosen]), "Mini App Novsky")
+        must(as_agent(a, [PY, "-c", NOVSKY_OWNER, a.home / ".novsky/capabilities.json", chosen, names["OWNER_NAME"]]), "знайомство Novsky")
     except Failed as error:
         return 4, {"reason": f"налаштування не узгоджено ({error}); копії в {folder}", "restored": False, "backup": str(folder)}
     return 0, {"owner": {"chatId": chosen, "name": names["OWNER_NAME"], "username": names["OWNER_TG_USERNAME"]},
@@ -1156,10 +1171,11 @@ def under_lock(a: Agent, uid: int, r: dict, saved: dict[str, str]) -> tuple[int,
         return 0, {"owner": owner}
     if r["owner"] == old:
         # Already this person's agent (a transfer whose answer was lost, a change made by hand): nothing changes but Novsky's
-        # Mini App, made to name him if it still names someone else, and the owner the server has is reported so that
+        # files, made to name him if they still name someone else, and the owner the server has is reported so that
         # Novsky can record him.
         try:
-            must(as_agent(a, [PY, "-c", MINIAPP_OWNER, a.home / ".novsky/miniapp.json", old]), "Mini App Novsky")
+            must(as_agent(a, [PY, "-c", NOVSKY_OWNER, a.home / ".novsky/miniapp.json", old]), "Mini App Novsky")
+            must(as_agent(a, [PY, "-c", NOVSKY_OWNER, a.home / ".novsky/capabilities.json", old, owner["name"]]), "знайомство Novsky")
         except Failed as error:
             refuse(str(error))
         return 0, {"owner": owner, "previous": None, "already": True}

@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-06.58e498934d06`
+- Реліз: `2026-12-06.a68831d2afee`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `58e498934d06315d98fb09db334772860802aea1`
+- Ревізія вихідного комплекту: `a68831d2afeec134c940b26826496aeea45fc974`
 - Дата релізу: `2026-12-06`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,8 +19,8 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Owner transfer: a gog folder root cannot look into still counts as a sign-in
-    Owner transfer: the Google client the install stores on every agent is nobody's sign-in
+    Owner transfer: a failed rewrite of Novsky's settings leaves no temporary file
+    Owner transfer: Novsky's onboarding registry names the new owner too
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не
