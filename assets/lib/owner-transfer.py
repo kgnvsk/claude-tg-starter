@@ -85,6 +85,8 @@ DROP_IN = "zz-owner-transfer-hold.conf"
 FOREIGN_HOLDS = ("zz-maintenance-hold.conf", "zy-novsky-transaction.conf")
 # The scheduler's tick records itself here (cash-reminder-tick); it runs under cron, and stopping the service ends nothing.
 TICK_HOLDER = ".atarax/reminders.worker.lock.holder"
+# The kit's local Telegram Bot API (scripts/local-bot-api) runs as the agent and outlives its stop; it never writes the home.
+BOT_API_UNIT = "novsky-telegram-bot-api.service"
 # The previous owner's mail and accounts the agent signed in to: the new owner would read and send as him.
 ACCOUNTS = ((".config/gogcli", "Google (Gmail, Календар, Диск)"), (".local/share/gogcli", "Google (Gmail, Календар, Диск)"),
             (".config/icloud-mail/credentials.json", "пошта iCloud"), (".config/gh/hosts.yml", "GitHub (вхід gh)"),
@@ -96,7 +98,7 @@ HOME_FILES = (".claude/channels/telegram/.env", ".claude/channels/telegram/acces
               PERSONA, PERSONA_BASELINE, "bin", ".claude/product/managed-runtime-baseline.json",
               ".claude/product/managed-skills.json", ".claude/product/managed-skills-baseline.json",
               ".claude/memory/USER.md", ".claude/memory/first-contact.done", ".novsky/client-context.md",
-              ".novsky/onboarding.json", ".claude/fresh-start.flag", "CLAUDE.md", "obsidian-vault/OWNER.md",
+              ".novsky/onboarding.json", ".novsky/miniapp.json", ".claude/fresh-start.flag", "CLAUDE.md", "obsidian-vault/OWNER.md",
               "obsidian-vault/wiki/hot.md", ".novsky-installation-people.json", "logs/access-grants.log",
               ".claude/.credentials.json", ".claude/.credentials.json.relogin", ".claude/auth-rescue-auto-attempts",
               "logs/auth-rescue.state", ".claude.json")
@@ -176,6 +178,28 @@ if path.is_file() and not path.is_symlink():
         descriptor, temporary = tempfile.mkstemp(prefix=".claude.json.", dir=path.parent)
         with os.fdopen(descriptor, "w", encoding="utf-8") as out:
             json.dump(data, out, ensure_ascii=False, indent=2)
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+"""
+# Novsky's Mini App (the «Агент» button) opens for the owner its settings name, and Novsky writes them only at install:
+# without this the previous owner kept the button and the agent's setup in it (SDC, 06.12.2026). Settings it cannot
+# rewrite stop the change: the Mini App reads them through a link too, and would go on naming the previous owner.
+MINIAPP_OWNER = r"""
+import json, os, pathlib, sys, tempfile
+path = pathlib.Path(sys.argv[1])
+if os.path.lexists(path):
+    if path.is_symlink() or not path.is_file():
+        sys.exit(f"{path} не звичайний файл")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        sys.exit(f"{path} не обʼєкт JSON")
+    if data.get("ownerChatId") != sys.argv[2]:
+        data["ownerChatId"] = sys.argv[2]
+        mode = path.stat().st_mode & 0o777
+        descriptor, temporary = tempfile.mkstemp(prefix=".miniapp.json.", dir=path.parent)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as out:
+            json.dump(data, out, ensure_ascii=False)
+            out.write("\n")
         os.chmod(temporary, mode)
         os.replace(temporary, path)
 """
@@ -293,6 +317,7 @@ class Agent:
         self.user, self.home = user, ROOT / "home" / user
         self.state = self.home / ".claude/channels/telegram"
         self.unit = "claude-telegram.service" if primary else f"claude-telegram@{user}.service"
+        self.miniapp = f"novsky-miniapp@{user}.service"  # Novsky's Mini App, a service of its own as the agent's user
         self.config = ROOT / "etc/claude-tg-starter" / ("agent.env" if primary else f"agent-{user}.env")
 
 
@@ -330,10 +355,10 @@ def state_of(unit: str) -> str:
     return systemctl("is-active", unit).stdout.strip()
 
 
-def stop(unit: str) -> None:
+def stop(unit: str, what: str = "службу агента") -> None:
     systemctl("stop", unit)
     if state_of(unit) not in ("inactive", "failed"):
-        raise Failed("службу агента не вдалося зупинити")
+        raise Failed(f"{what} не вдалося зупинити")
 
 
 def start(unit: str) -> None:
@@ -665,8 +690,11 @@ def leftovers(uid: int) -> str:
             try:
                 if pid.isdigit() and int(pid) != os.getpid() and os.stat(f"/proc/{pid}").st_uid == uid:
                     with open(f"/proc/{pid}/cgroup", encoding="utf-8", errors="replace") as cgroup:
-                        if f"/user@{uid}.service/" in cgroup.read():
+                        groups = cgroup.read()
+                        if f"/user@{uid}.service/" in groups:
                             continue  # the account's own systemd manager and its services (lingering): not the kit's agent
+                        if f":/system.slice/{BOT_API_UNIT}\n" in groups:
+                            continue  # the kit's local Telegram Bot API: root's unit as the agent, the agent's home read-only to it
                     with open(f"/proc/{pid}/comm", encoding="utf-8", errors="replace") as comm:
                         names.append(comm.read().strip())
             except OSError:
@@ -774,6 +802,8 @@ def change(a: Agent, r: dict, old: str, values: dict[str, str], stamp: str, at: 
     must(as_agent(a, ["install", "-m", "600", "-T", KIT / "assets/templates/USER.md", memory / "USER.md"]), "новий профіль власника")
     must(as_agent(a, ["rm", "-f", "--", memory / "first-contact.done"]), "знайомство з власником")
     done("знайомство з власником")
+    must(as_agent(a, [PY, "-c", MINIAPP_OWNER, novsky / "miniapp.json", r["owner"]]), "Mini App Novsky")
+    done("Mini App Novsky")
     # The memory review goes to the owner's chat as install-core puts it in (ensure_memory_review_task).
     if any((a.home / REMINDERS).glob("*-memory-review.rem")):
         task = [PY, KIT / "assets/bin/reminder-task"]
@@ -907,6 +937,7 @@ def settle_owner(a: Agent, saved: dict[str, str], live: str, chosen: str) -> tup
         merge_agent_file(a, a.state / ".env", owner, "налаштування каналу")
         merge_agent_file(a, a.home / ".agent-profile.env", {**owner, "OWNER_TG_USERNAME": names["OWNER_TG_USERNAME"]}, "профіль агента")
         merge_root_file(a.config, {**owner, "OWNER_TG_USERNAME": names["OWNER_TG_USERNAME"]}, "збережені налаштування")
+        must(as_agent(a, [PY, "-c", MINIAPP_OWNER, a.home / ".novsky/miniapp.json", chosen]), "Mini App Novsky")
     except Failed as error:
         return 4, {"reason": f"налаштування не узгоджено ({error}); копії в {folder}", "restored": False, "backup": str(folder)}
     return 0, {"owner": {"chatId": chosen, "name": names["OWNER_NAME"], "username": names["OWNER_TG_USERNAME"]},
@@ -958,7 +989,7 @@ def locked(a: Agent, uid: int, r: dict, old: str, values: dict[str, str], skills
                "logs/access-grants.log", *skills[1]]
     names: list[str] = []
     problems: list[str] = []
-    touched = changed = False
+    touched = changed = paused = False
     for name in SIGNALS:
         signal.signal(name, interrupted)
     try:
@@ -972,6 +1003,12 @@ def locked(a: Agent, uid: int, r: dict, old: str, values: dict[str, str], skills
             else:
                 touched = True  # from here the service is started again, whatever its state
                 stop(a.unit)
+                # Novsky's Mini App never ends by itself, so the change would wait for it forever (SDC, 06.12.2026): it
+                # stops with the agent and starts again at the very end, after a sign-out that stops the agent once more.
+                # Between two restarts systemd calls it «activating», and it would come back in the middle of the change.
+                paused = state_of(a.miniapp) not in ("inactive", "failed")
+                if paused:
+                    stop(a.miniapp, "Mini App Novsky")
                 left = leftovers(uid)
                 if left:
                     outcome = (3, f"Після зупинки служби в агента лишилися процеси ({left}): передачу не почато. Повтори, коли вони завершаться")
@@ -981,6 +1018,10 @@ def locked(a: Agent, uid: int, r: dict, old: str, values: dict[str, str], skills
                     changed = True  # from here a failure puts the copies back
                     change(a, r, old, values, stamp, at)
                     outcome = (0, "")
+            # From here the agent is only brought up: nothing interrupts that. Still inside the try: a signal before it
+            # is a failure like any other, and the way back runs.
+            for name in SIGNALS:
+                signal.signal(name, signal.SIG_IGN)
         except Refused as refusal:
             for name in SIGNALS:
                 signal.signal(name, signal.SIG_IGN)
@@ -991,8 +1032,6 @@ def locked(a: Agent, uid: int, r: dict, old: str, values: dict[str, str], skills
             outcome = (1, str(error) if isinstance(error, Failed) else f"помилка {type(error).__name__}")
             if changed:
                 problems += put_back(a, folder, names, created)
-        for name in SIGNALS:  # from here the agent is only brought up: nothing interrupts that
-            signal.signal(name, signal.SIG_IGN)
         problems += release(a)  # before the start: the drop-in starts nothing while the hold is there
         if touched:
             try:
@@ -1018,6 +1057,10 @@ def locked(a: Agent, uid: int, r: dict, old: str, values: dict[str, str], skills
     finally:
         if not restore_cron(a, folder):
             problems.append(f"розклад агента (копія {folder}/crontab.json)")
+        if paused:
+            systemctl("start", a.miniapp)
+            if state_of(a.miniapp) != "active":
+                problems.append(f"Mini App Novsky (служба {a.miniapp} не запустилася)")
         for name in SIGNALS:
             signal.signal(name, signal.SIG_DFL)
     code, reason = outcome
@@ -1070,8 +1113,13 @@ def under_lock(a: Agent, uid: int, r: dict, saved: dict[str, str]) -> tuple[int,
     if r.get("status"):
         return 0, {"owner": owner}
     if r["owner"] == old:
-        # Already this person's agent (a transfer whose answer was lost, a change made by hand): nothing changes, and the
-        # owner the server has is reported so that Novsky can record him.
+        # Already this person's agent (a transfer whose answer was lost, a change made by hand): nothing changes but Novsky's
+        # Mini App, made to name him if it still names someone else, and the owner the server has is reported so that
+        # Novsky can record him.
+        try:
+            must(as_agent(a, [PY, "-c", MINIAPP_OWNER, a.home / ".novsky/miniapp.json", old]), "Mini App Novsky")
+        except Failed as error:
+            refuse(str(error))
         return 0, {"owner": owner, "previous": None, "already": True}
     # The person the agent is made for («Для кого агент», PRINCIPAL_CHAT_ID; absent on kits before it) cannot be its owner:
     # install-core refuses an owner equal to him, and every update would stop there.
