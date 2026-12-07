@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-07.d16ec3db2700`
+- Реліз: `2026-12-07.909d57210a21`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `d16ec3db27003af4b3c2dc7c0f4e2107b1dcf0dc`
+- Ревізія вихідного комплекту: `909d57210a21cc41f5ed1b55f74df6f7b66e2205`
 - Дата релізу: `2026-12-07`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,8 +19,12 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    The subagent seed after Codex's review: the agent writes it, only where no baseline is, as the window accepts it
-    Seed the subagent baseline of an old agent before the window, as for skills
+    Codex review of the module preinstall: transfer, digests, repeat installs, Go
+    Instagram's root service starts only after the agent's own receiver is gone
+    Backups leave Go out through the installer's exclusions, not the pinned snapshot
+    Owner transfer: the Instagram and YouTube digests follow the new owner
+    Module preinstall: review fixes
+    The full kit's modules are in place from the install, not on request
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

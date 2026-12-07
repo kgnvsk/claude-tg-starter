@@ -826,6 +826,10 @@ install -d -m 700 "$CONFIG_DIR"
 # An agent on the live engines reads root's marker in this folder as its own user. An update that left the folder
 # at 700 started it in the interactive session instead of its live engine, with no alarm (Cash, 11.10 and 10.11.2026).
 [ ! -e "$CONFIG_DIR/live-engines-allowed" ] || chmod 755 "$CONFIG_DIR"
+# A first install that stops on the way is no new agent when it runs again (its runtime.json, its CLAUDE.md), yet its
+# modules were never set up: this mark, gone once the product modules preinstall has run, keeps that repeat a first one.
+MODULES_PENDING="$CONFIG_DIR/modules-preinstall-$AGENT_USER.pending"
+[ "$NEW_AGENT" != 1 ] || : > "$MODULES_PENDING"
 if [ "$PERSONA_EXISTING" = 1 ]; then
   # Preflight proved both files before the first managed runtime write. Seed
   # hashes only from an exact former kit render, then let the normal guard
@@ -1912,6 +1916,43 @@ if [ "$MODULE_YOUTUBE_COMMENTS" = 1 ]; then
     CLAUDE_UPDATE_MAINTENANCE="$CLAUDE_UPDATE_MAINTENANCE" \
     bash "$KIT/modules/youtube-comments/install.sh"
 fi
+
+# BEGIN product modules preinstall
+# Owner, 07.12.2026: every module of the full kit is in place from the install, not on request («все модули, которые
+# есть в полной версии кита… чтобы все устанавливалось сразу»). Asked in a company chat, which cannot set a module up,
+# SDC's bot answered «модуль не встановлено» and confused the person. Each module the agent can set up with no input
+# is set up here once, the agent's own way (kit-module setup, as the agent); connecting an account stays a step of the
+# module's skill. channel-publishing needs the owner's channel and vault-web his site, so they still start on request.
+# A module already set up (its record in ~/.claude/product/modules) or put in place by its root installer above is left
+# as it is. A setup that fails is said and the install goes on: the module stays in the kit and the agent sets it up
+# later from the owner's chat. Only for a new agent: Novsky stops the bot before every run of this script, and the
+# setups fetch packages (the WhatsApp bridge builds with Go for minutes), so an update or a repeat run on a working
+# agent sets nothing up; that agent sets a module up itself on the first request. Novsky gives this script 30 minutes,
+# so the modules get what is left of its first 25. timeout runs inside the agent's own session (runuser starts a new
+# one): on expiry it ends the whole setup, downloads and builds included, killing what is still there 30 s later.
+# A repeat of a first install that stopped on the way (MODULES_PENDING) sets them up as the first run would have.
+if [ "$NEW_AGENT" = 1 ] || [ -e "$MODULES_PENDING" ]; then
+  for preinstall_module in instagram-dm youtube-comments meta-ads personal-inbox; do
+    product_has_feature "$preinstall_module" || continue
+    [ -f "$KIT/modules/$preinstall_module/setup.sh" ] || continue
+    [ ! -e "$H/.claude/product/modules/$preinstall_module" ] || continue
+    case "$preinstall_module" in
+      instagram-dm) [ "$MODULE_INSTAGRAM_DM" != 1 ] || continue ;;
+      youtube-comments) [ "$MODULE_YOUTUBE_COMMENTS" != 1 ] || continue ;;
+    esac
+    preinstall_left=$((1500 - SECONDS))
+    if [ "$preinstall_left" -lt 120 ]; then
+      echo "  ⚠ модуль $preinstall_module: на встановлення не лишилося часу; агент поставить його сам: kit-module setup $preinstall_module" >&2
+      continue
+    fi
+    echo "  модуль $preinstall_module: ставлю (обліковий запис підключається пізніше, за скілом модуля)"
+    (cd / && runuser -u "$AGENT_USER" -- "$KIT/assets/lib/install-env" "$H" \
+      timeout -k 30 "$preinstall_left" env KIT_MODULE_KIT="$KIT" "$KIT/assets/bin/kit-module" setup "$preinstall_module" </dev/null) \
+      || echo "  ⚠ модуль $preinstall_module зараз не поставився; агент поставить його сам: kit-module setup $preinstall_module" >&2
+  done
+  rm -f "$MODULES_PENDING"
+fi
+# END product modules preinstall
 
 echo "[7/7] контрольна перевірка"
 if grep -lE '\{\{[A-Z_]+\}\}' "${MANAGED_RENDERED_FILES[@]}" 2>/dev/null; then

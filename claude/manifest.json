@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "d16ec3db27003af4b3c2dc7c0f4e2107b1dcf0dc",
+  "sourceRevision": "909d57210a21cc41f5ed1b55f74df6f7b66e2205",
   "sourceDirty": false,
   "features": [
     "browser"
@@ -70,7 +70,7 @@
     "assets/bin/agent-backup-github-store": "318b484508262693e021844aa7df45d5b125ee965a24c18b9ca9b1ba64418ec1",
     "assets/bin/agent-backup-sanitize": "09964c6d58b72da0b4198cc536e9c80052468df09ed756fd348015208db8d04a",
     "assets/bin/agent-connections": "24b70a3de76ddc70ac42e960bbb41e81282be52a118371d9a737ad9f3ce93e11",
-    "assets/bin/agent-full-backup": "725ce435b7d2cea83b5777f1ca323efbb4f55f4d744c6157d732f4b81394c76c",
+    "assets/bin/agent-full-backup": "5af3e40d1d586327ce979164cb69af0c9f476fd677452b4367b9e8ea9a548715",
     "assets/bin/agent-full-restore": "a6039676304611c59e40e12c97d22b9ae52274be3d14afe1f3b538c24efdd3c8",
     "assets/bin/agent-full-snapshot": "7ef8f06434da28caf3aa72e0c6436f390050cf35e981b142bc5ffcbae6239f54",
     "assets/bin/agent-github-backup": "a1d82d2cb91ff099e2a38f4402d89a26dddc6b0a8b2df068b5885066c0f57c8d",
@@ -196,7 +196,7 @@
     "home/bin/agent-backup-github-store": "318b484508262693e021844aa7df45d5b125ee965a24c18b9ca9b1ba64418ec1",
     "home/bin/agent-backup-sanitize": "09964c6d58b72da0b4198cc536e9c80052468df09ed756fd348015208db8d04a",
     "home/bin/agent-connections": "24b70a3de76ddc70ac42e960bbb41e81282be52a118371d9a737ad9f3ce93e11",
-    "home/bin/agent-full-backup": "725ce435b7d2cea83b5777f1ca323efbb4f55f4d744c6157d732f4b81394c76c",
+    "home/bin/agent-full-backup": "5af3e40d1d586327ce979164cb69af0c9f476fd677452b4367b9e8ea9a548715",
     "home/bin/agent-full-restore": "a6039676304611c59e40e12c97d22b9ae52274be3d14afe1f3b538c24efdd3c8",
     "home/bin/agent-full-snapshot": "7ef8f06434da28caf3aa72e0c6436f390050cf35e981b142bc5ffcbae6239f54",
     "home/bin/agent-github-backup": "a1d82d2cb91ff099e2a38f4402d89a26dddc6b0a8b2df068b5885066c0f57c8d",

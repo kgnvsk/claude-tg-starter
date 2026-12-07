@@ -56,6 +56,11 @@ DEFAULT_EXCLUSIONS = {
        for suffix in ("", "-wal", "-shm", "-journal")
        # The sanitizer leaves these out by itself and lists WhatsApp to relink in the restore (review of PR 570).
        if not (root == "wa-bridge" and suffix != "-journal")},
+    # Go and its module sources build personal-inbox's WhatsApp bridge, which every new full agent gets at the install
+    # (07.12.2026); the bridge is in ~/bin, and the setup downloads Go again when it has to rebuild. Here and not in
+    # agent-full-snapshot's own list: Novsky pins that file's digest, and a new one closes "Підключення" on old Novsky.
+    ".local/go": "disposable-download-cache",
+    ".local/gopath": "disposable-package-cache",
 }
 def whatsapp_session_stores(home, excluded):
     """WhatsApp (whatsmeow) session stores outside the kit's own places, with their sidecars. No snapshot can capture

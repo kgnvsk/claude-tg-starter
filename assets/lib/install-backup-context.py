@@ -752,6 +752,8 @@ def backup_exclusions(existing):
     for root in ("wa-bridge", ".claude/personal-inbox/whatsapp", ".codex/personal-inbox/whatsapp"):
         for suffix in ("", "-wal", "-shm", "-journal"):
             defaults[root + "/session.db" + suffix] = "whatsapp-session-requires-relink"
+    # Go that builds personal-inbox's WhatsApp bridge; the setup downloads it again (agent-full-backup DEFAULT_EXCLUSIONS).
+    defaults.update({".local/go": "disposable-download-cache", ".local/gopath": "disposable-package-cache"})
     for path, reason in defaults.items():
         exclusions.setdefault(path, reason)
     return exclusions

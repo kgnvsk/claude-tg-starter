@@ -6,6 +6,7 @@
   module-setup.py refresh НАЗВА КАТАЛОГ   оновлення комплекту: лише файли, які досі такі, як їх поставив комплект
   module-setup.py crontab ВИРАЗ           замінити власні рядки модуля в розкладі агента (нові — зі stdin)
   module-setup.py env-add КОНФІГ ШАБЛОН   додати в наявний конфіг налаштування шаблону, яких у ньому немає
+  module-setup.py stop НАЗВА              зупинити те, що налаштування модуля тримає запущеним (приймач instagram-dm)
 
 A module's helpers are not managed files: their owner may have edited them. `install` keeps, beside the
 module's release record, the hash of every file it put in place, and replaces only a file that is missing,
@@ -23,9 +24,11 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
+import time
 
 STATE = Path.home() / ".claude/product/modules"
 
@@ -228,8 +231,49 @@ def env_add(config: Path, template: Path) -> int:
     return 0
 
 
+def receivers(home: Path) -> list[int]:
+    """instagram-dm's own receivers of this user: the uvicorn ~/ig/run.sh execs, known by its arguments and its folder.
+    A process that only names that command (grep, an editor) is none, and neither is root's ig-webhook service, which
+    systemd would start again at once."""
+    launch = [f"{home}/ig/../.venvs/instagram-dm/bin/uvicorn".encode(), b"server:app"]
+    folder = os.path.realpath(home / "ig")
+    found = []
+    for name in os.listdir("/proc"):
+        try:
+            if (name.isdigit() and os.stat(f"/proc/{name}").st_uid == os.getuid()
+                    and Path(f"/proc/{name}/cmdline").read_bytes().split(b"\0")[1:3] == launch
+                    and os.readlink(f"/proc/{name}/cwd") == folder
+                    and "/ig-webhook.service" not in Path(f"/proc/{name}/cgroup").read_text(errors="replace")):
+                found.append(int(name))
+        except OSError:
+            continue
+    return found
+
+
+def stop(name: str) -> int:
+    """What a module's setup keeps running as this user (instagram-dm's receiver, from its cron or its setup) stops: for
+    root's ig-webhook service, which takes the port, and for an owner transfer, which waits for the agent's every process.
+    1 when one is still there 10 s after the signal."""
+    if name != "instagram-dm":
+        return 0
+    for pid in receivers(Path.home()):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    deadline = time.monotonic() + 10
+    while (left := receivers(Path.home())) and time.monotonic() < deadline:
+        time.sleep(0.25)
+    if left:
+        print(f"Приймач Instagram (процес {', '.join(map(str, left))}) не зупинився", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main() -> int:
     arguments = sys.argv[1:]
+    if len(arguments) == 2 and arguments[0] == "stop":
+        return stop(arguments[1])
     if len(arguments) == 3 and arguments[0] in ("install", "check") and re.fullmatch(r"[a-z][a-z0-9-]{0,40}", arguments[1]):
         return install(arguments[1], Path(arguments[2]), check=arguments[0] == "check")
     if len(arguments) == 3 and arguments[0] == "refresh" and re.fullmatch(r"[a-z][a-z0-9-]{0,40}", arguments[1]):

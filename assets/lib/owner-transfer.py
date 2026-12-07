@@ -99,7 +99,8 @@ HOME_FILES = (".claude/channels/telegram/.env", ".claude/channels/telegram/acces
               PERSONA, PERSONA_BASELINE, "bin", ".claude/product/managed-runtime-baseline.json",
               ".claude/product/managed-skills.json", ".claude/product/managed-skills-baseline.json",
               ".claude/memory/USER.md", ".claude/memory/first-contact.done", ".novsky/client-context.md",
-              ".novsky/onboarding.json", ".novsky/miniapp.json", ".novsky/capabilities.json", ".claude/fresh-start.flag", "CLAUDE.md",
+              ".novsky/onboarding.json", ".novsky/miniapp.json", ".novsky/capabilities.json", "ig/config.env",
+              ".claude/fresh-start.flag", "CLAUDE.md",
               "obsidian-vault/OWNER.md",
               "obsidian-vault/wiki/hot.md", ".novsky-installation-people.json", "logs/access-grants.log",
               ".claude/.credentials.json", ".claude/.credentials.json.relogin", ".claude/auth-rescue-auto-attempts",
@@ -213,6 +214,38 @@ if os.path.lexists(path):
             os.replace(temporary, path)
         except BaseException:
             # The copies do not know this file: a way back would leave it behind.
+            os.unlink(temporary)
+            raise
+"""
+# The Instagram and YouTube digests (instagram-dm, youtube-comments) go to IG_TG_CHAT_ID of ~/ig/config.env, which their
+# setup sets to the owner, and every new full agent has them from the install (07.12.2026). The ids a run replaces follow
+# to the owner it writes; a team group or any other chat stays, and so does every other byte of the file. The setting is
+# read as the digests read it (spaces around «=» too); with none they send to the owner their setup wrote into them, so
+# the owner it writes is added. A file it cannot rewrite stops the change: the digests read it through a link too, and
+# would go on writing to the previous owner.
+DIGEST_OWNER = r"""
+import os, pathlib, re, sys, tempfile
+path, owner = pathlib.Path(sys.argv[1]), sys.argv[2].encode()
+replaced = {chat.encode() for chat in sys.argv[3:]} - {b"", owner}
+if os.path.lexists(path):
+    if path.is_symlink() or not path.is_file():
+        sys.exit(f"{path} не звичайний файл")
+    data = path.read_bytes()
+    lines = data.splitlines(keepends=True)
+    setting = re.compile(rb"(\s*IG_TG_CHAT_ID\s*=\s*)(\S*)(\s*)")
+    found = [setting.fullmatch(line) for line in lines]
+    text = (b"".join(match.group(1) + owner + match.group(3) if match and match.group(2) in replaced else line
+                     for line, match in zip(lines, found)) if any(found)
+            else data + (b"\n" if data and not data.endswith(b"\n") else b"") + b"IG_TG_CHAT_ID=" + owner + b"\n")
+    if text != data:
+        mode = path.stat().st_mode & 0o777
+        descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        try:
+            with os.fdopen(descriptor, "wb") as out:
+                out.write(text)
+            os.chmod(temporary, mode)
+            os.replace(temporary, path)
+        except BaseException:
             os.unlink(temporary)
             raise
 """
@@ -860,6 +893,8 @@ def change(a: Agent, r: dict, old: str, values: dict[str, str], stamp: str, at: 
     done("Mini App Novsky")
     must(as_agent(a, [PY, "-c", NOVSKY_OWNER, novsky / "capabilities.json", r["owner"], r["name"]]), "знайомство Novsky")
     done("знайомство Novsky")
+    must(as_agent(a, [PY, "-c", DIGEST_OWNER, a.home / "ig/config.env", r["owner"], old]), "звіти Instagram і YouTube")
+    done("звіти Instagram і YouTube")
     # The memory review goes to the owner's chat as install-core puts it in (ensure_memory_review_task).
     if any((a.home / REMINDERS).glob("*-memory-review.rem")):
         task = [PY, KIT / "assets/bin/reminder-task"]
@@ -990,6 +1025,10 @@ def settle_owner(a: Agent, saved: dict[str, str], live: str, chosen: str) -> tup
     backup(a, folder, [], {"user": a.user, "unit": a.unit, "settle": chosen, "channel": live, "saved": saved.get("OWNER_CHAT_ID", "")})
     owner = {"OWNER_CHAT_ID": chosen, "OWNER_NAME": names["OWNER_NAME"]}
     try:
+        # The digests first: settings it cannot rewrite leave the two owners as they were, for a repeat once they are
+        # fixed (settled first, a repeat found nothing to settle and the digests stayed with the other one).
+        must(as_agent(a, [PY, "-c", DIGEST_OWNER, a.home / "ig/config.env", chosen, live, saved.get("OWNER_CHAT_ID", "")]),
+             "звіти Instagram і YouTube")
         merge_agent_file(a, a.state / ".env", owner, "налаштування каналу")
         merge_agent_file(a, a.home / ".agent-profile.env", {**owner, "OWNER_TG_USERNAME": names["OWNER_TG_USERNAME"]}, "профіль агента")
         merge_root_file(a.config, {**owner, "OWNER_TG_USERNAME": names["OWNER_TG_USERNAME"]}, "збережені налаштування")
@@ -1003,6 +1042,24 @@ def settle_owner(a: Agent, saved: dict[str, str], live: str, chosen: str) -> tup
 
 def backup_folder(a: Agent, stamp: str) -> Path:
     return ROOT / "root/backups" / f"owner-transfer-{stamp}-{a.user}"
+
+
+def replaced_before(a: Agent, owner: str) -> list[str]:
+    """Whom earlier runs replaced with this owner, by root's copies of them (a transfer to him, two owners settled on him):
+    asked again for the owner it has, the transfer does the steps a run of an older kit did not have."""
+    found = set()
+    for manifest in (ROOT / "root/backups").glob(f"owner-transfer-*-{a.user}/manifest.json"):
+        try:
+            record = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict) or record.get("user") != a.user:
+            continue
+        if record.get("to") == owner:
+            found.add(str(record.get("from", "")))
+        if record.get("settle") == owner:
+            found |= {str(record.get("channel", "")), str(record.get("saved", ""))}
+    return sorted(found - {"", owner})
 
 
 def review_first_look(zone: str, now: float | None = None) -> int:
@@ -1066,6 +1123,9 @@ def locked(a: Agent, uid: int, r: dict, old: str, values: dict[str, str], skills
                 paused = state_of(a.miniapp) not in ("inactive", "failed")
                 if paused:
                     stop(a.miniapp, "Mini App Novsky")
+                # instagram-dm's own receiver (every new full agent has it from the install, 07.12.2026) runs from the
+                # agent's cron, suspended now: it ends like the cron's other jobs, and the restored cron starts it again.
+                as_agent(a, [PY, KIT / "assets/lib/module-setup.py", "stop", "instagram-dm"], timeout=60)
                 left = leftovers(uid)
                 if left:
                     outcome = (3, f"Після зупинки служби в агента лишилися процеси ({left}): передачу не почато. Повтори, коли вони завершаться")
@@ -1171,11 +1231,13 @@ def under_lock(a: Agent, uid: int, r: dict, saved: dict[str, str]) -> tuple[int,
         return 0, {"owner": owner}
     if r["owner"] == old:
         # Already this person's agent (a transfer whose answer was lost, a change made by hand): nothing changes but Novsky's
-        # files, made to name him if they still name someone else, and the owner the server has is reported so that
-        # Novsky can record him.
+        # files, made to name him if they still name someone else, and the digests' chat if it is still one an earlier run
+        # replaced with him; the owner the server has is reported so that Novsky can record him.
         try:
             must(as_agent(a, [PY, "-c", NOVSKY_OWNER, a.home / ".novsky/miniapp.json", old]), "Mini App Novsky")
             must(as_agent(a, [PY, "-c", NOVSKY_OWNER, a.home / ".novsky/capabilities.json", old, owner["name"]]), "знайомство Novsky")
+            must(as_agent(a, [PY, "-c", DIGEST_OWNER, a.home / "ig/config.env", old, *replaced_before(a, old)]),
+                 "звіти Instagram і YouTube")
         except Failed as error:
             refuse(str(error))
         return 0, {"owner": owner, "previous": None, "already": True}
