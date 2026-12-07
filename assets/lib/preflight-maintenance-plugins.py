@@ -17,6 +17,7 @@ FILES = (
 )
 MAX_BYTES = 1024 * 1024
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
+DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -56,10 +57,25 @@ def pinned_telegram_source(data: bytes) -> dict[str, object]:
     return value
 
 
-def read_regular(path: Path) -> bytes:
+def policy_directory(base: Path, names: tuple[str, ...]) -> int:
+    # Root reads the agent's home here, the licence preflight while the agent still runs: each folder below the base
+    # is opened from its parent without following a link the agent could plant, and every file comes from that one
+    # folder (Codex, 07.12.2026).
+    descriptor = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    for name in names:
+        try:
+            step = os.open(name, DIRECTORY, dir_fd=descriptor)
+        finally:
+            os.close(descriptor)
+        descriptor = step
+    return descriptor
+
+
+def read_regular(directory: int, name: str) -> bytes:
     descriptor = os.open(
-        path,
+        name,
         os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC,
+        dir_fd=directory,
     )
     try:
         info = os.fstat(descriptor)
@@ -78,17 +94,21 @@ def main(arguments: list[str]) -> int:
         print("usage: preflight-maintenance-plugins KIT HOME", file=sys.stderr)
         return 2
     kit, home = map(Path, arguments)
+    opened: list[int] = []
     try:
+        opened.append(policy_directory(kit, ("assets", "product")))
+        opened.append(policy_directory(home, (".claude", "product")))
+        staged_folder, installed_folder = opened
         for name in FILES:
-            staged = read_regular(kit / "assets/product" / name)
-            installed = read_regular(home / ".claude/product" / name)
+            staged = read_regular(staged_folder, name)
+            installed = read_regular(installed_folder, name)
             if staged != installed:
                 raise ValueError("plugin contract changed")
         staged_source = pinned_telegram_source(
-            read_regular(kit / "assets/product/telegram-plugin-compat.json")
+            read_regular(staged_folder, "telegram-plugin-compat.json")
         )
         installed_source = pinned_telegram_source(
-            read_regular(home / ".claude/product/telegram-plugin-compat.json")
+            read_regular(installed_folder, "telegram-plugin-compat.json")
         )
         if staged_source != installed_source:
             raise ValueError("Telegram plugin source changed")
@@ -99,6 +119,9 @@ def main(arguments: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
+    finally:
+        for descriptor in opened:
+            os.close(descriptor)
     return 0
 
 

@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "dd4a8f18b105d7a00a3f7614c56526d1c689e818",
+  "sourceRevision": "b2cc5c7dddce2659d8a5fa9d602363e3985cd4c3",
   "sourceDirty": false,
   "features": [
     "browser"
@@ -49,7 +49,7 @@
     "codex/install.py": "1d8388812fc3d43b8ed4d10d1791d4cb6f9a08f5fc9d1ba67c7a1b2a5d0b232f",
     "codex/setup.py": "d950735dde0ed1cdd9a96edd5e52b2573ce4691c938c47b4b56a39176af39e8b",
     "native/local_claude.py": "ebdba3706e15a1f1843e66150493a3f51a6866a6c92390b491ec0ecdb06a9ce6",
-    "assets/lib/agent-license.py": "cdd70579e18386b64fb6b238ed818330815cadf0c3e55e820a7a6740a8b01d84",
+    "assets/lib/agent-license.py": "927a543a0cdc125d862f2a22fd9918f10f58948b5221fe3361fe3fad8c8216aa",
     "assets/lib/reconcile-managed-skills.py": "d2a3bfab2b330ddaf11705922e77ff0ee7ba0542dc61f0cc5e0bb8a60de80268",
     "assets/skills/research/SKILL.md": "9f6607fcb2029d90d5b40d98918c2d3aa2da2058edec5907b647e784b02d569e",
     "assets/skills/backup-recovery/SKILL.md": "2e1d461525589346f2745bce9c0f8cc6706fe64009362a55a80f6930c745ae36",
@@ -225,7 +225,7 @@
     "home/bin/transcribe-telegram": "4915b7c98635f5338ea6ab9a246d739c3e649b0c509fc5cbec1780c8f4f0f049",
     "home/bin/ukargparse.py": "50bae922beaa0173a070b5d27aefefa73f64bcd89bb18223f4c3a29ca3e28ecc",
     "home/bin/vault-sync": "071a71046acffb6cdc7e8d51e94297b0e1f04e198d896880d7f31742957597dc",
-    "installer/agent_license.py": "cdd70579e18386b64fb6b238ed818330815cadf0c3e55e820a7a6740a8b01d84",
+    "installer/agent_license.py": "927a543a0cdc125d862f2a22fd9918f10f58948b5221fe3361fe3fad8c8216aa",
     "installer/install.py": "1d8388812fc3d43b8ed4d10d1791d4cb6f9a08f5fc9d1ba67c7a1b2a5d0b232f",
     "installer/local.py": "ebdba3706e15a1f1843e66150493a3f51a6866a6c92390b491ec0ecdb06a9ce6",
     "installer/setup.py": "d950735dde0ed1cdd9a96edd5e52b2573ce4691c938c47b4b56a39176af39e8b",

@@ -290,7 +290,8 @@ validate_kit_checkout() {
   # config shared with unrelated repositories.
   case "${origin%.git}" in
     */kgnvsk/claude-tg-starter|*:kgnvsk/claude-tg-starter) ;;
-    *) echo "FATAL: неочікуваний origin комплекту: ${origin:-відсутній}" >&2; return 1 ;;
+    # Shown without the user or token an https address may carry (Codex, 07.12.2026).
+    *) echo "FATAL: неочікуваний origin комплекту: $(sed -E 's#://[^/@]*@#://#' <<<"${origin:-відсутній}")" >&2; return 1 ;;
   esac
   git -C "$KIT" diff --quiet -- || {
     echo "FATAL: комплект містить змінені відстежувані файли" >&2; return 1;
@@ -298,7 +299,8 @@ validate_kit_checkout() {
   git -C "$KIT" diff --cached --quiet -- || {
     echo "FATAL: комплект містить підготовлені до коміту зміни" >&2; return 1;
   }
-  status="$(git -C "$KIT" status --porcelain --untracked-files=all)"
+  # Without optional locks status does not rewrite the staged checkout's index.
+  status="$(git --no-optional-locks -C "$KIT" status --porcelain --untracked-files=all)"
   [ -z "$status" ] || {
     echo "FATAL: робоча копія комплекту не чиста" >&2; return 1;
   }
@@ -342,6 +344,40 @@ require_instance_config() {
 }
 require_instance_config
 # END instance config preflight
+# BEGIN optional module maintenance preflight
+# Check persisted flags before the first systemd or runtime write, and before
+# the licence check: the licence preflight refuses here while the bot still runs
+# and before the store sees a key, not later inside the window. These three
+# optional installers still have no managed baseline for owner-edited scripts.
+# Updating such an agent requires a separate reviewed module migration.
+[ -r "$ENV_SAVED" ] || {
+  echo "FATAL: не вдалося прочитати збережені налаштування агента: $ENV_SAVED" >&2
+  exit 1
+}
+for optional_name in MODULE_CHANNEL_PUBLISH MODULE_INSTAGRAM_DM MODULE_YOUTUBE_COMMENTS; do
+  optional_value="$(python3 "$KIT/assets/bin/saved-env-export" --value "$ENV_SAVED" "$optional_name")" || {
+    echo "FATAL: не вдалося перевірити $optional_name у збережених налаштуваннях" >&2
+    exit 1
+  }
+  case "$optional_value" in
+    ""|0) ;;
+    1)
+      echo "FATAL: $optional_name увімкнено; потрібна окрема перевірка змін модуля перед оновленням" >&2
+      exit 1
+      ;;
+    *)
+      echo "FATAL: $optional_name має некоректне значення у збережених налаштуваннях" >&2
+      exit 1
+      ;;
+  esac
+done
+# END optional module maintenance preflight
+# BEGIN early plugin policy preflight
+# A changed managed-plugin policy is refused below, on the stopped agent. Read
+# the same files now as well, so the licence preflight says so while the bot
+# still runs, before the store sees a key.
+python3 "$KIT/assets/lib/preflight-maintenance-plugins.py" "$KIT" "$H"
+# END early plugin policy preflight
 # BEGIN instance service target preflight
 require_instance_service_target() {
   [ "$AGENT_USER" != claude ] || return 0
@@ -486,33 +522,6 @@ if [ "$CLAUDE_UPDATE_MAINTENANCE" != 1 ]; then
   echo "FATAL: update.sh працює лише всередині перевіреного maintenance-вікна з UPGRADING.md" >&2
   exit 1
 fi
-
-# BEGIN optional module maintenance preflight
-# Check persisted flags before the first systemd or runtime write. These three
-# optional installers still have no managed baseline for owner-edited scripts.
-# Updating such an agent requires a separate reviewed module migration.
-[ -r "$ENV_SAVED" ] || {
-  echo "FATAL: не вдалося прочитати збережені налаштування агента: $ENV_SAVED" >&2
-  exit 1
-}
-for optional_name in MODULE_CHANNEL_PUBLISH MODULE_INSTAGRAM_DM MODULE_YOUTUBE_COMMENTS; do
-  optional_value="$(python3 "$KIT/assets/bin/saved-env-export" --value "$ENV_SAVED" "$optional_name")" || {
-    echo "FATAL: не вдалося перевірити $optional_name у збережених налаштуваннях" >&2
-    exit 1
-  }
-  case "$optional_value" in
-    ""|0) ;;
-    1)
-      echo "FATAL: $optional_name увімкнено; потрібна окрема перевірка змін модуля перед оновленням" >&2
-      exit 1
-      ;;
-    *)
-      echo "FATAL: $optional_name має некоректне значення у збережених налаштуваннях" >&2
-      exit 1
-      ;;
-  esac
-done
-# END optional module maintenance preflight
 
 # The module installer swaps its whole static tree. Detect owner changes before
 # update.sh makes its first change, then let install.sh recheck before the swap.

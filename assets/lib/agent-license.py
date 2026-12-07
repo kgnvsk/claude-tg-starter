@@ -46,6 +46,55 @@ def machine_fingerprint():
     return None
 
 
+REFUSALS = {
+    400: "Check the Telegram token and activation inputs privately, then retry.",
+    402: "Payment for this license has not been confirmed.",
+    409: "The license has an existing binding. Use its Telegram bot; a legacy server-bound key must first activate on its original server.",
+    428: "Update the installer to a version that submits the Telegram token and product for activation.",
+    404: "The license key was not found. Check the private key and retry.",
+    403: "The license is not authorized for this product or its order is not paid.",
+    422: "Telegram could not verify this bot token. Check it privately and retry.",
+    429: "The activation service is busy. Retry shortly.",
+    503: "The activation service is unavailable. Check connectivity and retry with the same key and bot.",
+}
+
+
+def _post(payload):
+    request = urllib.request.Request(ENDPOINT, data=json.dumps(payload).encode(),
+                                     headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
+    with urllib.request.build_opener(NoRedirect()).open(request, timeout=25) as response:
+        raw = response.read(16385)
+    if len(raw) > 16384:
+        raise ValueError("oversized response")
+    return json.loads(raw)
+
+
+def owner_key_covers(key, product):
+    """The developer's reusable Premium key (store scope "owner") opens every product for any bot and binds none, so it
+    is checked alone: the bot token and the server fingerprint stay on the server, and the store writes nothing (owner,
+    07.12.2026). False for a purchased key, which still activates with its bot."""
+    try:
+        # The key alone asks the store only to check it (kgnvsk.dev api/novsky/redeem.js).
+        result = _post({"key": key})
+    except urllib.error.HTTPError as error:
+        if error.code == 402:
+            return False  # an unconfirmed payment is settled by the activation itself
+        if error.code >= 500:
+            raise ValueError("License activation could not be verified. The activation service is unavailable; retry shortly with the same key.") from None
+        # This request carries no token or product, so a 400 can only say what the key is.
+        message = "This key is not for an agent kit." if error.code == 400 else REFUSALS.get(error.code, "Check the purchased product and key, then retry.")
+        raise ValueError("License activation refused. " + message) from None
+    except (OSError, ValueError, urllib.error.URLError):
+        raise ValueError("License activation could not be verified. Check connectivity and retry with the same key.") from None
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        raise ValueError("License activation returned an invalid key confirmation; installation was stopped.")
+    if result.get("scope") != "owner":
+        return False
+    if not isinstance(result.get("products"), list) or product not in result["products"]:
+        raise ValueError("License activation refused. " + REFUSALS[403])
+    return True
+
+
 def activate(*, key, bot_token, product, machine=None):
     if product == "starter":
         return {"ok": True, "slug": "starter", "bound": False}
@@ -62,29 +111,12 @@ def activate(*, key, bot_token, product, machine=None):
         if not isinstance(machine, str) or not re.fullmatch(r"SHA256:[A-Za-z0-9+/=_-]{1,100}", machine):
             raise ValueError("License activation needs a valid SSH fingerprint.")
         payload["machine"] = machine
-    request = urllib.request.Request(ENDPOINT, data=json.dumps(payload).encode(),
-                                     headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
     try:
-        with urllib.request.build_opener(NoRedirect()).open(request, timeout=25) as response:
-            raw = response.read(16385)
-        if len(raw) > 16384:
-            raise ValueError("oversized response")
-        result = json.loads(raw)
+        result = _post(payload)
     except urllib.error.HTTPError as error:
-        messages = {
-            400: "Check the Telegram token and activation inputs privately, then retry.",
-            402: "Payment for this license has not been confirmed.",
-            409: "The license has an existing binding. Use its Telegram bot; a legacy server-bound key must first activate on its original server.",
-            428: "Update the installer to a version that submits the Telegram token and product for activation.",
-            404: "The license key was not found. Check the private key and retry.",
-            403: "The license is not authorized for this product or its order is not paid.",
-            422: "Telegram could not verify this bot token. Check it privately and retry.",
-            429: "The activation service is busy. Retry shortly.",
-            503: "The activation service is unavailable. Check connectivity and retry with the same key and bot.",
-        }
         if error.code == 404 and not key:
             raise ValueError("License activation refused. This bot is not activated yet: its first installation needs the purchase key, provided privately.") from None
-        raise ValueError("License activation refused. " + messages.get(error.code, "Check the purchased product and key, then retry.")) from None
+        raise ValueError("License activation refused. " + REFUSALS.get(error.code, "Check the purchased product and key, then retry.")) from None
     except (OSError, ValueError, urllib.error.URLError):
         raise ValueError("License activation could not be verified. Check connectivity and retry with the same key and bot.") from None
     if (not isinstance(result, dict) or result.get("ok") is not True
@@ -237,8 +269,13 @@ def main():
     if product == "starter":
         return
     saved = saved_values(args.saved_env)
+    key = os.environ.get("NOVSKY_LICENSE_KEY") or saved.get("NOVSKY_LICENSE_KEY", "")
+    # Only the bash installers come here; the Codex installers call activate() themselves.
+    if key.strip() and owner_key_covers(validate_key(key), product):
+        print(json.dumps({"ok": True, "slug": product, "bound": False, "scope": "owner"}))
+        return
     current = saved_values(args.bot_env)
-    result = activate(key=os.environ.get("NOVSKY_LICENSE_KEY") or saved.get("NOVSKY_LICENSE_KEY", ""),
+    result = activate(key=key,
                       bot_token=os.environ.get("TELEGRAM_BOT_TOKEN") or current.get("TELEGRAM_BOT_TOKEN") or saved.get("TELEGRAM_BOT_TOKEN", ""),
                       product=product)
     print(json.dumps(result))
