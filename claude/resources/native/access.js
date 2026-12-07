@@ -1126,6 +1126,7 @@ class CapabilityStore {
   catalog;
   isSuperadmin;
   settingsAdmins;
+  isInstaller;
   managersAbove;
   workDefaults;
   sharedGroups;
@@ -1134,6 +1135,7 @@ class CapabilityStore {
     this.catalog = options.catalog ?? CAPABILITY_CATALOG;
     this.isSuperadmin = options.isSuperadmin ?? (() => false);
     this.settingsAdmins = new Set(options.settingsAdmins ?? []);
+    this.isInstaller = options.isInstaller ?? (() => false);
     this.managersAbove = options.managersAbove ?? managersAboveFromFile;
     this.db = new Database(path, { create: true });
     this.db.run("PRAGMA journal_mode=WAL");
@@ -1424,7 +1426,7 @@ class CapabilityStore {
     return actorUserId === this.primaryOwnerId || this.isVerifiedSuperadmin(actorUserId);
   }
   settingsAdministrator(actorUserId) {
-    return actorUserId === this.primaryOwnerId || this.settingsAdmins.has(actorUserId) && this.isVerifiedSuperadmin(actorUserId);
+    return actorUserId === this.primaryOwnerId || (this.settingsAdmins.has(actorUserId) || this.isInstaller(actorUserId)) && this.isVerifiedSuperadmin(actorUserId);
   }
   businessSubjectAllowed(actorUserId, subject) {
     return this.businessAdministrator(actorUserId) && (actorUserId === this.primaryOwnerId || subject !== `user:${this.primaryOwnerId}`);

@@ -8782,12 +8782,39 @@ function startReply(senderId: string, telegramName?: string): string {
   return greeting + ' ' + connected
 }
 
+// Novsky greets the developer who installs the agent for someone else as soon as the bot works (its record of him,
+// .novsky-installation-people.json, is written by the install only, before the bot first starts). His /start pressed
+// before this bot was running, while the agent has never answered him, would greet him a second time (owner, 07.12.2026:
+// «Зачем 2 сообщения в начале?»), so it is not answered. Anyone else's, one pressed while the bot runs, one a restart
+// later than a day after the install left waiting and every /start of an agent installed without Novsky always is.
+// Telegram dates are whole seconds and a server clock may drift, so a /start from the ten seconds before the start
+// counts as pressed while the bot runs. The day covers an install that waits long at a sign-in before the first start.
+function greetedByInstall(senderId: string, sentAt: number | undefined): boolean {
+  if (sentAt == null || sentAt * 1000 >= RECEIVER_STARTED_AT - 10_000) return false
+  let greeted = '', installedAt = 0
+  try {
+    const record = join(process.env.AGENT_ROOT || homedir(), '.novsky-installation-people.json')
+    installedAt = statSync(record).mtimeMs
+    greeted = String(JSON.parse(readFileSync(record, 'utf8'))?.administrator?.chatId ?? '')
+  } catch {}
+  if (!greeted || senderId !== greeted || RECEIVER_STARTED_AT - installedAt > 24 * 60 * 60_000) return false
+  try {
+    // Review, 07.12.2026: in company mode the agent's answers to him are logged only in messages, never as receipts.
+    return MSG_DB.query(`SELECT 1 FROM messages WHERE chat_id=? AND direction='out' LIMIT 1`).get(senderId) == null
+      && MSG_DB.query(`SELECT 1 FROM delivery_terminal_receipts
+      WHERE chat_id=? AND thread_id IS NULL AND message_id>0 LIMIT 1`).get(senderId) == null
+  } catch {
+    return false
+  }
+}
+
 bot.command('start', async ctx => {
   const gate = dmCommandGate(ctx)
   if (!gate) return
   // The owner and everyone on the allowlist are already connected: pairing
   // instructions would only send them looking for a code that never comes.
   if (gate.senderId === OWNER_CHAT_ID || gate.access.allowFrom.includes(gate.senderId)) {
+    if (greetedByInstall(gate.senderId, ctx.message?.date)) return
     await ctx.reply(startReply(gate.senderId, ctx.from?.first_name))
     return
   }

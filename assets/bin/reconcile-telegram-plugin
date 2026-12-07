@@ -28,10 +28,20 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "f0e52cacc11b8116718538e0effe2ca28571d45c134c8091f41ff702db21ad39"
+    "a17e131f1af438794009f09d5ab5977f50d148efd8806b3d238472d1fd596c02"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # The golden before the developer's early /start held back only until the agent has answered him in either path.
+        "24000d5409ee5e420ba4a950b695774b9417b4697f9d8aaeacabdd45fea3cefe",
+        # The golden before the install greeting check reuses the receiver's start time and holds for a day after the install.
+        "5dda0f94dfb5ac532bd99e6f07b9b0ec40770d08872649c48b95f0ea5ee27965",
+        # The golden before One greeting at install: /start pressed before the bot ran is left to Novsky's greeting of the developer.
+        "34b951735a5233de59c18bf7e7e57c2434378a31e4cc563f61b5dd4b91ec999e",
+        # 43dae81606d4 The developer who installed the agent changes it; one greeting at inst
+        "ea0b2ab4cf08f911a87f675cfb7468ce87fcdb16bbf4e3d4791bed1267e454c0",
+        # ca181d473d98 Merge pull request #597 from kgnvsk/fix/bot-username-any-20261204
+        "f0e52cacc11b8116718538e0effe2ca28571d45c134c8091f41ff702db21ad39",
         # The golden before a group mention by any of the bot's active names reaches the bot.
         "ed8411ecffc05ecb0c003a656ac2415b3af681aa77781438b6e123f0ae8eb3c3",
         # The golden before The golden before a side session's copy stays inert and a copy its session starts again asks for a clean restart.

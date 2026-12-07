@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-07.823927a315f6`
+- Реліз: `2026-12-07.a0525e47819d`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `823927a315f66667cfc316e38121d1a332197f87`
+- Ревізія вихідного комплекту: `a0525e47819dbe590df1d8230fcfcf3a8b9d27d7`
 - Дата релізу: `2026-12-07`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,8 +19,12 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Remove only what the reviewed policy change retires
-    Move the first AI Dealer build's plugin policy in the update window
+    Org chart: ask only the branch scopes whose hook is in the agent's own settings
+    Seat and empower only the developer Novsky recorded; company answers count for /start; one org chart poller per command; branch scopes
+    Seat only the installer the install recorded; a failure stops activation before the latch
+    The installer is a superadministrator from the first activation; review fixes
+    Leave only a first-contact /start to the install greeting
+    The developer who installed the agent changes it; one greeting at install; the org chart is fresh
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не
