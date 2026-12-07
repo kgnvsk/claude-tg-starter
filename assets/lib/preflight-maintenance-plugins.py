@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Refuse an in-place kit update if its managed plugin contract would change."""
+"""Refuse an in-place kit update if its managed plugin contract would change.
+
+The one reviewed change is accepted; the plugins it retires are printed, one per line, for update.sh.
+"""
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 import json
@@ -15,9 +19,31 @@ FILES = (
     "managed-plugins.json",
     "plugin-contract.json",
 )
+# The one reviewed change of policy and contract: SHA-256 of FILES installed -> staged, and the plugins it retires.
+# Premium Kit 2026-08-15.ad3c045409ea, the first build AI Dealer sent buyers on 15.08.2026 (and every build from
+# 12.08), still enables example-skills@anthropic-agent-skills and requires every enabled plugin; from
+# 2026-08-15.9c7da51afd24 it is managed and off and only Telegram is required, nothing else differs. In the window,
+# after install-core has turned it off, update.sh removes its install (remove-stale-managed-plugins.py) and
+# plugin-doctor checks the result (07.12.2026).
+REVIEWED_TRANSITIONS = {
+    (
+        "42f9c48df1f55890529f8fd6ea8a93adeb53f6f3b3fd0b0a3b1b103e21f30f34",
+        "c90eba47d7562312ee47957d80f235bdfc0437414edc6a7efda930479bb51598",
+    ): (
+        (
+            "d7f838aadb7c5844bffd47a3268f1e9447e908f0c8980674be9b3e4d0fb87672",
+            "7d077a2a8d6c3dda8237f79b7d6077db1aa1120bf4c1d6b80d01e550b0372dd4",
+        ),
+        ("example-skills@anthropic-agent-skills",),
+    ),
+}
 MAX_BYTES = 1024 * 1024
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def digests(files: list[bytes]) -> tuple[str, ...]:
+    return tuple(hashlib.sha256(data).hexdigest() for data in files)
 
 
 def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -99,10 +125,12 @@ def main(arguments: list[str]) -> int:
         opened.append(policy_directory(kit, ("assets", "product")))
         opened.append(policy_directory(home, (".claude", "product")))
         staged_folder, installed_folder = opened
-        for name in FILES:
-            staged = read_regular(staged_folder, name)
-            installed = read_regular(installed_folder, name)
-            if staged != installed:
+        staged = [read_regular(staged_folder, name) for name in FILES]
+        installed = [read_regular(installed_folder, name) for name in FILES]
+        retired: tuple[str, ...] = ()
+        if staged != installed:
+            target, retired = REVIEWED_TRANSITIONS.get(digests(installed), (None, ()))
+            if target != digests(staged):
                 raise ValueError("plugin contract changed")
         staged_source = pinned_telegram_source(
             read_regular(staged_folder, "telegram-plugin-compat.json")
@@ -122,6 +150,8 @@ def main(arguments: list[str]) -> int:
     finally:
         for descriptor in opened:
             os.close(descriptor)
+    for plugin_id in retired:
+        print(plugin_id)
     return 0
 
 

@@ -376,7 +376,7 @@ done
 # A changed managed-plugin policy is refused below, on the stopped agent. Read
 # the same files now as well, so the licence preflight says so while the bot
 # still runs, before the store sees a key.
-python3 "$KIT/assets/lib/preflight-maintenance-plugins.py" "$KIT" "$H"
+python3 "$KIT/assets/lib/preflight-maintenance-plugins.py" "$KIT" "$H" >/dev/null
 # END early plugin policy preflight
 # BEGIN instance service target preflight
 require_instance_service_target() {
@@ -556,7 +556,8 @@ require_primary_service_stopped
 # A changed managed-plugin policy needs a separate migration with its own
 # rollback plan. A normal kit update keeps the installed CLI/plugin cache and
 # checks the local pinned source before install-core changes any live file.
-python3 "$KIT/assets/lib/preflight-maintenance-plugins.py" "$KIT" "$H"
+# The one reviewed change is let through and names the plugins it retires.
+RETIRED_PLUGINS="$(python3 "$KIT/assets/lib/preflight-maintenance-plugins.py" "$KIT" "$H")"
 # With an unchanged golden, use the staged verifier. When this kit advances
 # only its reviewed golden, the installed verifier must inspect the old local
 # contract before install-core installs the new one.
@@ -566,12 +567,16 @@ if cmp -s "$KIT/assets/product/telegram-plugin-compat.json" \
 else
   PREFLIGHT_RECONCILER="$H/bin/reconcile-telegram-plugin"
 fi
-runuser -u "$AGENT_USER" -- env HOME="$H" \
-  /usr/bin/timeout --foreground 30s \
-  "$KIT/assets/bin/plugin-doctor" --json >/dev/null || {
-    echo "FATAL: встановлені плагіни не відповідають чинному контракту; оновлення не розпочато" >&2
-    exit 2
-  }
+# The policy the reviewed change replaces made every enabled plugin mandatory, so an owner who had turned off the
+# duplicate it retires could not update: that change is checked after install-core, against the new policy.
+if [ -z "$RETIRED_PLUGINS" ]; then
+  runuser -u "$AGENT_USER" -- env HOME="$H" \
+    /usr/bin/timeout --foreground 30s \
+    "$KIT/assets/bin/plugin-doctor" --json >/dev/null || {
+      echo "FATAL: встановлені плагіни не відповідають чинному контракту; оновлення не розпочато" >&2
+      exit 2
+    }
+fi
 runuser -u "$AGENT_USER" -- env HOME="$H" \
   /usr/bin/timeout --foreground 30s \
   "$PREFLIGHT_RECONCILER" --marketplace-source-check >/dev/null || {
@@ -895,6 +900,13 @@ fi
 # ---- 3. converge only the reviewed official Telegram 0.0.7 boundary ----
 echo "[4/5] перевіряю Telegram plugin 0.0.7 і накладаю сумісний golden"
 require_primary_service_stopped
+# install-core has turned off what the reviewed policy change retires; its install goes too, as the agent, without a
+# `claude plugin` command (kit #186). plugin-doctor below checks the result against the new policy.
+if [ -n "$RETIRED_PLUGINS" ]; then
+  mapfile -t retired_plugins <<<"$RETIRED_PLUGINS"
+  runuser -u "$AGENT_USER" -- env HOME="$H" python3 "$KIT/assets/lib/remove-stale-managed-plugins.py" \
+    "${retired_plugins[@]}" || exit 2
+fi
 runuser -u "$AGENT_USER" -- env HOME="$H" \
   "$H/bin/plugin-doctor" --json >/dev/null || {
     echo "FATAL: стан плагінів змінився під час install-core" >&2

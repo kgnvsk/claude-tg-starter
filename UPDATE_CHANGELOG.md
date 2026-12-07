@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-07.909d57210a21`
+- Реліз: `2026-12-07.823927a315f6`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `909d57210a21cc41f5ed1b55f74df6f7b66e2205`
+- Ревізія вихідного комплекту: `823927a315f66667cfc316e38121d1a332197f87`
 - Дата релізу: `2026-12-07`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,12 +19,8 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Codex review of the module preinstall: transfer, digests, repeat installs, Go
-    Instagram's root service starts only after the agent's own receiver is gone
-    Backups leave Go out through the installer's exclusions, not the pinned snapshot
-    Owner transfer: the Instagram and YouTube digests follow the new owner
-    Module preinstall: review fixes
-    The full kit's modules are in place from the install, not on request
+    Remove only what the reviewed policy change retires
+    Move the first AI Dealer build's plugin policy in the update window
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не
