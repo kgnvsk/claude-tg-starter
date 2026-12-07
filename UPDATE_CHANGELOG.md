@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-07.b2cc5c7dddce`
+- Реліз: `2026-12-07.d16ec3db2700`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `b2cc5c7dddce2659d8a5fa9d602363e3985cd4c3`
+- Ревізія вихідного комплекту: `d16ec3db27003af4b3c2dc7c0f4e2107b1dcf0dc`
 - Дата релізу: `2026-12-07`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,8 +19,8 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Early walls: pinned plugin-policy reads, real smoke checks, guides say what refuses
-    Refuse window-only walls in the licence preflight; negative smoke checks fail again
+    The subagent seed after Codex's review: the agent writes it, only where no baseline is, as the window accepts it
+    Seed the subagent baseline of an old agent before the window, as for skills
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

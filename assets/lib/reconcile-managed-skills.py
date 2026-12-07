@@ -644,6 +644,84 @@ def seed_baseline(
     return report, True
 
 
+def seed_agents_baseline(
+    agents_root: Path,
+    baseline_path: Path,
+    old_source: Path,
+    source: Path,
+    active_roles: str,
+    *,
+    keep_live: frozenset[str] = frozenset(),
+    take_kit: frozenset[str] = frozenset(),
+) -> tuple[dict[str, list[str]], bool]:
+    """First subagent baseline for an agent installed before it.
+
+    Premium Kit keeps the subagent baseline from release 2026-09-06.fcc6bcef3b04. Without one, every base or role
+    subagent the kit changed since reads as an owner edit and stops install-core inside the window (agents installed
+    from the archives of 16.08 and 02.09, 07.12.2026). As for skills: a subagent whose live bytes and mode equal the
+    trusted old kit's file is the kit's and takes the new version; one changed outside the kit is seeded only by the
+    owner's explicit choice, keep the live copy or take the kit's; anything else leaves the baseline unwritten.
+    Only what reconcile_agents installs is seeded, the base subagents and the active roles: it keeps or removes an
+    inactive role without a baseline by itself. An existing baseline is refused, never completed: the kits that wrote
+    one read it themselves, and a choice made for the new kit would change what they do on a role switch or after a
+    rollback (Codex, review of e8594356); the kits before it copied the catalog and never read one.
+    """
+    check_path(baseline_path)
+    if baseline_path.exists():
+        raise PolicyError("база субагентів уже є: засів лише для агента, встановленого до неї")
+    selected = {name.strip() for name in active_roles.split(",") if name.strip()}
+    if selected != {"all"} and any(not SKILL_NAME.fullmatch(name) for name in selected):
+        raise PolicyError("некоректний список ACTIVE_ROLES")
+
+    def kit_files(root: Path) -> dict[str, Path]:
+        # Base subagents, then the active roles: a role is installed beside them under its own name.
+        check_path(root)
+        check_path(root / "roles")
+        files = {item.name: item for item in sorted(root.glob("*.md"))} if root.is_dir() else {}
+        if (root / "roles").is_dir():
+            for item in sorted((root / "roles").glob("*.md")):
+                if selected == {"all"} or item.stem in selected:
+                    files.setdefault(item.name, item)
+        return files
+
+    check_path(agents_root)
+    targets, olds = kit_files(source), kit_files(old_source)
+    unknown = sorted((keep_live | take_kit) - set(targets))
+    if unknown or keep_live & take_kit:
+        raise PolicyError("рішення лише для керованих субагентів і одне на субагента: "
+                          + ", ".join(unknown or sorted(keep_live & take_kit)))
+    entries: dict[str, str] = {}
+    report: dict[str, list[str]] = {"same": [], "kit": [], "keptLive": [], "takeKit": [], "unresolved": []}
+    for name in sorted(targets):
+        live = checksum(snapshot(agents_root / name))
+        if live is None:
+            continue
+        target = checksum(snapshot(targets[name]))
+        if target == live:
+            kind, value = "same", live
+        elif name in olds and checksum(snapshot(olds[name])) == live:
+            kind, value = "kit", live
+        elif name in keep_live:
+            kind, value = "keptLive", target
+        elif name in take_kit:
+            kind, value = "takeKit", live
+        else:
+            kind, value = "unresolved", None
+        report[kind].append(name)
+        if value is not None:
+            entries[name] = value
+    if report["unresolved"]:
+        return report, False
+    policy = {"schemaVersion": 1, "entries": entries}
+    # Written only if the window's own planner accepts it: a catalog it refuses, or a conflict left, writes nothing.
+    with tempfile.TemporaryDirectory() as scratch:
+        trial = Path(scratch) / baseline_path.name
+        write_policy(trial, policy)
+        reconcile_agents(agents_root, source, trial, active_roles, check=True)
+    write_policy(baseline_path, policy)
+    return report, True
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "seed":
@@ -666,6 +744,26 @@ def main(argv: list[str] | None = None) -> int:
                 keep_live=names(args.keep_live), take_kit=names(args.take_kit))
         except (PolicyError, OSError) as error:
             print(f"помилка засіву навичок: {error}", file=sys.stderr)
+            return 2
+        print(json.dumps({"written": written, **report}, ensure_ascii=False, sort_keys=True))
+        return 0 if written else 1
+    if argv and argv[0] == "seed-agents":
+        parser = argparse.ArgumentParser(description="Перша база субагентів для інсталяції, старшої за неї")
+        parser.add_argument("agents_root", type=Path)
+        parser.add_argument("baseline_path", type=Path)
+        parser.add_argument("--old-source", type=Path, required=True)
+        parser.add_argument("--source", type=Path, required=True)
+        parser.add_argument("--active-roles", default="")
+        parser.add_argument("--keep-live", default="")
+        parser.add_argument("--take-kit", default="")
+        args = parser.parse_args(argv[1:])
+        names = lambda value: frozenset(item for item in value.split(",") if item)
+        try:
+            report, written = seed_agents_baseline(
+                args.agents_root, args.baseline_path, args.old_source, args.source, args.active_roles,
+                keep_live=names(args.keep_live), take_kit=names(args.take_kit))
+        except (PolicyError, OSError) as error:
+            print(f"помилка засіву субагентів: {error}", file=sys.stderr)
             return 2
         print(json.dumps({"written": written, **report}, ensure_ascii=False, sort_keys=True))
         return 0 if written else 1
