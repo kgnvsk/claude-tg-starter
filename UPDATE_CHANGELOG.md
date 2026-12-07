@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-07.a0525e47819d`
+- Реліз: `2026-12-07.59b4bba91c34`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `a0525e47819dbe590df1d8230fcfcf3a8b9d27d7`
+- Ревізія вихідного комплекту: `59b4bba91c3417efe389f6fe9bf9c7e43748fc0a`
 - Дата релізу: `2026-12-07`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,12 +19,10 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Org chart: ask only the branch scopes whose hook is in the agent's own settings
-    Seat and empower only the developer Novsky recorded; company answers count for /start; one org chart poller per command; branch scopes
-    Seat only the installer the install recorded; a failure stops activation before the latch
-    The installer is a superadministrator from the first activation; review fixes
-    Leave only a first-contact /start to the install greeting
-    The developer who installed the agent changes it; one greeting at install; the org chart is fresh
+    Модулі: зауваження Codex до PR 615 — дескриптор 9 закрито ще до запуску, тест чекає живого процесу
+    Модулі: процес, що його запускає налаштування модуля, не тримає замок установки Novsky
+    Сторож лімітів: зауваження Codex — пауза за модулем різниці, мітка лише на справжнє зняття, тік за власним сигналом зняття
+    Сторож лімітів: ліміт без часу скидання знімається власним читанням квоти
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

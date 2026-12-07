@@ -2725,18 +2725,28 @@ def _quota_reader(agent_root: Path) -> bool | None:
         return None
 
 
+# A limit that names no reset (a spend cap) is ended by the account's own read too, at most once in this time: a read
+# that says available while the provider still refuses must not bring a refusal every minute.
+UNTIMED_RELEASE_PAUSE_MS = 15 * 60_000
+
+
 def _release_available_quota(agent_root: Path, state: dict, checked_since: int) -> dict:
     """An actual upgrade/reset may end the former wait before its printed date.
 
     Only limit deadlines older than the read are reconsidered. Request text,
     fences, occurrences, receipts, login failures and uncertain actions stay.
     Called under the existing watcher lifecycle lock, as the agent Unix user.
+
+    A limit with no reset («You've hit your monthly spend limit») has no date at all: the receiver retried it blind
+    15, 30, then 60 minutes after a refusal, so a raised cap or a five-hour window back waited for that (Volchenko,
+    07.12.2026: the window came back at 19:00 UTC, the owner's chat waited for 19:51). A copy of the state is returned
+    whenever the wait was released.
     """
     incident = state.get('incident')
     if not incident or incident.get('resolved') or incident.get('expired'):
         return state
     reset = incident.get('reset_epoch_ms')
-    if type(reset) is not int or reset + RESET_MARGIN_MS <= checked_since:
+    if reset is not None and (type(reset) is not int or reset + RESET_MARGIN_MS <= checked_since):
         return state
     if incident.get('event_epoch_ms', checked_since + 1) > checked_since:
         return state
@@ -2755,12 +2765,25 @@ def _release_available_quota(agent_root: Path, state: dict, checked_since: int) 
                 pause = db.execute("SELECT value,updated_at FROM delivery_runtime WHERE key='provider_pause_until'").fetchone()
                 return rows, pause
             before = snapshot()
+            if reset is None:
+                paused, pause = before
+                # Only what the release below would change is worth a read.
+                if not any(updated <= checked_since and PROVIDER_LIMIT_CLASS.search(detail or '')
+                           for _delivery, _generation, _after, updated, detail, _reason in paused) \
+                        and not (pause and pause[1] <= checked_since and int(pause[0]) > checked_since):
+                    return state
+                last = db.execute("SELECT value FROM delivery_runtime WHERE key='provider_quota_release'").fetchone()
+                last = str(last[0]) if last else ''
+                # Either way of a clock correction counts; a value this watcher did not write is no release.
+                if re.fullmatch(r'[0-9]{1,16}', last) and abs(checked_since - int(last)) < UNTIMED_RELEASE_PAUSE_MS:
+                    return state
             if _quota_reader(agent_root) is not True: return state
             db.execute('BEGIN IMMEDIATE')
             # Compare the actual pre-read rows, including generations. Equal
             # deadline/millisecond values do not identify a new refusal.
             if snapshot() != before: return state
             paused, pause = before
+            released_rows = 0
             for delivery_id, generation, after, updated, detail, reason in paused:
                 if updated > checked_since or not PROVIDER_LIMIT_CLASS.search(detail or ''): continue
                 changed = db.execute("""UPDATE delivery_results SET resume_after=?,updated_at=?
@@ -2768,13 +2791,20 @@ def _release_available_quota(agent_root: Path, state: dict, checked_since: int) 
                     AND outbound_attempt_at IS NULL AND resume_after=? AND updated_at=?""",
                     (checked_since, checked_since, delivery_id, generation, reason, after, updated)).rowcount
                 if changed:
+                    released_rows += changed
                     db.execute("""UPDATE pending_inbound_deliveries SET next_attempt_at=?
                         WHERE delivery_id=? AND state='recovering' AND next_attempt_at=?""",
                         (checked_since, delivery_id, after))
             if pause and pause[1] <= checked_since and int(pause[0]) > checked_since:
-                db.execute("""UPDATE delivery_runtime SET value=?,updated_at=?
+                released_rows += db.execute("""UPDATE delivery_runtime SET value=?,updated_at=?
                     WHERE key='provider_pause_until' AND value=? AND updated_at=?""",
-                    (str(checked_since), checked_since, pause[0], pause[1]))
+                    (str(checked_since), checked_since, pause[0], pause[1])).rowcount
+            if reset is None:
+                if not released_rows:
+                    return state  # nothing was released: no mark, no signal
+                db.execute("""INSERT INTO delivery_runtime (key, value, updated_at) VALUES ('provider_quota_release', ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at""",
+                    (str(checked_since), checked_since))
     except (OSError, sqlite3.Error, ValueError):
         return state
     current = copy.deepcopy(state)
@@ -3963,11 +3993,13 @@ def tick(mode: str) -> int:
         # A tariff change or replenished quota is authoritative before the old
         # reset date. Re-read transcript errors after the bounded account read;
         # a new refusal must keep its own incident and deadline.
-        previous_reset = incident.get('reset_epoch_ms') if incident else None
-        state = _release_available_quota(agent_root, state, now_ms)
-        state = _refresh_transcripts(agent_root, state, _now_ms())
+        released = _release_available_quota(agent_root, state, now_ms)
+        # The returned copy is the release's own signal, a timed limit or one with no reset alike. A reset gone after
+        # the refresh alone is no release: a new refusal with no reset may have come in during the read (Codex).
+        wait_released = released is not state
+        state = _refresh_transcripts(agent_root, released, _now_ms())
         incident = state['incident']
-        if previous_reset is not None and incident and incident.get('reset_epoch_ms') is None:
+        if wait_released and incident and incident.get('reset_epoch_ms') is None:
             atomic_write_state(state_path, state)
             _record_suppression(agent_root, 'quota_restored_wait_released')
             return 0  # The receiver resumes its original requests; no restart.
