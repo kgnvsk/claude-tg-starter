@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-08.003afa9c790a`
+- Реліз: `2026-12-08.2a6c2b52a107`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `003afa9c790a75e3e769c2351249dae670ff4e4b`
+- Ревізія вихідного комплекту: `2a6c2b52a1078d4f9dd1bfe759440fc1eea4aeeb`
 - Дата релізу: `2026-12-08`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,12 +19,11 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    No-cut test: the pause is patched where any digest finds it, so the old digests fail it, not error
-    No-cut, Codex review: a long notice in several tg-send calls; digest parts find their recipient again
-    No-cut, the rest: the secretary's playbook and reason, and every inbox digest
-    inbox-secretary: nothing the owner reads or a person gets is cut
-    No-cut review: a chat's first turn copies what it read and could not show; a batch made before company mode is made again
-    No message is cut: the post-compaction copies, the memory review, the copy of what a turn cannot carry, a standing order's notice
+    owner-send task orders: the maker promotes only its own pending record
+    owner-send task orders: his «скасуй» during the notice, review round 3
+    owner-send task orders: active only once he has heard of them, review round 2
+    owner-send task orders: bound to their task, review round 1
+    owner-send: the owner's order gives a task the right to write for him
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не
