@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-08.23a7f0d092f3`
+- Реліз: `2026-12-08.16156702ab2a`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `23a7f0d092f38f5adab52c19a01653a453e43e85`
+- Ревізія вихідного комплекту: `16156702ab2ab6bca3356c4a4b48f7fb3852b923`
 - Дата релізу: `2026-12-08`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,7 +19,10 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Readiness: memory-index and onboarding-status back to the hashes Novsky knows
+    test(memory): an update's compaction hooks end with the eight history parts
+    fix(memory): a compaction brings a chat only in that chat's proven turn (Codex check)
+    fix(memory): the owner's chat only in his own turn, one set per prompt (Codex review)
+    The session gets its history handed in whole, not a file it is told to read
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

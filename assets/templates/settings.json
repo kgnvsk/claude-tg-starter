@@ -206,6 +206,46 @@
             "type": "command",
             "command": "{{AGENT_HOME}}/bin/owner-rules-part 4",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 1",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 2",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 3",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 4",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 5",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 6",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 7",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 8",
+            "timeout": 10
           }
         ]
       },
@@ -286,6 +326,46 @@
           {
             "type": "command",
             "command": "{{AGENT_HOME}}/bin/owner-rules-part 4",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 1",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 2",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 3",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 4",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 5",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 6",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 7",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "{{AGENT_HOME}}/bin/history-part 8",
             "timeout": 10
           },
           {

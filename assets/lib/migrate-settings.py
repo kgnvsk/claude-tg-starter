@@ -41,6 +41,12 @@ MANAGED_HOOKS = (
     *((event, matcher, f"{{H}}/bin/owner-rules-part {number}", 10)
       for event, matcher in (("UserPromptSubmit", None), ("SessionStart", "compact"), ("SubagentStart", None))
       for number in range(1, 5)),
+    # Owner, 08.12.2026 («почему он не прочитал файл»): the messages of a chat that do not fit its block come into the
+    # context whole instead of a file the session is told to read, in parts the CLI passes whole (history-part PARTS),
+    # where tg-context-inject runs a chat: every turn, and a compaction. 10 s: a part waits for that hook's set, which
+    # may take its whole 5 s.
+    *((event, matcher, f"{{H}}/bin/history-part {number}", 10)
+      for event, matcher in (("SessionStart", "compact"), ("UserPromptSubmit", None)) for number in range(1, 9)),
     # In the template since 18.08.2026 and missing here until 10.11.2026: an agent installed earlier had the file and
     # no registration, so its subagent results were never checked.
     ("UserPromptSubmit", None, "{H}/bin/subagent-result-nudge", 5),

@@ -1195,10 +1195,34 @@ def has_topics(chat_id: str) -> bool:
         return False  # an archive without topics cannot tell them apart: recall as before
 
 
+def compaction_turn(session_id: object, chat_id: str, message: str | None) -> bool | None:
+    """Whether a compaction came in the turn of this message of the chat: an open turn of this session took it and owes
+    it an answer. None for an archive without the receiver's ledger (the transcript's route, as before)."""
+    try:
+        conn = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=1.0)
+        try:
+            if not ledger_present(conn):
+                return None
+            if not isinstance(session_id, str) or not session_id or not message:
+                return False
+            return conn.execute(
+                "SELECT 1 FROM delivery_turns t JOIN delivery_turn_messages m ON m.turn_id = t.turn_id "
+                "WHERE t.session_id=? AND t.closed_at IS NULL AND m.delivery_id=? AND m.closed_at IS NULL LIMIT 1",
+                (session_id, f"{chat_id}:{message}")).fetchone() is not None
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False
+
+
 def recent_chat(chat_id: str, skip_msg_id: str | None, thread_id: str | None = None, cap: int = CONTEXT_CAP,
-                since: dict | None = None, mark: dict | None = None) -> str:
+                since: dict | None = None, mark: dict | None = None, delivered: bool = False,
+                owner_view: bool = False) -> str:
     """The chat's last messages. With `since` (the chat's record in this session, _since_last_turn) only what was
-    written there after its previous turn. `mark` receives this turn's record: how far the archive was read."""
+    written there after its previous turn. `mark` receives this turn's record: how far the archive was read.
+    `delivered`: what does not fit goes on whole in this event's parts (history-part), not only to a file.
+    `owner_view`: the owner's private chat in his own turn - without `since` (his first turn after a start or a
+    compaction) his last OWNER_VIEW messages and everything between them, not the last N_MSGS."""
     expire_missed()
     if not DB.exists() or skip_msg_id is None or cap < 1000:
         return ""
@@ -1231,21 +1255,32 @@ def recent_chat(chat_id: str, skip_msg_id: str | None, thread_id: str | None = N
             newer = (" AND (((direction!='in' OR message_id IS NULL) AND rowid > ?) OR (direction='in' AND message_id "
                      f"IS NOT NULL AND rowid > ? AND CAST(message_id AS INTEGER) NOT IN ({','.join('?' * len(opened))})))")
             marks = (since["out"], since["in"], *opened)
+        wide = owner_view and not since
+        most = OWNER_ROWS if wide else N_NEW  # rows one view reads at most; what the block cannot take goes on whole
+        if wide:
+            # From his OWNER_VIEW-th message from the end before this turn's: the copy he was told the session reads
+            # after a compaction, now in its context (owner, 08.12.2026: «почему он не прочитал файл»).
+            reach = conn.execute(
+                f"SELECT ts FROM messages WHERE chat_id=? {topic_filter} AND direction='in' AND message_id IS NOT NULL "
+                "AND CAST(message_id AS INTEGER) < ? ORDER BY ts DESC LIMIT 1 OFFSET ?",
+                (*chat, skip, OWNER_VIEW - 1)).fetchone()
+            if reach:
+                newer, marks = " AND ts >= ?", (reach[0],)
         rows = conn.execute(
             f"SELECT direction, username, {actor}, text, ts, message_id FROM messages "
             f"WHERE chat_id=? {topic_filter} AND (direction!='in' OR message_id IS NULL "
             # What is new is taken as it was stored, newest first: a transcript stored late is among the newest
             # whatever its own time. The chat's first view is by time, as before.
             f"OR CAST(message_id AS INTEGER) < ?){newer} ORDER BY {'rowid' if since else 'ts'} DESC LIMIT ?",
-            (*chat, skip, *marks, N_NEW + 1 if since else N_MSGS),
+            (*chat, skip, *marks, most + 1 if since or wide else N_MSGS),
         ).fetchall()
         conn.close()
     except Exception:
         return ""
     if mark is not None:
         mark.update({"out": top, "in": held - 1 if held else top})
-    beyond = bool(since) and len(rows) > N_NEW  # more was written than even the copy of what does not fit takes
-    rows = rows[:N_NEW]
+    beyond = bool(since or wide) and len(rows) > most  # more was written than even the copy of what does not fit takes
+    rows = rows[:most]
     if not rows:
         return ""
     def stamp(ts) -> str:
@@ -1280,18 +1315,22 @@ def recent_chat(chat_id: str, skip_msg_id: str | None, thread_id: str | None = N
                "the earlier ones you already have):\n" if since else
                f"Last {len(rows)} whole messages from this chat only (earlier ones are not copied here):\n")
             + "".join(f"{row}\n" for row in rows)
-            + (f"{note}\n" if note else "")
             + "</recent-chat-context>"
+            # The kit's own line, outside the data: inside it read as data and was skipped (Arti, 08.12.2026).
+            + (f"\n{note}" if note else "")
         )
 
-    def note(where: Path | None) -> str:
+    def note(where: Path | None, handed: bool = False) -> str:
         if not missed:
             return ""
         times = [r["ts"] for r in ordered[:len(missed)] if isinstance(r["ts"], (int, float))]
         text = (f"(Did not fit here: {'more than ' if beyond else ''}{len(missed)} of this chat's messages"
                 + (f", written {stamp(min(times))} - {stamp(max(times))}" if times else "")
                 + ("; more were not read" if beyond else "") + ".")
-        if where:
+        if where and handed:
+            text += (f" They come whole in the parts headed «The messages of chat {chat_id} that did not fit» and are "
+                     f"in {where}.")
+        elif where:
             text += (f" They are whole in {where}: read it before you answer (in parts with offset and limit when one "
                      "Read does not take it whole).")
         if not where or beyond:
@@ -1305,7 +1344,7 @@ def recent_chat(chat_id: str, skip_msg_id: str | None, thread_id: str | None = N
     # The name of a copy is its content's: a session never reads another's (two sessions of one chat, Codex 08.12).
     draft = _SEEN_DIR / f"missed-{name}-{'0' * 12}.md"
     # The most recent decisions first: older messages leave the block whole, none is cut (owner, 23.10.2026).
-    while lines and units(block(lines, note(draft))) > cap:
+    while lines and max(units(block(lines, note(draft, handed))) for handed in {False, delivered}) > cap:
         missed.append(lines.pop(0))
     if not note(draft):
         return block(lines, "")
@@ -1325,7 +1364,10 @@ def recent_chat(chat_id: str, skip_msg_id: str | None, thread_id: str | None = N
         if mark is not None:
             mark.clear()  # nothing is recorded: the next turn of the chat reads these messages again
         return block(lines, note(None))
-    return block(lines, note(copy))
+    # The note names the parts only once they are there; else the copy to read, as before (Codex, 08.12.2026).
+    handed = delivered and leave_turn_parts(EVENT.get("data") or {}, {"text": body, "copy": str(copy),
+                                                                       "chat": str(chat_id)})
+    return block(lines, note(copy, handed))
 
 
 def acknowledged_note(at: object) -> str:
@@ -1596,6 +1638,46 @@ def bounded_context(essential: list[str], recalled: str, chat) -> str:
 
 
 _SEEN_DIR = Path.home() / ".local/state/memory-v2"
+# What did not fit a block, whole, for history-part to hand in (owner, 08.12.2026: «почему он не прочитал файл»): one
+# set per event, an empty one when nothing was left over, so the parts do not wait for nothing. LEFT: it is out.
+TURN_PARTS = Path.home() / ".local/state/turn-parts"
+LEFT: dict = {}
+OWNER_VIEW = 40  # the owner's messages his private chat's first view takes, with everything between them
+OWNER_ROWS = 2000  # ... and at most this many rows of it: a window of 40 of his messages is 80-400 rows
+
+
+def event_key(data: dict) -> str:
+    """One event's key, the same in every history-part: the session, the event, the CLI's prompt_id (new for every
+    prompt, a retried message's too) and the prompt itself (a task's notice may come under the prompt_id of a turn)."""
+    return hashlib.sha256(json.dumps([data.get("session_id"), data.get("hook_event_name"), data.get("prompt_id"),
+                                      data.get("prompt")], ensure_ascii=False).encode("utf-8")).hexdigest()[:32]
+
+
+def leave_turn_parts(data: dict, left: dict) -> bool:
+    """This event's set for history-part N, once; True when it is on disk. Sets older than ten minutes go."""
+    if LEFT:
+        return False
+    key = event_key(data)
+    temporary = TURN_PARTS / f".{key}.{os.getpid()}"
+    try:
+        TURN_PARTS.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:
+            json.dump(left, out, ensure_ascii=False)
+        os.replace(temporary, TURN_PARTS / f"{key}.json")
+    except (OSError, TypeError, ValueError):
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+    LEFT["out"] = True
+    try:
+        for old in TURN_PARTS.glob("*.json"):
+            if time.time() - old.stat().st_mtime > 600:
+                old.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return True
 
 
 def _since_last_turn(hook_event, data: dict, chat_id, thread_id, skip_msg_id):
@@ -1619,8 +1701,9 @@ def _since_last_turn(hook_event, data: dict, chat_id, thread_id, skip_msg_id):
             return None, nothing
         state = _SEEN_DIR / f"seen-{session}.json"
         if hook_event == "SessionStart":
+            # Every chat comes again after a compaction: with its next turn, or now, the one the compaction came in -
+            # whose view is recorded, so its next turn brings what is new and not the same twice (Codex, 08.12.2026).
             state.unlink(missing_ok=True)
-            return None, nothing
         if not chat_id or not skip_msg_id:
             return None, nothing
         try:
@@ -1663,6 +1746,7 @@ def main() -> None:
         data = json.loads(sys.stdin.read() or "{}")
     except Exception:
         data = {}
+    EVENT.update(data=data)
     hook_event = data.get("hook_event_name")
     if sys.argv[1:] == ["--instructions-read"]:
         # The registration for the starts of INSTRUCTIONS_READ: the note alone, nothing is said to the session.
@@ -1680,6 +1764,7 @@ def main() -> None:
             and not is_non_telegram_channel_envelope(prompt)
         ):
             if not claim_telegram_delivery(prompt, data):
+                leave_turn_parts(data, {})
                 print(json.dumps({
                     "decision": "block",
                     "reason": _TELEGRAM_BLOCK_REASON,
@@ -1736,6 +1821,22 @@ def main() -> None:
             except ValueError:
                 pass
 
+    owner = _owner_chat_id()
+    shown = chat_id  # the chat whose messages - its block and its recall - this context carries
+    if hook_event == "SessionStart":
+        # A compaction brings a chat only when the ledger shows it came in the turn of that chat's message, still
+        # unanswered: one between turns (the receiver's idle /compact) is followed by anybody's turn, and each chat's
+        # own next turn brings it (Codex, 08.12.2026: the owner's chat, or another person's, in a group's turn).
+        proof = compaction_turn(data.get("session_id"), chat_id, skip_msg_id) if chat_id else False
+        if proof is False:
+            shown = None  # the check line stays: it is the kit's, not the chat's
+        verified = bool(proof)
+    else:
+        # The parts follow a chat the Telegram message that opens the turn names, not one a service prompt quotes.
+        verified = bool(chat_id) and verified_turn_chat(prompt)[0] == chat_id
+    delivered = verified
+    owner_view = verified and chat_id == owner and not thread_id
+
     if chat_id:
         # The dispatch line only on a turn that opens with a channel message: a compaction's restart of the chat or a
         # service prompt that merely quotes a channel envelope (a background task's return) gets the check alone.
@@ -1751,31 +1852,46 @@ def main() -> None:
                 pass
         # memory-search's chat-only filter is not a forum-topic boundary, and a forum's General has no topic id.
         recalled = (recalled_chat(chat_id, data.get("prompt") or "", skip_msg_id)
-                    if thread_id is None and not has_topics(chat_id) else "")
+                    if shown and thread_id is None and not has_topics(chat_id) else "")
 
-    since, remember = _since_last_turn(hook_event, data, chat_id, thread_id, skip_msg_id)
+    since, remember = _since_last_turn(hook_event, data, shown, thread_id, skip_msg_id)
+
+    seen_now = []
 
     def chat(cap: int) -> str:
-        if not chat_id:
+        if not shown:
             return ""
         mark = {}
-        block = recent_chat(chat_id, skip_msg_id, thread_id, cap, since, mark)
-        remember(mark)
+        block = recent_chat(shown, skip_msg_id, thread_id, cap, since, mark, delivered, owner_view)
+        # A chat's first view after a start or a compaction is recorded on its own proven turn alone: a service prompt
+        # that quotes it does not take the owner's view of his own first turn (Codex, 08.12.2026).
+        if verified or since:
+            seen_now.append(mark)
         return block
 
+    context = bounded_context(parts, recalled, chat)
+    if hook_event in ("UserPromptSubmit", "SessionStart"):
+        leave_turn_parts(data, {})  # nothing was left over, or it is out already: the parts wait no longer
     print(json.dumps({
         "continue": True,
         "hookSpecificOutput": {
             "hookEventName": output_event,
-            "additionalContext": bounded_context(parts, recalled, chat),
+            "additionalContext": context,
         },
     }))
+    sys.stdout.flush()
+    for mark in seen_now:
+        remember(mark)  # once the context is out: a run stopped before it leaves the messages for the next turn
     if notice:
         sys.stdout.flush()  # what the model is told is out before the parts are told where it goes
         record_routes(data.get("session_id"), data.get("prompt_id"), prompt, completed_tasks)  # and the program ends
 
 
+EVENT: dict = {}
 try:
     main()
 except Exception:
+    # A failed run still leaves its event a set when it can, so the parts do not wait for it.
+    if isinstance(EVENT.get("data"), dict) and EVENT["data"].get("hook_event_name") in ("UserPromptSubmit", "SessionStart"):
+        leave_turn_parts(EVENT["data"], {})
     print(json.dumps({"continue": True}))

@@ -206,20 +206,23 @@ def write_file(owner: str, company: bool) -> str:
              f"exact links, files, e-mails and phones of the last {ANCHOR_HOURS} hours are in {path} ({len(text)} "
              "characters; when one Read does not take a file whole, read it in parts with offset and limit)")
     search = f"is not to be guessed - search: ~/bin/memory-search --chat-id \"{owner}\" \"words\"."
+    # Told to read the file before its first reply to the owner after a compaction, the session did so after 9 of 65
+    # (Arti, 08.12.2026): his first turn after a start or a compaction brings the messages in (tg-context-inject).
+    handed = (". After a session start or a compaction they come into your context with his first turn, every message "
+              "whole: the newest in its recent-chat-context block, the rest in the parts headed «The messages of chat … "
+              "that did not fit» (what those could not take, they name)")
     if company:
         others.unlink(missing_ok=True)  # a copy made before the agent was switched to company mode
-        return (first + ". A summary made at compaction loses details: read the file before your first reply to the "
-                "owner after a session start or a compaction (in a turn opened by anybody else it stays closed). A "
-                "detail that is in neither the summary nor the file " + search)
+        return first + handed + ". A detail that is in neither the summary nor the file " + search
     other_text = "\n".join([
         f"# Your other chats: the last {OTHER_PER_CHAT} messages of each chat alive in the last {OTHER_DAYS} days, the "
         f"newest chat first (a copy made {time.strftime('%d.%m %H:%M')} for reading; not a memory file, do not edit)",
         "Each line names the person; YOU is what you wrote there.", "", *(other_chats(owner) or ["- none"])]) + "\n"
     save(others, other_text)
-    return (first + f"; the last {OTHER_PER_CHAT} messages of every other chat alive this week are in {others} "
-            f"({len(other_text)} characters). A summary made at compaction loses details: read both files before your "
-            "first reply to the owner after a session start or a compaction (in a turn opened by anybody else they "
-            "stay closed). A detail that is in neither the summary nor the files " + search)
+    return (first + handed + f". The last {OTHER_PER_CHAT} messages of every other chat alive this week are in "
+            f"{others} ({len(other_text)} characters): in a turn of the owner, read that file before you answer about "
+            "what was said in another chat (in a turn opened by anybody else it stays closed). A detail that is in "
+            "neither the summary nor the files " + search)
 
 
 def own_helpers() -> list[Path] | None:

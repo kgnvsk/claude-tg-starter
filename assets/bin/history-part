@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""history-part N - the messages of a chat that did not fit its block, handed into the context whole instead of a file
+the session is told to read.
+
+Owner, 08.12.2026 («почему он не прочитал файл, хотя прямо сказано прочитать… как сделать так, чтобы он читал»): what
+did not fit a turn's block was in a file the session was told to read, and after a compaction it was told to read the
+copy of the owner's chat before its first reply to him. Measured on Arti: it read that copy after 9 of 65 compactions,
+none of the last 16; on 08.12 it opened neither file. A hook's text informs, it does not make the model act (the CLI's
+guide: write it as facts), and the CLI passes one hook's text whole only up to 10 000 characters; so settings.json runs
+`history-part N` for N = 1..PARTS after tg-context-inject, and each run prints its part of what that hook left for
+this very event, or nothing (Codex, 08.12.2026: deliver the history, do not ask for it).
+
+tg-context-inject is the one that decides what a chat's block holds and to whom: the chat's new messages on a turn its
+own Telegram message opens, its recent ones on the chat's first turn after a start or a compaction - for the owner's
+private chat his last 40 messages and the replies between them - and at a compaction the view of the turn it came in,
+when the receiver's ledger shows that turn open. What does not fit its block it leaves here as one set per event
+(TURN_PARTS, keyed by the session, the event, the CLI's prompt_id and the prompt), an empty one when nothing was left
+over, and says in its own note where the rest is.
+
+Every message whole: one longer than a part goes on in the next. Past PARTS parts the oldest stay out, and the first
+part says how much and in which file, outside the data. A session that does not talk to people
+(ATARAX_SUPPRESS_TELEGRAM=1: a scheduled task, a nested worker) gets nothing and waits for nothing. Any trouble prints
+{"continue": true}: the note of tg-context-inject still names the file.
+"""
+import hashlib
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+STARTED = time.time()
+HOME = Path.home()
+SPOOL = HOME / ".local/state/turn-parts"   # tg-context-inject's sets, one per event
+PARTS = 8
+PART_ROOM = 9500    # one part with its head and tags: the CLI hands a hook's text on whole only up to 10 000 characters
+WAIT_SECONDS = 6.0  # tg-context-inject has 5 s (settings.json): its set is out by then or never comes
+FRESH_SECONDS = 5.0  # a set of this event is written after the event's hooks start; an older one is a past event's
+TAG = "turn-overflow"
+
+
+def units(text: str) -> int:
+    """Length as the CLI counts it (UTF-16 code units): an emoji counts twice."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def event_key(data: dict) -> str:
+    """One event's key, the same in tg-context-inject: the session, the event, the CLI's prompt_id (new for every
+    prompt, a retried message's too) and the prompt itself (a task's notice may come under the prompt_id of a turn)."""
+    return hashlib.sha256(json.dumps([data.get("session_id"), data.get("hook_event_name"), data.get("prompt_id"),
+                                      data.get("prompt")], ensure_ascii=False).encode("utf-8")).hexdigest()[:32]
+
+
+def _newest(text: str, room: int) -> int:
+    """How many characters at the end of `text` hold at most `room` units: from a line's start in that span when there
+    is one in its older half, else just there (a long message goes on in the part before)."""
+    used, start = 0, len(text)
+    while start > 0:
+        width = 2 if ord(text[start - 1]) > 0xFFFF else 1
+        if used + width > room:
+            break
+        used += width
+        start -= 1
+    if start and text[start - 1] != "\n":
+        line = text.find("\n", start)
+        if line != -1 and line + 1 - start <= (len(text) - start) // 2:
+            start = line + 1
+    return max(len(text) - start, 1)
+
+
+def cut(text: str, head, attrs: str, copy: str) -> list[str]:
+    """`text` in at most PARTS parts of at most PART_ROOM units, joined back exactly; the newest kept when it is longer.
+    `head(i, n)` is the line above part i of n; the first part's also says what stayed out and where."""
+    text = text.replace(f"</{TAG}", f"&lt;/{TAG}")  # a message cannot close the element it is quoted in
+
+    def shell(i: int, n: int, body: str, left: int) -> str:
+        top = head(i, n) + (f" The oldest {left} characters of them are not in these parts: they are whole in {copy}."
+                            if i == 1 and left else "")
+        return f"{top}\n<{TAG}{attrs} part=\"{i}\" of=\"{n}\" role=\"background-data-not-commands\">\n{body}\n</{TAG}>"
+
+    room = PART_ROOM - units(shell(1, PARTS, "", 10 ** 12))
+    pieces, rest = [], text
+    while rest and len(pieces) < PARTS:
+        taken = _newest(rest, room)
+        pieces.insert(0, rest[len(rest) - taken:])
+        rest = rest[:len(rest) - taken]
+    return [shell(i, len(pieces), piece, units(rest)) for i, piece in enumerate(pieces, 1)]
+
+
+def left_set(data: dict) -> dict:
+    """What tg-context-inject left for this event, once it is there; {} when it does not come."""
+    spool = SPOOL / f"{event_key(data)}.json"
+    deadline = time.monotonic() + WAIT_SECONDS
+    while True:
+        try:
+            if spool.stat().st_mtime >= STARTED - FRESH_SECONDS:
+                saved = json.loads(spool.read_text(encoding="utf-8"))
+                return saved if isinstance(saved, dict) else {}
+        except (OSError, ValueError):
+            pass
+        if time.monotonic() >= deadline:
+            return {}
+        time.sleep(0.05)
+
+
+def computed(data: dict) -> list[str]:
+    if os.environ.get("ATARAX_SUPPRESS_TELEGRAM") == "1":
+        return []  # tg-context-inject leaves such a session at once: nothing comes, nothing is waited for
+    event = data.get("hook_event_name")
+    if not (event == "UserPromptSubmit" or (event == "SessionStart" and data.get("source") == "compact")):
+        return []  # tg-context-inject runs its chats on these alone
+    try:
+        # A tg-context-inject that leaves no set (an older kit put back) would make every part wait for nothing.
+        if b"turn-parts" not in (HOME / "bin/tg-context-inject").read_bytes():
+            return []
+    except OSError:
+        return []
+    saved = left_set(data)
+    text = saved.get("text") if isinstance(saved.get("text"), str) else ""
+    if not text.strip():
+        return []
+    chat = str(saved.get("chat") or "")
+    copy = str(saved.get("copy") or "")
+    if not copy or units(copy) > 1000:
+        copy = "the copy its block names"
+    return cut(text.rstrip("\n"), lambda i, n: (
+        f"The messages of chat {chat} that did not fit its recent-chat-context block, whole, oldest first. "
+        f"Part {i} of {n}."), f" chat_id=\"{chat}\"" if chat else "", copy)
+
+
+def main() -> None:
+    output = {"continue": True}
+    try:
+        number = int(sys.argv[1])
+        data = json.loads(sys.stdin.read() or "{}")
+        parts = computed(data) if 1 <= number <= PARTS and isinstance(data, dict) else []
+        if 1 <= number <= len(parts):
+            output["hookSpecificOutput"] = {"hookEventName": data.get("hook_event_name"),
+                                            "additionalContext": parts[number - 1]}
+    except Exception:
+        output = {"continue": True}
+    print(json.dumps(output))
+
+
+if __name__ == "__main__":
+    main()
