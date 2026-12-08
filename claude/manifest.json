@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "16156702ab2ab6bca3356c4a4b48f7fb3852b923",
+  "sourceRevision": "d7a33536b7d1a5201d55e0810b354901762cf3bb",
   "sourceDirty": false,
   "features": [
     "browser"
