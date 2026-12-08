@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-08.eaaf4d6878b1`
+- Реліз: `2026-12-08.003afa9c790a`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `eaaf4d6878b127ac359588038be5cecebde4640c`
+- Ревізія вихідного комплекту: `003afa9c790a75e3e769c2351249dae670ff4e4b`
 - Дата релізу: `2026-12-08`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,10 +19,12 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Third review round: no recall in a forum's General, the copies' clean-up file by file
-    Second review round: the search only for a private chat, copies expire on any turn, a failed copy keeps the record
-    Review round: topics never sent to the chat-wide search, copies named by content, limits on the final text
-    Recent chat after a compaction keeps the agent's replies; what a turn cannot carry is named
+    No-cut test: the pause is patched where any digest finds it, so the old digests fail it, not error
+    No-cut, Codex review: a long notice in several tg-send calls; digest parts find their recipient again
+    No-cut, the rest: the secretary's playbook and reason, and every inbox digest
+    inbox-secretary: nothing the owner reads or a person gets is cut
+    No-cut review: a chat's first turn copies what it read and could not show; a batch made before company mode is made again
+    No message is cut: the post-compaction copies, the memory review, the copy of what a turn cannot carry, a standing order's notice
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

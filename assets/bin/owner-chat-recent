@@ -4,8 +4,8 @@
 Memory v2 (owner, 14.11.2026). After a compaction the model must get the owner's last 40 messages back, whole; a
 hook's context holds 10 000 characters, which was 7 of them (Arti, 13.11.2026). So:
 
-  file          writes STATE/recent-chat.md - the owner's last 40 messages whole, the agent's replies between them
-                (long ones by their beginning) and the exact links, files, e-mails and phones of the last 48 hours;
+  file          writes STATE/recent-chat.md - the owner's last 40 messages and the agent's replies between them, every
+                one whole, and the exact links, files, e-mails and phones of the last 48 hours;
                 writes STATE/recent-other-chats.md - the last 10 messages of every other chat alive in the last week
                 (owner, 14.11.2026: an employee in a group must not lose the thread either); and prints one line
                 that tells the model to read both. wiki-hot-inject puts that line into the session at its start and
@@ -26,7 +26,9 @@ The review also keeps the agent's own helpers by kind of work (owner, 20.11.2026
 facts about them - the helpers it has, what is wrong in their files, which helper its long work went to - and every
 check keeps a copy of a helper that has changed, so nothing written into one is lost for good.
 
-No judgement here: messages in order, as they are.
+No judgement here: messages in order, as they are, and every one whole: no message is cut anywhere and no copy has
+a size limit (owner, 08.12.2026: «Мы боремся с тем, чтобы ничего не обрезалось и все было чётко»); a copy longer
+than one Read takes is read in parts.
 """
 import collections
 import json
@@ -44,14 +46,10 @@ CONFIG = Path(os.environ.get("TELEGRAM_STATE_DIR")
               or Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude") / "channels" / "telegram")
 STATE = Path(os.environ.get("MEMORY_V2_STATE") or HOME / ".local/state/memory-v2")
 OWNER_MESSAGES = 40
-FILE_CAP = 50_000          # characters: one Read call takes the whole file (its limit is counted in tokens)
-REPLY_WHOLE = 600          # in another chat a longer reply of the agent is shown by its beginning
-REPLY_HEAD = 240
 ANCHOR_HOURS = 48
 ANCHOR_MAX = 80
 OTHER_DAYS = 7             # another chat counts as alive this long after its last message
 OTHER_PER_CHAT = 10
-OTHER_CAP = 50_000         # characters for the other chats together: one Read call
 REVIEW_MIN_OWNER = 10      # owner messages that make a review due
 REVIEW_MIN_OTHERS = 20     # ... or this many messages of the agent's own in other chats
 REVIEW_STALE_HOURS = 6     # ... or one message that has waited this long
@@ -128,9 +126,9 @@ def private(row, owner: str) -> bool:
     return str(row["chat_id"]) == owner and row["thread_id"] is None
 
 
-def line(row, whole: int, head: int, owner: str, place: bool = True) -> str:
-    """One message. In the owner's private chat his words are whole; elsewhere the line names the person, and the
-    chat too unless the caller has already named it (`place`)."""
+def line(row, owner: str, place: bool = True) -> str:
+    """One message, whole. In the owner's private chat OWNER marks his words; elsewhere the line names the person, and
+    the chat too unless the caller has already named it (`place`)."""
     text = SECRET.sub("[secret removed]", " ".join((row["text"] or "").split()))
     ident = f"#{row['message_id']}" if row["message_id"] else "no id"
     where = "" if private(row, owner) or not place else (
@@ -139,29 +137,21 @@ def line(row, whole: int, head: int, owner: str, place: bool = True) -> str:
         return f"[{stamp(row)}] OWNER ({ident}): {text or '[no text: a file, a photo or a voice note]'}"
     who = ((row["username"] or "a person") if row["direction"] == "in"
            else "A SCHEDULED TASK OF YOURS" if row["send_origin"] == "shell" else "YOU") + where
-    if len(text) <= whole:
-        return f"[{stamp(row)}] {who} ({ident}): {text}"
-    return f"[{stamp(row)}] {who} ({ident}, {len(text)} characters, its beginning): {text[:head]} …"
+    return f"[{stamp(row)}] {who} ({ident}): {text}"
 
 
-def anchors(rows: list, room: int = 0) -> list[str]:
-    """Exact identifiers of the last ANCHOR_HOURS, newest first: a summary paraphrases, these may not be paraphrased.
-    With `room`, no more characters than that: a list of long links must not push the owner's words out (Codex,
-    08.12.2026: 75 links of ~720 characters left no OWNER line at all)."""
+def anchors(rows: list) -> list[str]:
+    """Exact identifiers of the last ANCHOR_HOURS, newest first: a summary paraphrases, these may not be paraphrased."""
     since = (time.time() - ANCHOR_HOURS * 3600) * 1000
-    seen, found, size = set(), [], 0
+    seen, found = set(), []
     for row in reversed(rows):
         if millis(row["ts"]) < since:
             break
         for item in ANCHOR.findall(row["text"] or ""):
             item = item.rstrip(".,;:!?)»")
             if item not in seen and not SECRET.search(item) and len(found) < ANCHOR_MAX:
-                entry = f"- {item}  ({'OWNER' if row['direction'] == 'in' else 'YOU'}, {stamp(row)})"
-                if room and size + len(entry) + 1 > room:
-                    continue  # a long one gives way; a shorter one after it may still fit
                 seen.add(item)
-                found.append(entry)
-                size += len(entry) + 1
+                found.append(f"- {item}  ({'OWNER' if row['direction'] == 'in' else 'YOU'}, {stamp(row)})")
     return found
 
 
@@ -180,18 +170,10 @@ def other_chats(owner: str) -> list[str]:
     chats: dict = {}
     for row in messages(f"{TIME} > ? AND NOT ({OWNER_CHAT})", (since, owner), f"{TIME}, id"):
         chats.setdefault((row["chat_id"], row["thread_id"]), []).append(row)
-    out, size, left = [], 0, 0
+    out = []
     for (chat, thread), items in sorted(chats.items(), key=lambda pair: -millis(pair[1][-1]["ts"])):
-        block = [f"### chat {chat}" + (f", topic {thread}" if thread is not None else "")]
-        block += [line(row, REPLY_WHOLE, REPLY_HEAD, owner, place=False) for row in items[-OTHER_PER_CHAT:]]
-        cost = sum(len(item) + 1 for item in block)
-        if size + cost > OTHER_CAP:
-            left += 1
-            continue
-        out += block
-        size += cost
-    if left:
-        out.append(f"({left} more chats are not copied here: this part has a limit)")
+        out.append(f"### chat {chat}" + (f", topic {thread}" if thread is not None else ""))
+        out += [line(row, owner, place=False) for row in items[-OTHER_PER_CHAT:]]
     return out
 
 
@@ -205,43 +187,24 @@ def write_file(owner: str, company: bool) -> str:
     incoming = [index for index, row in enumerate(rows) if row["direction"] == "in"]
     if not incoming:
         return ""
-    kept = rows[incoming[-OWNER_MESSAGES:][0]:]
-    # The agent's replies here come whole: the list or the state of a matter it gave is what a summary loses (Arti,
-    # 08.12.2026: 27 % of them were over 600 characters and came as their first 240). Over the cap the oldest long
-    # replies shrink to their beginning first; only then do the oldest lines leave.
-    lines = [line(row, FILE_CAP, REPLY_HEAD, owner) for row in kept]
-    short = [line(row, REPLY_WHOLE, REPLY_HEAD, owner) for row in kept]
+    # Every message whole: the list or the state of a matter the agent gave is what a summary loses (Arti, 08.12.2026:
+    # 27 % of its replies were over 600 characters and came as their first 240).
+    lines = [line(row, owner) for row in rows[incoming[-OWNER_MESSAGES:][0]:]]
     tail = ["", f"## Exact links, files, e-mails and phones from this chat, last {ANCHOR_HOURS} hours (newest first)",
-            *(anchors(rows, FILE_CAP // 5) or ["- none"]), "", "## What is not here",
+            *(anchors(rows) or ["- none"]), "", "## What is not here",
             "Do not guess a detail that is in neither your summary nor this file. Search the whole archive of this chat "
             f"and your notes: ~/bin/memory-search --chat-id \"{owner}\" \"words\" - then open the full source it names."]
-    dropped = 0
-
-    def head() -> list[str]:
-        count = sum(1 for item in lines if "] OWNER (" in item)
-        return [f"# The owner's private chat: the last {count} owner messages, whole (a copy made "
-                f"{time.strftime('%d.%m %H:%M')} for reading; not a memory file, do not edit)",
-                "Oldest first. OWNER is the owner's own words. YOU is what you answered, whole (only when the copy "
-                "is full are the oldest long answers shown by their beginning)."
-                + (f" {dropped} older messages are not copied here." if dropped else ""), ""]
-
-    def size() -> int:
-        return sum(len(item) + 1 for item in (*head(), *lines, *tail))
-
-    for index in range(len(lines)):
-        if size() <= FILE_CAP:
-            break
-        lines[index] = short[index]
-    while lines and size() > FILE_CAP:
-        lines.pop(0)
-        dropped += 1
-    text = "\n".join([*head(), *lines, *tail]) + "\n"
+    count = len(incoming[-OWNER_MESSAGES:])
+    head = [f"# The owner's private chat: the last {count} owner messages and your replies, every message whole (a "
+            f"copy made {time.strftime('%d.%m %H:%M')} for reading; not a memory file, do not edit)",
+            "Oldest first. OWNER is the owner's own words. YOU is what you answered.", ""]
+    text = "\n".join([*head, *lines, *tail]) + "\n"
     path = STATE / "recent-chat.md"
     save(path, text)
-    count = sum(1 for item in lines if "] OWNER (" in item)
     others = STATE / "recent-other-chats.md"
-    first = (f"The owner's last {count} messages of your private chat, whole, with your replies and the exact links, "
-             f"files, e-mails and phones of the last {ANCHOR_HOURS} hours are in {path} ({len(text)} characters)")
+    first = (f"The owner's last {count} messages of your private chat with your replies, every message whole, and the "
+             f"exact links, files, e-mails and phones of the last {ANCHOR_HOURS} hours are in {path} ({len(text)} "
+             "characters; when one Read does not take a file whole, read it in parts with offset and limit)")
     search = f"is not to be guessed - search: ~/bin/memory-search --chat-id \"{owner}\" \"words\"."
     if company:
         others.unlink(missing_ok=True)  # a copy made before the agent was switched to company mode
@@ -505,7 +468,7 @@ def review_batch(owner: str, company: bool, cursor) -> tuple | None:
         return None  # nothing printed: the model is not started
     lines, size, upto, taken = [], 0, last, None
     for row in kept:
-        item = line(row, 2500, 800, owner)
+        item = line(row, owner)
         if lines and size + len(item) + 1 > REVIEW_CAP:
             upto = taken  # the rest stays past the cursor: it is the next batch
             break
@@ -536,15 +499,21 @@ def review_check(owner: str, company: bool) -> None:
         # written. It goes out again: given twice it is reviewed twice, given never it is lost.
         try:
             head, _, text = prepared.read_text(encoding="utf-8").partition("\n")
-            upto, more = (int(item) for item in head.split())
+            upto, more, *made = (int(item) for item in head.split())
             batch = (upto, bool(more), text)
+            if company and made[:1] != [1]:
+                # Made when every chat was the owner's session's: in company mode only his chat may reach it. Made
+                # again from where it began (an earlier form that did not say: from the cursor). Codex, 08.12.2026.
+                batch = None
+                cursor = made[1] if len(made) > 1 and made[1] >= 0 else cursor
+                prepared.unlink()
         except ValueError:
             prepared.unlink()
     if batch is None:
         batch = review_batch(owner, company, cursor)
         if batch is None:
             return
-        save(prepared, f"{batch[0]} {int(batch[1])}\n{batch[2]}")
+        save(prepared, f"{batch[0]} {int(batch[1])} {int(company)} {-1 if cursor is None else cursor}\n{batch[2]}")
     upto, more, text = batch
     # The cursor moves before the batch goes out: a cursor that cannot be saved must not start the model again and
     # again with the same batch. The batch itself waits in `prepared` until it has gone out whole.
