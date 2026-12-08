@@ -48,7 +48,7 @@ kit, home = product(sys.argv[1]), product(sys.argv[2])
 raise SystemExit(0 if kit is not None and kit == home else 1)
 PY
     then
-      echo "Спільний комплект у $KIT належить іншому продукту; власний комплект цього агента ставить Novsky."
+      echo "Спільний комплект у $KIT належить іншому продукту; власний комплект цього агента ставить розробник."
       exit 1
     fi
   fi

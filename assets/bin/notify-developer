@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Повідомити розробника про те, що агент не може полагодити сам.
+
+notify-developer "що не працює" [--tried "що вже зроблено"] [--key КЛЮЧ]
+"""
+
+# Owner, 08.12.2026: «если уже и не может сам, и там только это может сделать разработчик, то тогда он должен
+# отправлять типа просто уведомление разработчику. Но там нигде не должен упоминать Новский». The agent's own bot
+# writes to the developer the installation recorded as this agent's administrator (administrator.chatId: the install
+# greets him from this bot, so the bot may write to him), never to the owner himself and never to anyone else: a run
+# whose own sends are held back reaches only that verified developer (Codex, 08.12.2026). The same trouble (its key:
+# --key as given, else the text with its digits folded) goes once in six hours, at most twelve notices a day, a send
+# whose fate is unknown counted as made. The journal (~/.claude/developer-notices.jsonl, mode 600) keeps only the
+# time, the key and the outcome, never the words. Exit 0: told now or already; 3: nobody to tell; 4: the day's notices
+# are spent; 5: not delivered or not confirmed.
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+try:
+    from ukargparse import ArgumentParser
+except ModuleNotFoundError:
+    from assets.bin.ukargparse import ArgumentParser
+
+
+HOME = Path.home()
+INSTALLATION = HOME / ".novsky-installation-people.json"
+PROFILE = HOME / ".agent-profile.env"
+JOURNAL = HOME / ".claude" / "developer-notices.jsonl"
+LOCK = HOME / ".claude" / "developer-notices.lock"
+SAME_TROUBLE = 6 * 3600
+DAY_CAP = 12  # shortcut: one cap for every notice of a day; a cap per key when one trouble alone would fill it
+LONGEST = 3500  # what and tried together, so the notice goes as one Telegram message
+SEND_SECONDS = 30  # tg-send waits 15 s for Telegram's answer to its one part
+FUTURE_SLACK = 300  # a record dated later than this is a clock that went back, not a recent notice
+VALID_ID = re.compile(r"[1-9][0-9]{0,19}")
+# The notice goes to the developer, not to anyone this run serves: a scheduled or nested session's silence, a quiet
+# task's own delivery and a request's binding are not this message's (tg-send refuses --no-watchdog-credit with one).
+NOT_THIS_SEND = ("ATARAX_SUPPRESS_TELEGRAM", "ATARAX_TASK_QUIET", "TG_DELIVERY_ID", "TG_DELIVERY_TASK_ID",
+                 "TG_DELIVERY_PHASE")
+
+
+def profile_value(name: str) -> str:
+    try:
+        if PROFILE.stat().st_size > 65_536:
+            return ""
+        lines = PROFILE.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return ""
+    for line in lines:
+        key, separator, raw = line.partition("=")
+        if separator and key == name:
+            try:
+                values = shlex.split(raw, comments=True)
+            except ValueError:
+                return ""
+            return values[0] if len(values) == 1 else ""
+    return ""
+
+
+def developer() -> tuple[str | None, str]:
+    """The developer's chat, or None and why there is nobody to tell."""
+    try:
+        if INSTALLATION.stat().st_size > 1 << 20:
+            return None, "no-developer"
+        chat = str(json.loads(INSTALLATION.read_text(encoding="utf-8"))["administrator"]["chatId"])
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError):
+        return None, "no-developer"
+    if not VALID_ID.fullmatch(chat):
+        return None, "no-developer"
+    if chat == profile_value("OWNER_CHAT_ID"):
+        return None, "owner-is-developer"
+    return chat, ""
+
+
+def journal(now: float) -> list[dict]:
+    try:
+        lines = JOURNAL.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    entries = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        at = entry.get("at") if isinstance(entry, dict) else None
+        if isinstance(at, (int, float)) and not isinstance(at, bool) and at <= now + FUTURE_SLACK:
+            entries.append(entry)
+    return entries
+
+
+def remember(entry: dict) -> None:
+    JOURNAL.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(JOURNAL, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(descriptor, "a", encoding="utf-8") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        stream.write(json.dumps(entry) + "\n")
+
+
+def send(chat: str, text: str) -> str:
+    """delivered, uncertain (Telegram may have taken it), refused-start (he never opened the bot's chat) or refused."""
+    environment = {name: value for name, value in os.environ.items() if name not in NOT_THIS_SEND}
+    try:
+        done = subprocess.run([str(HOME / "bin" / "tg-send"), "--no-watchdog-credit", chat, text], env=environment,
+                              capture_output=True, text=True, timeout=SEND_SECONDS)
+    except subprocess.TimeoutExpired:
+        return "uncertain"
+    except OSError:
+        return "refused"
+    said = f"{done.stdout} {done.stderr}"
+    if done.returncode == 0 and done.stdout.strip().endswith("ok: True"):
+        return "delivered"
+    if "delivery_unknown" in said:
+        return "uncertain"
+    if re.search(r"\b403\b|bot can't initiate|chat not found|bot was blocked", said):
+        return "refused-start"
+    return "refused"
+
+
+def main() -> int:
+    parser = ArgumentParser(prog="notify-developer", description=__doc__.splitlines()[0])
+    parser.add_argument("what", help="що не працює й чому полагодити може лише розробник")
+    parser.add_argument("--tried", default="", help="що вже зроблено")
+    parser.add_argument("--key", default="", help="одна й та сама проблема — один ключ (типово — сам текст)")
+    args = parser.parse_args()
+    what, tried = args.what.strip(), args.tried.strip()
+    if not what:
+        print("Напиши, що саме не працює.")
+        return 2
+    if len(what) + len(tried) > LONGEST:
+        print(f"Опиши коротше: разом не більше {LONGEST} знаків.")
+        return 2
+    if os.geteuid() == 0:
+        print("Запускай від імені агента, не від root.")
+        return 2
+    chat, nobody = developer()
+    if chat is None:
+        if nobody == "owner-is-developer":
+            print("Розробник цього агента — сам власник, тож скажи йому прямо, що не працює і що вже зроблено.")
+        else:
+            print("Розробника не записано під час встановлення, тож повідомити його нема як. "
+                  "Скажи власникові прямо, що не працює і що вже зроблено.")
+        return 3
+    trouble = args.key or re.sub(r"\d+", "#", " ".join(what.lower().split()))
+    key = hashlib.sha256(f"{chat}\0{trouble}".encode("utf-8")).hexdigest()[:16]
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with LOCK.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        now = time.time()
+        made = [entry for entry in journal(now) if entry.get("delivered") in (True, "uncertain")]
+        same = [entry for entry in made if entry.get("key") == key and now - entry["at"] < SAME_TROUBLE]
+        if same:
+            at = time.strftime("%H:%M", time.gmtime(same[-1]["at"]))
+            if same[-1]["delivered"] is True:
+                print(f"Розробника вже повідомлено про це о {at} UTC, повторно не надсилаю.")
+                return 0
+            print(f"О {at} UTC повідомлення про це розробникові пішло, але доставку не підтверджено; повторно не "
+                  "надсилаю. Скажи власникові прямо, що не працює і що вже зроблено.")
+            return 5
+        if sum(1 for entry in made if now - entry["at"] < 86_400) >= DAY_CAP:
+            remember({"at": int(now), "key": key, "delivered": False, "why": "day-cap"})
+            print(f"За добу розробника вже повідомлено {DAY_CAP} разів, більше не надсилаю. "
+                  "Скажи власникові прямо, що не працює і що вже зроблено.")
+            return 4
+        outcome = send(chat, "🔧 Потрібен розробник\n\n" + what + (f"\n\nЩо вже зроблено: {tried}" if tried else ""))
+        delivered = True if outcome == "delivered" else "uncertain" if outcome == "uncertain" else False
+        remember({"at": int(now), "key": key, "delivered": delivered, "why": "" if delivered is True else outcome})
+        if delivered is True:
+            print("Розробника повідомлено.")
+            return 0
+        reason = {"uncertain": "Не вдалося підтвердити, що повідомлення дійшло до розробника",
+                  "refused-start": "Розробник ще не відкривав чат із цим ботом, тож розробника не повідомлено"
+                  }.get(outcome, "Telegram не прийняв повідомлення, тож розробника не повідомлено")
+        print(reason + ". Скажи власникові прямо, що не працює і що вже зроблено.")
+        return 5
+
+
+if __name__ == "__main__":
+    sys.exit(main())

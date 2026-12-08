@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-08.474a492eeb1c`
+- Реліз: `2026-12-08.c24668f08bff`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `474a492eeb1c62ba23820726e4b3acf8198da703`
+- Ревізія вихідного комплекту: `c24668f08bff2c6cfd786a2ee31c7ae75cfcdace`
 - Дата релізу: `2026-12-08`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,10 +19,9 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    tests: the no-Go subtest's script on one line
-    wa-bridge: a dropped socket is offline; review fixes (Codex, 08.12)
-    personal-inbox: the agent updates its WhatsApp bridge itself
-    wa-bridge: read the current WhatsApp Web version (405 «Client outdated»)
+    managed-runtime.json: notify-developer in its sorted place, as the generator writes it
+    Developer notices: only the recorded developer, no private words, bounded waits; review fixes
+    Agents never name the installer program, fix what they can and tell the developer the rest
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

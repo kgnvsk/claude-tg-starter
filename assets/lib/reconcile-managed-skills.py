@@ -70,7 +70,7 @@ Check the selected kit/module and the installed and disabled skill lists first.
 Do not silently enable a deliberately disabled skill or overwrite owner modifications.
 For a selected, enabled skill that is missing or incomplete, use the normal kit update
 or repair route with the kit's verified package and managed-skill reconciliation.
-Novsky's existing Skills/module controls govern selection; there is no separate
+The kit's own skill and module selection governs what is installed; there is no separate
 HyperFrames setup module. If this kit does not include the requested workflow, report
 that missing capability and use the existing kit/module selection route. Do not fetch
 an upstream replacement, copy files over a managed baseline, or invent a setup command.

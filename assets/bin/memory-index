@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Incremental local FTS5 index for the Novsky Vault and Telegram history."""
+"""Incremental local FTS5 index for the vault and Telegram history."""
 
 from array import array
 from datetime import datetime, timezone

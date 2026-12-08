@@ -1151,6 +1151,9 @@ fi
 # END memory map template
 
 copy_tree_no_clobber "$KIT/assets/vault-skeleton" "$H/obsidian-vault"
+# Two skeleton notes named the installer program to the owner (owner, 08.12.2026): an existing vault gets the current words.
+runuser -u "$AGENT_USER" -- python3 "$KIT/assets/lib/vault-skeleton-wording.py" "$H" >/dev/null \
+  || echo "WARN: старі речення в нотатках сховища не замінено" >&2
 if [ ! -e "$H/.claude/onboarding-state.json" ]; then
   "${AGENT_HOME_WRITE[@]}" copy 600 "$KIT/assets/templates/onboarding-state.json" "$H/.claude/onboarding-state.json"
   # The reminder helper spaces its first nudge from this stamp.

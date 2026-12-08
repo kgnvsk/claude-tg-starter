@@ -43,6 +43,20 @@ def notice(key: str, ukrainian: str, **values) -> str:
         return module.notice_text(key, ukrainian, home=HOME).format(**values)
     except Exception:
         return ukrainian.format(**values)
+def developer_told(text: str, key: str) -> str:
+    """Owner, 08.12.2026: a notice that asks the owner to write to us tells the developer itself (notify-developer) and
+    says so; unchanged when he could not be told."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "agent_notice_locale", Path(__file__).resolve().with_name("agent_notice_locale.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.tell_developer(text, key, home=HOME)
+    except Exception:
+        return text
+
+
 AGENT_ROOT = Path(os.environ.get("AGENT_ROOT", str(HOME)))
 STATE_DIR = Path(os.environ.get("TELEGRAM_STATE_DIR")
                  or (AGENT_ROOT / ".claude/channels/telegram"))
@@ -436,11 +450,15 @@ def main() -> int:
         # Telegram sends can take 20 seconds each including fallback evidence.
         # They must not consume the 180-second cron budget before service
         # recovery, after the commands have already been checkpointed.
+        failed = None  # told to the developer once, whoever of them asked (Codex, 08.12.2026)
         for sender, explicit_restart in active.items():
             if not stop_ok or not start_ok:
-                send(sender, notice("unstick.restart_failed",
-                                    "🛠 Прийнято, але я не зміг перезапуститися. Твої запити збережено; "
-                                    "якщо за кілька хвилин я не відповім — напиши нам."))
+                if failed is None:
+                    failed = developer_told(notice("unstick.restart_failed",
+                                                   "🛠 Прийнято, але я не зміг перезапуститися. Твої запити "
+                                                   "збережено. Напиши нам — це треба подивитися."),
+                                            "unstick.restart_failed")
+                send(sender, failed)
             elif explicit_restart:
                 send(sender, notice("unstick.restarted", "🔄 Прийнято. Службу перезапущено один раз."))
             else:

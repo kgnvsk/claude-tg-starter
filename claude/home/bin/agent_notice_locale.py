@@ -534,9 +534,9 @@ _LATER_NOTICES = {
         "Model{model} z moich ustawień jest niedostępny dla tego konta. Napisz do nas — trzeba zmienić model.",
         "The model{model} in my settings is not available for this account. Write to us — the model has to be changed."),
     "health.refused": (
-        "Claude отклоняет мои запросы, и перезапуск не помогает. Напиши нам — мы посмотрим.",
-        "Claude odrzuca moje zapytania, a restart nie pomaga. Napisz do nas — przyjrzymy się temu.",
-        "Claude is refusing my requests and a restart doesn't help. Write to us — we'll take a look."),
+        "Claude отклоняет мои запросы, и перезапуск не помогает. Напиши нам — это нужно посмотреть руками.",
+        "Claude odrzuca moje zapytania, a restart nie pomaga. Napisz do nas — trzeba to sprawdzić ręcznie.",
+        "Claude is refusing my requests and a restart doesn't help. Write to us — this needs a hands-on look."),
     "health.limit": (
         "Упёрся в лимит аккаунта. Он сам отпустит; напиши /health, чтобы увидеть когда.",
         "Wyczerpałem limit konta. Sam się odnowi; napisz /health, żeby zobaczyć kiedy.",
@@ -619,11 +619,11 @@ _LATER_NOTICES = {
         "me «link WhatsApp»."),
     "health.whatsapp_offline": (
         "WhatsApp на этом сервере без связи уже {minutes} мин: сообщения WhatsApp сейчас не читаются и не "
-        "отправляются. Привязка цела; если за полчаса не заработает — напиши нам.",
+        "отправляются. Привязка цела. Напиши нам — это нужно посмотреть.",
         "WhatsApp na tym serwerze nie ma połączenia od {minutes} min: wiadomości WhatsApp nie są teraz czytane ani "
-        "wysyłane. Powiązanie jest całe; jeśli w ciągu pół godziny nie zadziała — napisz do nas.",
+        "wysyłane. Powiązanie jest całe. Napisz do nas — trzeba to sprawdzić.",
         "WhatsApp on this server has had no connection for {minutes} min: WhatsApp messages are not being read or sent "
-        "right now. The link is intact; if it does not work within half an hour, write to us."),
+        "right now. The link is intact. Write to us — this needs a look."),
     "health.answered_unsettled": (
         "Я ответил на сообщение, но очередь не освободилась уже {minutes} мин, и следующие сообщения ждут. Напиши нам — "
         "нужно проверить доставку (код {code}).",
@@ -663,11 +663,11 @@ _LATER_NOTICES = {
         "I can't answer: {problem} A restart didn't help."),
     "health.vault_sync": (
         "новые изменения заметок не попадают в историю изменений и резервную копию с {since} UTC: автосохранение не "
-        "проходит, потому что {why}.{place} Заметки на сервере на месте. Напиши нам — починим.",
+        "проходит, потому что {why}.{place} Заметки на сервере на месте. Напиши нам — это нужно починить.",
         "nowe zmiany notatek nie trafiają do historii zmian ani do kopii zapasowej od {since} UTC: automatyczny zapis "
-        "nie przechodzi, bo {why}.{place} Notatki na serwerze są na miejscu. Napisz do nas — naprawimy.",
+        "nie przechodzi, bo {why}.{place} Notatki na serwerze są na miejscu. Napisz do nas — trzeba to naprawić.",
         "new note changes have not reached the change history or the backup since {since} UTC: autosave fails because "
-        "{why}.{place} The notes on the server are intact. Write to us — we'll fix it."),
+        "{why}.{place} The notes on the server are intact. Write to us — this needs fixing."),
     "health.vault_secret": (
         "в заметках попалось что-то похожее на ключ доступа",
         "w notatkach trafiło się coś podobnego do klucza dostępu",
@@ -700,11 +700,10 @@ _LATER_NOTICES = {
         "Automatyczne restarty wyłączone na {minutes} min, żeby nic nie przeszkadzało.",
         "Automatic restarts are off for {minutes} min so nothing gets in the way."),
     "unstick.restart_failed": (
-        "🛠 Принято, но я не смог перезапуститься. Твои запросы сохранены; если через несколько минут я не отвечу — "
-        "напиши нам.",
-        "🛠 Przyjęte, ale nie udało mi się zrestartować. Twoje zapytania są zapisane; jeśli za kilka minut nie odpowiem "
-        "— napisz do nas.",
-        "🛠 Got it, but I couldn't restart. Your requests are saved; if I don't answer in a few minutes, write to us."),
+        "🛠 Принято, но я не смог перезапуститься. Твои запросы сохранены. Напиши нам — это нужно посмотреть.",
+        "🛠 Przyjęte, ale nie udało mi się zrestartować. Twoje zapytania są zapisane. Napisz do nas — trzeba to "
+        "sprawdzić.",
+        "🛠 Got it, but I couldn't restart. Your requests are saved. Write to us — this needs a look."),
     "unstick.restarted": (
         "🔄 Принято. Служба перезапущена один раз.", "🔄 Przyjęte. Usługa została zrestartowana raz.",
         "🔄 Got it. The service was restarted once."),
@@ -1051,12 +1050,12 @@ _LATER_NOTICES = {
     "answer.who.unknown": ("не определено", "nie ustalono", "not determined"),
     # Nooman, 13.11.2026: the agent's Claude settings could not be read, and it may run on a key: no link goes out.
     "relogin.settings_unreadable": (
-        "Не удалось прочитать настройки Claude на сервере, поэтому ссылку для входа не отправляю. Напиши нам — мы "
-        "посмотрим.",
+        "Не удалось прочитать настройки Claude на сервере, поэтому ссылку для входа не отправляю. Напиши нам — это "
+        "нужно посмотреть.",
         "Nie udało się odczytać ustawień Claude na serwerze, więc nie wysyłam linku do logowania. Napisz do nas — "
-        "przyjrzymy się temu.",
-        "I could not read the Claude settings on the server, so I'm not sending a sign-in link. Write to us — we'll "
-        "take a look."),
+        "trzeba to sprawdzić.",
+        "I could not read the Claude settings on the server, so I'm not sending a sign-in link. Write to us — this "
+        "needs a look."),
 }
 for _key, (_ru, _pl, _en) in _LATER_NOTICES.items():
     RUSSIAN_NOTICES[_key], POLISH_NOTICES[_key], ENGLISH_NOTICES[_key] = _ru, _pl, _en
@@ -1072,10 +1071,10 @@ _KEY_REFUSED = (
     "Model nie przyjmuje mojego klucza dostępu. Napisz do nas — trzeba sprawdzić albo wymienić klucz.",
     "The model does not accept my access key. Write to us — the key needs to be checked or replaced.")
 _KEY_CLOSED = (
-    "Доступ до моделі за моїм ключем закрито. Напиши нам — ми подивимось.",
-    "Доступ к модели по моему ключу закрыт. Напиши нам — мы посмотрим.",
-    "Dostęp do modelu na moim kluczu jest zamknięty. Napisz do nas — przyjrzymy się temu.",
-    "Model access on my key is closed. Write to us — we'll take a look.")
+    "Доступ до моделі за моїм ключем закрито. Напиши нам — це треба подивитися.",
+    "Доступ к модели по моему ключу закрыт. Напиши нам — это нужно посмотреть.",
+    "Dostęp do modelu na moim kluczu jest zamknięty. Napisz do nas — trzeba to sprawdzić.",
+    "Model access on my key is closed. Write to us — this needs a look.")
 _KEY_CREDITS = (
     "Закінчились кредити на роботу моделі або досягнуто місячного ліміту витрат. Поповни баланс або напиши нам — "
     "щойно кредити з'являться, я запрацюю сам.",
@@ -1332,6 +1331,58 @@ def notice_text(key: str, ukrainian: str, *, home: Path) -> str:
         table = LOCALE_NOTICES.get(locale, {})
         text, words = (table[key], locale) if key in table else (ukrainian, "uk")
     return feminine_words(text, FEMININE_SWAPS.get(key, {}).get(words, ()), home)
+
+
+# Owner, 08.12.2026: «если уже и не может сам, и там только это может сделать разработчик, то тогда он должен
+# отправлять типа просто уведомление разработчику». A notice whose last sentence asks the owner to write to us is one
+# only the developer can act on: the agent tells the developer itself (notify-developer) and the owner hears that it
+# has. A notice the developer could not be told keeps its words, so the owner still learns that someone has to act.
+_WRITE_US = re.compile(r"(?<!\w)(Напиши нам|Napisz do nas|Write to us)(?: — (\S)|\.)")
+# A «quoted» part is the alert's data (a note's title, a connector's name): it never decides, and the developer does
+# not see it (Codex, 08.12.2026: a vault alert named the owner's notes).
+_QUOTED = re.compile(r"«[^»]*»")
+
+
+def _told_words(phrase: str, text: str, home: Path | None) -> str:
+    if phrase == "Napisz do nas":
+        return "Programista został już powiadomiony"
+    if phrase == "Write to us":
+        return "The developer has already been told"
+    # «Напиши нам» is the same in Ukrainian and Russian: the owner's notice language decides, and a Russian owner's
+    # notice that fell back to Ukrainian (no copy of its key) shows it by its own letters.
+    russian = owner_notice_locale(home) == "ru" if home is not None else True
+    return ("Разработчику уже сообщено" if russian and not re.search(r"[іїєґІЇЄҐ]", text)
+            else "Розробника вже повідомлено")
+
+
+def developer_told(text: str, home: Path | None = None) -> tuple[str, str] | None:
+    """(what the owner hears once the developer is told, what the developer is told), or None for a notice that asks
+    nobody to write to us."""
+    match = _WRITE_US.search(_QUOTED.sub(lambda quoted: "«" + "_" * (len(quoted[0]) - 2) + "»", text))
+    if match is None:
+        return None
+    told = _told_words(match[1], text, home)
+    after = text[match.start(2)] if match[2] else ""
+    owner = text[:match.start()] + (f"{told} — {after}" if after else f"{told}.") + text[match.end():]
+    developer = text[:match.start()] + after.upper() + text[match.end():]
+    import html  # a health alert is sent as HTML; the developer's notice goes as plain text
+    return owner, " ".join(_QUOTED.sub("«…»", html.unescape(developer)).split())
+
+
+def tell_developer(text: str, key: str, *, home: Path) -> str:
+    """The notice the owner hears: «the developer has already been told» once notify-developer told him now or earlier
+    (the same key in six hours), the notice unchanged when he could not be told or the notice asks nobody to write."""
+    told = developer_told(text, home)
+    if told is None:
+        return text
+    import subprocess
+    try:
+        done = subprocess.run([str(home / "bin" / "notify-developer"), "--key", key, told[1]],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=45)
+    except (OSError, subprocess.SubprocessError):
+        return text
+    return told[0] if done.returncode == 0 else text
 
 
 if __name__ == "__main__":

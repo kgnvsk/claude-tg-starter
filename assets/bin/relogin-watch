@@ -37,6 +37,20 @@ def notice(key: str, ukrainian: str, **values) -> str:
         return ukrainian.format(**values)
 
 
+def developer_told(text: str, key: str) -> str:
+    """Owner, 08.12.2026: a notice that asks the owner to write to us tells the developer itself (notify-developer) and
+    says so; unchanged when he could not be told."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "agent_notice_locale", Path(__file__).resolve().with_name("agent_notice_locale.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.tell_developer(text, key, home=HOME)
+    except Exception:
+        return text
+
+
 def api_key_access() -> bool | None:
     """Nooman, 13.11.2026: True when Claude Code runs on a key from apiKeyHelper (no Claude login, so /relogin gets an
     answer, not a link), None when that cannot be told (no link either), False on a Claude login. The same home as the
@@ -171,8 +185,9 @@ def main() -> int:
         # No login flow: the answer carries no state, and the owner may simply ask again.
         text = (notice("relogin.api_key", "Вхід у Claude тут не потрібен: я працюю з моделлю за ключем доступу. "
                                           "Якщо я мовчу, напиши /fix; якщо не допоможе — напиши нам.") if access else
-                notice("relogin.settings_unreadable", "Не вдалося прочитати налаштування Claude на сервері, тому "
-                                                      "посилання для входу не надсилаю. Напиши нам — ми подивимось."))
+                developer_told(notice("relogin.settings_unreadable", "Не вдалося прочитати налаштування Claude на "
+                                      "сервері, тому посилання для входу не надсилаю. Напиши нам — це треба "
+                                      "подивитися."), "relogin.settings_unreadable"))
         for chat in requests:
             send(chat, text)
         return 0

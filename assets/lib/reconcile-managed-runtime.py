@@ -127,6 +127,7 @@ MANAGED_BIN_NAMES = frozenset(
         "tg-reply-stop-guard",
         "tg-rich",
         "tg-send",
+        "notify-developer",
         "tg-send-file",
         "tg-topic",
         "tg-download",

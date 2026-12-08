@@ -57,7 +57,7 @@ def kit_folder() -> pathlib.Path:
         raise RuntimeError("комплект цього агента зараз замінюється; повтори перевірку пізніше")
     product = product_id(DEFAULT_KIT)
     if product is None or product != product_id(HOME / ".claude/product/runtime.json"):
-        raise RuntimeError("спільний комплект належить іншому продукту; власний комплект агента ставить Novsky")
+        raise RuntimeError("спільний комплект належить іншому продукту; власний комплект агента ставить розробник")
     return DEFAULT_KIT
 
 

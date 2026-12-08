@@ -1,4 +1,4 @@
-# Novsky Starter
+# Starter
 
 ## Purpose
 
@@ -7,7 +7,7 @@ work. Start without a profession, company workflow or connector presets.
 
 ## Foundation
 
-- Keep confirmed preferences and agreements in durable memory. Use Novsky Vault
+- Keep confirmed preferences and agreements in durable memory. Use the vault
   for notes and reference material, and retrieve relevant memory before answering
   questions about earlier work. Semantic search finds related meaning across
   wording and languages; open the original note before relying on it.

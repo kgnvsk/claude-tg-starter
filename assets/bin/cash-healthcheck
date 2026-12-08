@@ -507,6 +507,27 @@ for candidate in [owner, *profile_value("ALERT_COPY_CHAT_IDS").split(",")]:
 PY
 }
 
+# developer_told KEY TEXT: the alert the owner hears. Owner, 08.12.2026: an alert that asks him to write to us is the
+# developer's to act on, so the agent tells the developer itself (notify-developer, one notice of a key in six hours)
+# and the owner hears that it has; an alert the developer could not be told is printed unchanged.
+developer_told() {
+    python3 - "$(dirname "${BASH_SOURCE[0]}")/agent_notice_locale.py" "$H" "$1" "$2" <<'DEVELOPER_TOLD_PY' 2>/dev/null || printf '%s' "$2"
+import importlib.util
+import sys
+from pathlib import Path
+
+helper, home, key, text = sys.argv[1:]
+try:
+    spec = importlib.util.spec_from_file_location("agent_notice_locale", helper)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    text = module.tell_developer(text, "alert:" + key, home=Path(home))
+except Exception:
+    pass
+print(text, end="")
+DEVELOPER_TOLD_PY
+}
+
 # notice KEY UKRAINIAN [NAME=VALUE...]: the text in the owner's notice language (OWNER_NOTICE_LOCALE) from the
 # kit's catalog next to this script, the way cash-reminder-tick loads it. Ukrainian stays the default and the
 # fallback whenever the catalog fails to load: an empty alert would be lost (owner, 02.11.2026: Brodsky in Russian).
@@ -550,7 +571,7 @@ plain_api_problem() {
             model=$(printf '%s' "$text" | grep -oE 'claude-[a-z0-9.-]+' | head -1)
             notice health.model 'Модель{model} з моїх налаштувань недоступна для цього акаунта. Напиши нам — треба змінити модель.' model="${model:+ $model}" ;;
         *)
-            notice health.refused 'Claude відхиляє мої запити, і перезапуск не допомагає. Напиши нам — ми подивимось.' ;;
+            notice health.refused 'Claude відхиляє мої запити, і перезапуск не допомагає. Напиши нам — це треба подивитися руками.' ;;
     esac
 }
 
@@ -635,6 +656,7 @@ alert() {
     if [ "$delta" -lt "$cooldown" ]; then
         return 0
     fi
+    msg=$(developer_told "$key" "$msg")
     local recipients
     if ! recipients="$(alert_recipients alert)"; then
         echo "[$(date -u +%FT%TZ)] ALERT [${key}]: recipient resolution failed" >> "$LOG"
@@ -1122,7 +1144,7 @@ if code == "history-unsafe":
         place = (say("health.vault_where", " Де: {places}.",
                      places=say("health.vault_in", " у ").join(f"«{part}»" for part in parts)) if parts else "")
 print(html.escape(say("health.vault_sync", "нові зміни нотаток не потрапляють в історію змін і резервну копію з {since} UTC:"
-                      " автозбереження не проходить, бо {why}.{place} Нотатки на сервері на місці. Напиши нам — полагодимо.",
+                      " автозбереження не проходить, бо {why}.{place} Нотатки на сервері на місці. Напиши нам — це треба полагодити.",
                       since=f"{first:%d.%m %H:%M}", why=why, place=place)))
 VAULT_SYNC_PY
 }
@@ -1255,7 +1277,7 @@ if [ -n "$WHATSAPP_OFFLINE" ]; then
         for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$WA_OFF_PID" 2>/dev/null || break; sleep 1; done
         echo "[$(date -u +%FT%TZ)] whatsapp bridge $WA_OFF_PID offline for ${WA_OFF_MIN} min while paired; stopped it for a fresh start" >> "$LOG"
     fi
-    alert "whatsapp-offline" "$(notice health.whatsapp_offline "WhatsApp на цьому сервері без зв'язку вже {minutes} хв: повідомлення WhatsApp зараз не читаються й не надсилаються. Прив'язка ціла; якщо за пів години не запрацює — напиши нам." minutes="$WA_OFF_MIN")" 21600
+    alert "whatsapp-offline" "$(notice health.whatsapp_offline "WhatsApp на цьому сервері без зв'язку вже {minutes} хв: повідомлення WhatsApp зараз не читаються й не надсилаються. Прив'язка ціла. Напиши нам — це треба подивитися." minutes="$WA_OFF_MIN")" 21600
 fi
 whatsapp_bridge_keepalive "$H/.claude/personal-inbox/whatsapp" "$WHATSAPP_LOGOUT"
 if [ -n "$WHATSAPP_LOGOUT" ]; then
