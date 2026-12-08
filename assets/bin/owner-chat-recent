@@ -45,7 +45,7 @@ CONFIG = Path(os.environ.get("TELEGRAM_STATE_DIR")
 STATE = Path(os.environ.get("MEMORY_V2_STATE") or HOME / ".local/state/memory-v2")
 OWNER_MESSAGES = 40
 FILE_CAP = 50_000          # characters: one Read call takes the whole file (its limit is counted in tokens)
-REPLY_WHOLE = 600          # a longer reply of the agent is shown by its beginning
+REPLY_WHOLE = 600          # in another chat a longer reply of the agent is shown by its beginning
 REPLY_HEAD = 240
 ANCHOR_HOURS = 48
 ANCHOR_MAX = 80
@@ -144,18 +144,24 @@ def line(row, whole: int, head: int, owner: str, place: bool = True) -> str:
     return f"[{stamp(row)}] {who} ({ident}, {len(text)} characters, its beginning): {text[:head]} …"
 
 
-def anchors(rows: list) -> list[str]:
-    """Exact identifiers of the last ANCHOR_HOURS, newest first: a summary paraphrases, these may not be paraphrased."""
+def anchors(rows: list, room: int = 0) -> list[str]:
+    """Exact identifiers of the last ANCHOR_HOURS, newest first: a summary paraphrases, these may not be paraphrased.
+    With `room`, no more characters than that: a list of long links must not push the owner's words out (Codex,
+    08.12.2026: 75 links of ~720 characters left no OWNER line at all)."""
     since = (time.time() - ANCHOR_HOURS * 3600) * 1000
-    seen, found = set(), []
+    seen, found, size = set(), [], 0
     for row in reversed(rows):
         if millis(row["ts"]) < since:
             break
         for item in ANCHOR.findall(row["text"] or ""):
             item = item.rstrip(".,;:!?)»")
             if item not in seen and not SECRET.search(item) and len(found) < ANCHOR_MAX:
+                entry = f"- {item}  ({'OWNER' if row['direction'] == 'in' else 'YOU'}, {stamp(row)})"
+                if room and size + len(entry) + 1 > room:
+                    continue  # a long one gives way; a shorter one after it may still fit
                 seen.add(item)
-                found.append(f"- {item}  ({'OWNER' if row['direction'] == 'in' else 'YOU'}, {stamp(row)})")
+                found.append(entry)
+                size += len(entry) + 1
     return found
 
 
@@ -199,9 +205,14 @@ def write_file(owner: str, company: bool) -> str:
     incoming = [index for index, row in enumerate(rows) if row["direction"] == "in"]
     if not incoming:
         return ""
-    lines = [line(row, REPLY_WHOLE, REPLY_HEAD, owner) for row in rows[incoming[-OWNER_MESSAGES:][0]:]]
+    kept = rows[incoming[-OWNER_MESSAGES:][0]:]
+    # The agent's replies here come whole: the list or the state of a matter it gave is what a summary loses (Arti,
+    # 08.12.2026: 27 % of them were over 600 characters and came as their first 240). Over the cap the oldest long
+    # replies shrink to their beginning first; only then do the oldest lines leave.
+    lines = [line(row, FILE_CAP, REPLY_HEAD, owner) for row in kept]
+    short = [line(row, REPLY_WHOLE, REPLY_HEAD, owner) for row in kept]
     tail = ["", f"## Exact links, files, e-mails and phones from this chat, last {ANCHOR_HOURS} hours (newest first)",
-            *(anchors(rows) or ["- none"]), "", "## What is not here",
+            *(anchors(rows, FILE_CAP // 5) or ["- none"]), "", "## What is not here",
             "Do not guess a detail that is in neither your summary nor this file. Search the whole archive of this chat "
             f"and your notes: ~/bin/memory-search --chat-id \"{owner}\" \"words\" - then open the full source it names."]
     dropped = 0
@@ -210,10 +221,18 @@ def write_file(owner: str, company: bool) -> str:
         count = sum(1 for item in lines if "] OWNER (" in item)
         return [f"# The owner's private chat: the last {count} owner messages, whole (a copy made "
                 f"{time.strftime('%d.%m %H:%M')} for reading; not a memory file, do not edit)",
-                "Oldest first. OWNER is the owner's own words. YOU is what you answered; a long answer is shown by its "
-                "beginning." + (f" {dropped} older messages are not copied here." if dropped else ""), ""]
+                "Oldest first. OWNER is the owner's own words. YOU is what you answered, whole (only when the copy "
+                "is full are the oldest long answers shown by their beginning)."
+                + (f" {dropped} older messages are not copied here." if dropped else ""), ""]
 
-    while lines and sum(len(item) + 1 for item in (*head(), *lines, *tail)) > FILE_CAP:
+    def size() -> int:
+        return sum(len(item) + 1 for item in (*head(), *lines, *tail))
+
+    for index in range(len(lines)):
+        if size() <= FILE_CAP:
+            break
+        lines[index] = short[index]
+    while lines and size() > FILE_CAP:
         lines.pop(0)
         dropped += 1
     text = "\n".join([*head(), *lines, *tail]) + "\n"

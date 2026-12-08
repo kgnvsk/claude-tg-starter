@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-08.d20546a928c7`
+- Реліз: `2026-12-08.eaaf4d6878b1`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `d20546a928c70c404655b7ceb73fceed785ba660`
+- Ревізія вихідного комплекту: `eaaf4d6878b127ac359588038be5cecebde4640c`
 - Дата релізу: `2026-12-08`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,7 +19,10 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Помічник отримує слова, на які відповідає його хід, дослівно з журналу доставки
+    Third review round: no recall in a forum's General, the copies' clean-up file by file
+    Second review round: the search only for a private chat, copies expire on any turn, a failed copy keeps the record
+    Review round: topics never sent to the chat-wide search, copies named by content, limits on the final text
+    Recent chat after a compaction keeps the agent's replies; what a turn cannot carry is named
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

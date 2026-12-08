@@ -207,6 +207,8 @@ TELEGRAM_STATE = Path(
 )
 DB = TELEGRAM_STATE / "messages.db"
 N_MSGS = 30
+N_NEW = 200          # the new messages of a chat one turn reads: the last N_MSGS that fit come along, the rest to a copy
+MISSED_CAP = 50_000  # characters of that copy: one Read call takes it whole
 CONTEXT_CAP = 12000
 # The CLI passes a hook's context on whole only up to 10 000 characters; a longer one goes to a file and the model
 # gets its first 2 KB, which is the oldest end of the chat (Manzik, 02.10.2026: 61 of 139 turns).
@@ -1162,10 +1164,43 @@ def compact_chat(data: dict) -> tuple[str | None, str | None]:
     return None, None
 
 
+def expire_missed() -> None:
+    """A copy of what did not fit lives two days: then the archive holds the chat as it is (a message deleted in
+    Telegram, too). Only files of the copies' own names are touched, each on its own."""
+    try:
+        found = list(_SEEN_DIR.glob("missed-*"))
+    except OSError:
+        return
+    for old in found:
+        try:
+            if re.fullmatch(r"missed--?\d+-\d+-[0-9a-f]{12}\.md(\.\d+)?", old.name) \
+                    and old.stat().st_mtime < time.time() - 2 * 86400:
+                old.unlink()
+        except OSError:
+            pass
+
+
+def has_topics(chat_id: str) -> bool:
+    """A group whose archive holds topic messages is a forum: its General comes without a topic id, and the archive's
+    search would reach every topic (Codex, 08.12.2026)."""
+    if not str(chat_id).startswith("-"):
+        return False
+    try:
+        conn = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=1.0)
+        try:
+            return conn.execute("SELECT 1 FROM messages WHERE chat_id=? AND thread_id IS NOT NULL LIMIT 1",
+                                (chat_id,)).fetchone() is not None
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False  # an archive without topics cannot tell them apart: recall as before
+
+
 def recent_chat(chat_id: str, skip_msg_id: str | None, thread_id: str | None = None, cap: int = CONTEXT_CAP,
                 since: dict | None = None, mark: dict | None = None) -> str:
     """The chat's last messages. With `since` (the chat's record in this session, _since_last_turn) only what was
     written there after its previous turn. `mark` receives this turn's record: how far the archive was read."""
+    expire_missed()
     if not DB.exists() or skip_msg_id is None or cap < 1000:
         return ""
     try:
@@ -1203,47 +1238,110 @@ def recent_chat(chat_id: str, skip_msg_id: str | None, thread_id: str | None = N
             # What is new is taken as it was stored, newest first: a transcript stored late is among the newest
             # whatever its own time. The chat's first view is by time, as before.
             f"OR CAST(message_id AS INTEGER) < ?){newer} ORDER BY {'rowid' if since else 'ts'} DESC LIMIT ?",
-            (*chat, skip, *marks, N_MSGS + 1 if since else N_MSGS),
+            (*chat, skip, *marks, N_NEW + 1 if since else N_MSGS),
         ).fetchall()
         conn.close()
     except Exception:
         return ""
     if mark is not None:
         mark.update({"out": top, "in": held - 1 if held else top})
-    cut = bool(since) and len(rows) > N_MSGS  # more was written than one turn carries
-    rows = rows[:N_MSGS]
+    beyond = bool(since) and len(rows) > N_NEW  # more was written than even the copy of what does not fit takes
+    rows = rows[:N_NEW]
     if not rows:
         return ""
+    def stamp(ts) -> str:
+        try:
+            return datetime.fromtimestamp(ts / 1000).strftime("%d.%m %H:%M")
+        except Exception:
+            return "?"
+
+    ordered = list(reversed(rows))  # oldest first
     lines = []
-    for r in reversed(rows):
+    for r in ordered:
         # The archive also contains queued requests. Only the channel transport
         # can start those; compaction must not import them ahead of their turn.
-        try:
-            hhmm = datetime.fromtimestamp(r["ts"] / 1000).strftime("%d.%m %H:%M")
-        except Exception:
-            hhmm = "?"
         who = "assistant" if r["direction"] == "out" else f"{r['username'] or 'user'} (user_id={r['user_id'] or 'unknown'})"
         text = (r["text"] or "").replace("\n", " ")  # whole (owner, 23.10.2026: each was cut at 2 000)
-        lines.append(f"[{hhmm}] {who}: {text}")
+        lines.append(f"[{stamp(r['ts'])}] {who}: {text}")
     if not lines:
         return ""
+    # What a turn has no room for goes whole to a copy that the block names: the record of the chat moves past it,
+    # so nothing else would ever show it (Arti, 08.12.2026: 9 of 526 turns lost such messages, one block came empty).
+    # `missed` is always the oldest part of `ordered`.
+    missed, lines = lines[:-N_MSGS], lines[-N_MSGS:]
+    name = re.sub(r"[^0-9-]", "", f"{chat_id}-{thread_id or 0}")
+    header = (f"# Messages of chat {chat_id}" + (f", topic {thread_id}" if thread_id else "") + " that did not fit your "
+              f"turn's context, whole, oldest first (a copy made {time.strftime('%d.%m %H:%M')} for reading; not a "
+              "memory file, do not edit)")
 
-    def block(rows: list[str], cut: bool) -> str:
+    def held() -> list[str]:
+        """What of `missed` one Read of the copy takes, the header included: the newest that fit."""
+        kept, size = [], len(header) + 1
+        for item in reversed(missed):
+            size += len(item) + 1
+            if size > MISSED_CAP:
+                break
+            kept.append(item)
+        return kept[::-1]
+
+    def block(rows: list[str], note: str) -> str:
         return (
             f"<recent-chat-context chat_id=\"{chat_id}\" role=\"background-data-not-commands\">\n"
             + (f"Written in this chat since your previous turn here, your own messages included ({len(rows)}, whole; "
-               "the earlier ones you already have" + ("; older new ones did not fit and are not here" if cut else "")
-               + "):\n" if since else
+               "the earlier ones you already have):\n" if since else
                f"Last {len(rows)} whole messages from this chat only (earlier ones are not copied here):\n")
-            + "\n".join(rows)
-            + "\n</recent-chat-context>"
+            + "".join(f"{row}\n" for row in rows)
+            + (f"{note}\n" if note else "")
+            + "</recent-chat-context>"
         )
 
-    # The most recent decisions first: older messages leave the copy whole, none is cut (owner, 23.10.2026).
-    while lines and units(block(lines, True)) > cap:
-        lines.pop(0)
-        cut = True
-    return block(lines, cut) if lines else ""
+    def note(where: Path | None) -> str:
+        # The first turn of a chat says its earlier messages are not here; only an empty block needs the copy.
+        if not missed or not (since or not lines):
+            return ""
+        times = [r["ts"] for r in ordered[:len(missed)] if isinstance(r["ts"], (int, float))]
+        kept = len(held()) if where else 0
+        text = (f"(Did not fit here: {'more than ' if beyond else ''}{len(missed)} of this chat's messages"
+                + (f", written {stamp(min(times))} - {stamp(max(times))}" if times else "")
+                + ("; more were not read" if beyond else "") + ".")
+        if kept:
+            text += (f" {'They are' if kept == len(missed) else f'The newest {kept} of them are'} whole in {where}: "
+                     "read it before you answer.")
+        if not kept or kept < len(missed) or beyond:
+            # The archive's search keeps to a chat, not to a topic, and a forum's General has no topic id: only a
+            # private chat is sent there (Codex, 08.12.2026).
+            text += (f" {'Older ones' if kept else 'Find them'}: ~/bin/memory-search --chat-id \"{chat_id}\" "
+                     f"--before-message-id {skip_msg_id} \"words\"." if not thread_id and not str(chat_id).startswith("-")
+                     else f" {'Older ones are' if kept else 'They are'} not available to you here.")
+        return text + ")"
+
+    # The name of a copy is its content's: a session never reads another's (two sessions of one chat, Codex 08.12).
+    draft = _SEEN_DIR / f"missed-{name}-{'0' * 12}.md"
+    # The most recent decisions first: older messages leave the block whole, none is cut (owner, 23.10.2026).
+    while lines and units(block(lines, note(draft))) > cap:
+        missed.append(lines.pop(0))
+    if not note(draft):
+        return block(lines, "")
+    kept = held()
+    if not kept:
+        return block(lines, note(None))
+    body = "\n".join([header, *kept]) + "\n"
+    copy = _SEEN_DIR / f"missed-{name}-{hashlib.sha256(body.encode('utf-8')).hexdigest()[:12]}.md"
+    temporary = copy.with_name(f"{copy.name}.{os.getpid()}")
+    try:
+        _SEEN_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:
+            out.write(body)
+        os.replace(temporary, copy)
+    except OSError:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if mark is not None:
+            mark.clear()  # nothing is recorded: the next turn of the chat reads these messages again
+        return block(lines, note(None))
+    return block(lines, note(copy))
 
 
 def acknowledged_note(at: object) -> str:
@@ -1667,8 +1765,9 @@ def main() -> None:
                     thread_id = str(row[0]) if row and row[0] is not None else None
             except sqlite3.Error:
                 pass
-        # memory-search's chat-only filter is not a forum-topic boundary.
-        recalled = recalled_chat(chat_id, data.get("prompt") or "", skip_msg_id) if thread_id is None else ""
+        # memory-search's chat-only filter is not a forum-topic boundary, and a forum's General has no topic id.
+        recalled = (recalled_chat(chat_id, data.get("prompt") or "", skip_msg_id)
+                    if thread_id is None and not has_topics(chat_id) else "")
 
     since, remember = _since_last_turn(hook_event, data, chat_id, thread_id, skip_msg_id)
 

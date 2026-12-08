@@ -498,3 +498,7 @@ if blocks:
             ensure_ascii=False,
         )
     )
+
+if os.name != "posix":  # hook_input's reader may still wait on an open stdin: it must neither hold nor break the exit
+    sys.stdout.flush()
+    os._exit(0)
