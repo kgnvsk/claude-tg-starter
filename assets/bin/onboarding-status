@@ -888,8 +888,8 @@ semantic_provider_labels = {
 labels = {
     "skills": "керовані навички",
     "core": "ядро та доступ до Telegram",
-    "memory": "довготривала пам’ять і сховище нотаток",
-    "memory_semantic_search": "векторний індекс сховища нотаток",
+    "memory": "довготривала пам’ять і Novsky Vault",
+    "memory_semantic_search": "векторний індекс Novsky Vault",
     "claude_auth": "Claude Max OAuth (основний інтелект)",
     "codex_auth": "ChatGPT/Codex OAuth (генерація зображень)",
     "telegram_service": "служба Telegram",
@@ -934,7 +934,7 @@ print(
 required_hints = {
     "skills": "повторно запустити встановлення керованих навичок",
     "core": "повторно запустити встановлення ядра",
-    "memory": "перевірити сховище нотаток і запустити ~/bin/memory-index index та ~/bin/memory-doctor",
+    "memory": "перевірити Novsky Vault і запустити ~/bin/memory-index index та ~/bin/memory-doctor",
     "memory_semantic_search": (
         "перевірити OpenAI API key, доступ і баланс API, увімкнення векторної пам’яті "
         "та повторити ~/bin/memory-index index"

@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-08.c24668f08bff`
+- Реліз: `2026-12-08.23a7f0d092f3`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `c24668f08bff2c6cfd786a2ee31c7ae75cfcdace`
+- Ревізія вихідного комплекту: `23a7f0d092f38f5adab52c19a01653a453e43e85`
 - Дата релізу: `2026-12-08`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,9 +19,7 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    managed-runtime.json: notify-developer in its sorted place, as the generator writes it
-    Developer notices: only the recorded developer, no private words, bounded waits; review fixes
-    Agents never name the installer program, fix what they can and tell the developer the rest
+    Readiness: memory-index and onboarding-status back to the hashes Novsky knows
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не
