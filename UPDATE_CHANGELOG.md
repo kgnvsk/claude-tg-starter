@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-08.d7a33536b7d1`
+- Реліз: `2026-12-08.c0889aa2e666`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `d7a33536b7d1a5201d55e0810b354901762cf3bb`
+- Ревізія вихідного комплекту: `c0889aa2e66681284d061299e347c1aa4e032b7d`
 - Дата релізу: `2026-12-08`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,7 +19,8 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    The agent rebuilds the WhatsApp bridge itself and sends what only the developer can fix to him
+    scheduler: 2 MB only for a million-token model; the cut keeps whole characters
+    scheduler: a check's output reaches the task whole up to 2 MB
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

@@ -55,7 +55,13 @@ RUN_DELIVERY_DIR="$REM_DIR/.run-delivery"
 QUIET_RUN_DIR="$REM_DIR/.quiet-runs"
 # What a task's CHECK printed, kept per task until a run with it finishes (CHECK= below).
 CHECK_PENDING_DIR="$REM_DIR/.check-pending"
+# The model reads what is inline; a pointer to the rest in a file it skips (Arti, 08.12.2026: his plan's check,
+# 256 KB, dropped the owner's chats to fit 100000). A million-token model (settings «…[1m]») takes 2000000 bytes; a
+# smaller context keeps 100000, so a big check cannot overflow it.
 CHECK_INLINE_BYTES=100000
+CHECK_INLINE_BYTES_1M=2000000
+grep -Eq '"model"[[:space:]]*:[[:space:]]*"[^"]*\[1m\]"' "$HOME/.claude/settings.json" 2>/dev/null &&
+  CHECK_INLINE_BYTES=$CHECK_INLINE_BYTES_1M
 # Cron stops a whole tick, any run it started included, at this many seconds (install-core.sh: timeout 960).
 TICK_TIMEOUT="${TICK_TIMEOUT:-960}"
 # The line before what a new look added to a batch that is offered again, and the one that stands for a look that
@@ -956,10 +962,11 @@ run_agent_task() {
 Цей самий вивід уже передавався запуску, який не завершився, тож частину могло бути зроблено. Спершу перевір, що вже зроблено (відповіді, надіслані файли), і не повторюй зроблене."
     [ "$view" = "$observed" ] || prompt="${prompt}
 Перед повторним запуском перевірку виконано знову: її вивід дописано після рядка «${CHECK_ADDED_LINE}». Він може повторювати вже наведене вище — одне й те саме не обробляй двічі."
+    # A cut keeps whole characters: head -c could split a multibyte one in two (Codex, 08.12.2026).
     prompt="${prompt}
 Якщо всього, що вона показала, не встигнеш обробити, останнім окремим рядком відповіді напиши ${CHECK_UNFINISHED}: необроблене дадуть наступному запуску разом із новим.
 Ось що вона показала:
-$(head -c "$CHECK_INLINE_BYTES" "$view")"
+$(if [ "$size" -le "$CHECK_INLINE_BYTES" ]; then cat "$view"; else python3 -c 'import sys; sys.stdout.buffer.write(open(sys.argv[1], "rb").read(int(sys.argv[2])).decode("utf-8", "ignore").encode())' "$view" "$CHECK_INLINE_BYTES"; fi)"
     [ "$size" -le "$CHECK_INLINE_BYTES" ] || prompt="${prompt}
 
 [Тут лише початок. Увесь вивід перевірки (${size} байт) збережено у файлі ${view} — прочитай його повністю: решта теж нова.]"
