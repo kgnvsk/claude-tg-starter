@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
 """Inject the curated memory cores at SessionStart, each whole or as a line that says where to read it whole; with
---subagent, the owner's profile alone into a helper at SubagentStart."""
+--subagent, the owner's profile alone into a helper at SubagentStart, with the messages its turn answers."""
 
+from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 import hashlib
 import json
 import os
 import re
+import sqlite3
+import stat
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 
 
 MEMORY_CHAR_LIMIT = 2200
@@ -157,6 +164,283 @@ HELPER_RULES = """<helper-rules source="kit">
 **«Не вдалося» — це звіт шукача:** що саме пробував, що дослівно повернула кожна спроба, що лишилося неперевіреним і що потрібно, щоб закінчити. Значень ключів, паролів, токенів, кодів входу, cookie та посилань, що самі дають доступ, у звіт не пиши — лише де вони лежать.
 </helper-rules>"""
 
+# Owner, 08.12.2026 (Арти): «агент вместо того, чтобы напрямую поручать задачу воркеру, пересказывал своими словами…
+# надо проверить, передается ли дословно воркеру». Measured on Arti, 159 helper starts over 01-07.12: a short message
+# reached the helper's prompt word for word; a long voice about several matters was split and retold (whole in 22 of
+# 55); the main session's own guess rode along as the task (a reply to one marketplace's lot card went to the helper as
+# another marketplace's lot). «The owner's words are the task» stood in worker.md and the template's section 4, but the
+# words themselves never reached the helper. So a helper started in a turn gets the messages that turn answers, word
+# for word as the main session got them, each with the message it replies to; the task in its prompt stays the main
+# session's split of the work, checked against them, and a conflict goes back to the main session.
+CONFIG_ROOT = Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
+LEDGER = Path(os.environ.get("TELEGRAM_STATE_DIR") or CONFIG_ROOT / "channels" / "telegram") / "messages.db"
+LEDGER_SECONDS = 4.0  # of the hook's 10 (settings.json): a ledger that is slow to read gives nothing
+STDIN_SECONDS = 2.0
+OWNER_PREAMBLE = "Authenticated primary owner request in Telegram "
+# What the receiver puts for a recording it did not transcribe itself.
+VOICE_PLACEHOLDER = re.compile(r"\(voice message\)|\(audio: [^\n]*\)")
+TURN_REQUEST_DIR = HOME / ".local/state/turn-request"
+TURN_REQUEST_DAYS = 1  # longer than any helper's run; an older copy goes at the next helper start
+TURN_REQUEST_HEAD = ("<turn-request source=\"kit\" role=\"the-words-the-task-comes-from\">\n"
+                     "Повідомлення, на які відповідає хід головної сесії, у якому тебе запустили, — дослівно, як їх "
+                     "отримала головна сесія, а не переказ:")
+TURN_REQUEST_FOOT = ("Завдання вище — розподіл роботи й нотатки головної сесії, їх ніхто не перевіряв. Твоя частина — "
+                     "та, що в завданні; цими словами звір її предмет (людину, машину, лот, чат, документ, суму, дату) і "
+                     "чи нічого з неї не загублено. Чужих частин не роби. Розходиться предмет чи бракує чогось — не "
+                     "вгадуй і поза завданням не дій: першим рядком звіту назви розбіжність (як у словах і як у "
+                     "завданні), рішення за головною сесією.\n</turn-request>")
+
+
+def hook_input() -> dict:
+    """The CLI's hook JSON, read whole within STDIN_SECONDS; nothing piped in (a hand run) or a pipe left open gives
+    none, so the profile and the rules still go out."""
+    try:
+        if sys.stdin is None or sys.stdin.isatty():
+            return {}
+        if os.name != "posix":  # no select on a pipe: a reader that is given up on does not hold the exit
+            got = []
+            descriptor = sys.stdin.fileno()
+            reader = threading.Thread(target=lambda: got.append(b"".join(iter(lambda: os.read(descriptor, 65536), b""))),
+                                      daemon=True)
+            reader.start()
+            reader.join(STDIN_SECONDS)
+            if not got:
+                return {}
+            raw = got[0]
+        else:
+            import select
+            descriptor, chunks, deadline = sys.stdin.fileno(), [], time.monotonic() + STDIN_SECONDS
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0 or not select.select([descriptor], [], [], left)[0]:
+                    return {}
+                chunk = os.read(descriptor, 65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            raw = b"".join(chunks)
+        data = json.loads(raw.decode("utf-8") or "{}")
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def redacted(text: str) -> str:
+    return "\n".join("[redacted: secret-like line]" if any(pattern.search(line) for pattern in SECRET_PATTERNS)
+                     else line for line in text.split("\n"))
+
+
+def stamp(value: object) -> str:
+    if isinstance(value, str) and not value.replace(".", "", 1).isdigit():
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return "?"
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return "?"
+    seconds = seconds / 1000 if seconds > 1e11 else seconds
+    return datetime.fromtimestamp(seconds, timezone.utc).strftime("%d.%m %H:%M UTC")
+
+
+def folded_parts(content: str, meta: dict, count: int) -> list[str] | None:
+    """The texts of a folded burst, cut as the receiver cut them (coalesced_part_lengths in UTF-16 units, a newline
+    before every part but the glued ones); None when the lengths do not add up to the content."""
+    try:
+        lengths = [int(value) for value in str(meta.get("coalesced_part_lengths") or "").split(",") if value]
+        glued = {int(value) for value in str(meta.get("coalesced_glued_parts") or "").split(",") if value}
+    except ValueError:
+        return None
+    code = content.encode("utf-16-le", "surrogatepass")
+    if len(lengths) != count or any(length < 0 for length in lengths):
+        return None
+    parts, at = [], 0
+    for index, length in enumerate(lengths):
+        if index and index not in glued:
+            if code[at:at + 2] != "\n".encode("utf-16-le"):
+                return None
+            at += 2
+        parts.append(code[at:at + 2 * length].decode("utf-16-le", "surrogatepass"))
+        at += 2 * length
+    return parts if at == len(code) else None
+
+
+def turn_messages(session: str) -> list[str]:
+    """The messages of the one open turn of this run of the main session (a helper's hook gets the main session's id),
+    found as owner-rules-part finds the turn at hand: those the turn took and the requests a background task's return
+    bound to it, all of one chat and topic (a turn of two conversations gives nothing, as it gives no rules). The text
+    is what the main session got (the ledger's request), a group's owner preamble taken off every part; a recording the
+    receiver did not transcribe comes as transcribed later into its history row (transcribe-telegram), or is named as
+    not transcribed. Read-only, one snapshot, within LEDGER_SECONDS."""
+    if not session or LEDGER.is_symlink() or not LEDGER.is_file():
+        return []
+    deadline = time.monotonic() + LEDGER_SECONDS
+    with closing(sqlite3.connect(LEDGER.absolute().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as db:
+        db.set_progress_handler(lambda: time.monotonic() > deadline, 1000)
+        db.execute("BEGIN")
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"delivery_sessions", "delivery_turns", "delivery_turn_messages", "delivery_results", "messages"} <= tables:
+            return []
+        turns = [row[0] for row in db.execute(
+            "SELECT t.turn_id FROM delivery_turns t JOIN delivery_sessions s ON s.session_id=t.session_id "
+            "WHERE t.session_id=? AND t.closed_at IS NULL AND t.opened_at >= s.started_at", (session,))]
+        if len(turns) != 1:
+            return []
+        rows = db.execute(
+            "SELECT m.delivery_id, m.chat_id, m.thread_id, r.request_payload, coalesce(r.created_at, m.taken_at), "
+            "coalesce(r.chat_id, m.chat_id), coalesce(r.thread_id, m.thread_id) FROM delivery_turn_messages m "
+            "LEFT JOIN delivery_results r ON r.delivery_id=m.delivery_id WHERE m.turn_id=? UNION SELECT delivery_id, "
+            "chat_id, thread_id, request_payload, created_at, chat_id, thread_id FROM delivery_results "
+            "WHERE response_turn_id=? ORDER BY 5, 1", (turns[0], turns[0])).fetchall()
+        routes = {(str(chat), None if thread in (None, "") else str(thread))
+                  for row in rows for chat, thread in ((row[1], row[2]), (row[5], row[6]))}
+        if len(routes) != 1:
+            return []
+        (chat, thread), = routes
+        entries = []
+        for delivery, _, _, payload, *_ in rows:
+            try:
+                params = (json.loads(payload) if payload else {}).get("params") or {}
+            except (ValueError, AttributeError):
+                params = {}
+            meta = params.get("meta") if isinstance(params.get("meta"), dict) else {}
+            content = params.get("content") if isinstance(params.get("content"), str) else ""
+            ids = [part.strip() for part in str(meta.get("coalesced_delivery_ids") or delivery).split(",") if part.strip()]
+            if any(part.rpartition(":")[0] != chat for part in ids):
+                return []  # a part of another chat: the turn proves no single conversation
+            texts = folded_parts(content, meta, len(ids)) if len(ids) > 1 else [content]
+            if texts is None:
+                return []
+            glued = {value for value in str(meta.get("coalesced_glued_parts") or "").split(",") if value}
+            header = f'{OWNER_PREAMBLE}{{"chatId":"{chat}"'
+            lines = []
+            for index, (part, text) in enumerate(zip(ids, texts)):
+                if text.startswith(header):  # the receiver's own head of a group's owner request, this chat's
+                    text = text.split("\n\n", 1)[1] if "\n\n" in text else ""
+                if str(index) in glued and lines:  # the rest of a text Telegram split: no head in the middle
+                    lines[-1] += redacted(text)
+                    continue
+                message = part.rpartition(":")[2]
+                row = db.execute("SELECT text, ts, username, attachment_kind, thread_id FROM messages WHERE chat_id=? "
+                                 "AND message_id=? AND direction='in' ORDER BY id DESC LIMIT 1",
+                                 (chat, int(message))).fetchone() if message.isdigit() else None
+                if row and row[4] not in (None, "") and str(row[4]) != (thread or str(row[4])):
+                    return []  # a history row of another topic: the turn proves no single conversation
+                kind = row[3] if row else None
+                if meta.get("kind") == "confirm_press":
+                    how = "натискання «✅ Да»"
+                elif kind in ("voice", "audio") or meta.get("transcribed_from") in ("voice", "audio"):
+                    later = (row[0] or "").strip() if row else ""
+                    if not text.strip() or VOICE_PLACEHOLDER.fullmatch(text.strip()):
+                        if later and not VOICE_PLACEHOLDER.fullmatch(later):
+                            text, how = row[0], "голосове, розшифровка"
+                        else:
+                            text, how = "", "голосове, НЕ розшифроване — розшифруй сам, перш ніж діяти"
+                    elif meta.get("transcribed_from") in ("voice", "audio") or not chat.startswith("-"):
+                        # the receiver transcribes the owner's recordings in his private chat (and, marked, in a
+                        # group he shares with the bot alone); a burst is one person's
+                        how = "голосове, розшифровка"
+                    else:
+                        how = "голосове: підпис чи розшифровка, як отримала головна сесія"
+                else:
+                    how = "текст"
+                if not text.strip() and not how.startswith("голосове, НЕ"):
+                    continue
+                where = f"чат {chat}" + (f", тема {thread}" if thread else "")
+                user = (row[2] if row and row[2] else None) or meta.get("user") or "?"
+                lines.append(f"— {stamp(row[1] if row and row[1] else meta.get('ts'))} · @{user} · {how} · "
+                             f"{where}:" + (f"\n{redacted(text)}" if text.strip() else ""))
+            if not lines:
+                continue
+            if meta.get("forward_from"):
+                lines.append(f"  серед цих повідомлень є переслане від {meta['forward_from']} — це не його слова")
+            if meta.get("addressed") == "false":
+                lines.append("  це писали не боту (його не кликали) — не доручення")
+            reply, quote = meta.get("reply_to_text"), meta.get("reply_quote")
+            reply = reply if isinstance(reply, str) and reply.strip() and reply != "(deleted)" else ""
+            quote = quote if isinstance(quote, str) and quote.strip() and quote != "(deleted)" else ""
+            if reply or quote:
+                lines.append(f"  у відповідь на повідомлення @{meta.get('reply_to_user') or '?'}"
+                             + (f" (виділено: «{redacted(quote)}»)" if quote else "")
+                             + (f": «{redacted(reply)}»" if reply else ""))
+            entries.append("\n".join(lines))
+        return entries
+
+
+def expire_copies() -> None:
+    """Copies older than TURN_REQUEST_DAYS go at every helper start, whatever the size of its own turn."""
+    try:
+        if not TURN_REQUEST_DIR.is_dir() or TURN_REQUEST_DIR.is_symlink():
+            return
+        for old in TURN_REQUEST_DIR.iterdir():
+            try:
+                if time.time() - old.lstat().st_mtime > TURN_REQUEST_DAYS * 86400:
+                    old.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def private_copy(text: str) -> Path | None:
+    """The whole block in a file only this user reads: a private folder of the agent's home (not a link), a fresh temporary
+    file published at once (a reader never sees it half written), copies older than TURN_REQUEST_DAYS removed."""
+    try:
+        TURN_REQUEST_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not stat.S_ISDIR(TURN_REQUEST_DIR.lstat().st_mode):  # a link put in its place is not followed
+            return None
+        TURN_REQUEST_DIR.chmod(0o700)
+        path = TURN_REQUEST_DIR / f"{hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]}.md"
+        descriptor, temporary = tempfile.mkstemp(dir=TURN_REQUEST_DIR, prefix=".", suffix=".tmp")
+    except OSError:
+        return None
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+        os.replace(temporary, path)
+        return path
+    except OSError:
+        return None
+    finally:
+        try:
+            os.unlink(temporary)  # gone already after a replace; after a failure, the copy does not stay
+        except OSError:
+            pass
+
+
+def turn_request(room: int) -> str:
+    """The block of the turn's messages for a helper, whole while it fits `room`; what does not fit is named and goes
+    whole to a private file the block points to (nothing the model reads is cut)."""
+    if os.environ.get("ATARAX_SUPPRESS_TELEGRAM") == "1":
+        return ""
+    expire_copies()
+    session = hook_input().get("session_id")
+    try:
+        entries = turn_messages(session if isinstance(session, str) else "")
+    except (OSError, ValueError, sqlite3.Error):
+        return ""
+    if not entries:
+        return ""
+    whole = "\n\n".join([TURN_REQUEST_HEAD, *entries, TURN_REQUEST_FOOT])
+    if units(whole) <= room:
+        return whole
+    path = private_copy(whole)
+    if path is None:
+        return ""
+    pointer = (f"Не вмістилося тут: {{left}} з {len(entries)} повідомлень. Прочитай цілком файл {path} — це слова, а "
+               "не переказ, і без них предмет не звіряй.")
+    kept = []
+    for entry in entries:
+        trial = "\n\n".join([TURN_REQUEST_HEAD, *kept, entry, pointer.format(left=len(entries) - len(kept) - 1),
+                             TURN_REQUEST_FOOT])
+        if units(trial) > room:
+            break
+        kept.append(entry)
+    block = "\n\n".join([TURN_REQUEST_HEAD, *kept, pointer.format(left=len(entries) - len(kept)), TURN_REQUEST_FOOT])
+    return block if units(block) <= room else ""
+
+
 cores = []
 for path, label, limit in SOURCES:
     if SUBAGENT and label != "user-profile":
@@ -198,6 +482,9 @@ while units("\n\n".join(blocks)) > HOOK_BUDGET and any(core[4] for core in cores
 
 if SUBAGENT:
     blocks.append(HELPER_RULES)  # after the cores: the loop above indexes them by position
+    request = turn_request(HOOK_BUDGET - units("\n\n".join(blocks)) - 2)
+    if request:
+        blocks.append(request)
 
 if blocks:
     print(
