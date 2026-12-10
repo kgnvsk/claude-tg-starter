@@ -255,6 +255,18 @@ while read -r marketplace; do
     echo "  - $marketplace"
   elif ! marketplace_name_is_registered "$marketplace"; then
     echo "  - $marketplace"
+  elif [ "$(python3 -c '
+import json, sys
+markets = json.load(open(sys.argv[1], encoding="utf-8")).get("extraKnownMarketplaces", {})
+if not isinstance(markets, dict):
+    raise SystemExit(1)
+print("present" if sys.argv[2] in markets else "absent")
+' "$S" "$marketplace" 2>/dev/null)" = absent ]; then
+    # 10.12.2026: the settings migration had already dropped this retired marketplace from user settings, so Claude
+    # CLI refused «--scope user» («is not declared in user settings»), and the first update stopped here. An unscoped
+    # remove could take a project's own declaration of the same name (Codex review), so the registration stays: no
+    # plugin of the kit is in it any more and nothing of it reaches the agent's listing.
+    echo "  = $marketplace (запис CLI лишився: у налаштуваннях його вже немає, плагінів комплекту в ньому немає)"
   else
     echo "FATAL: не вдалося видалити застарілий маркетплейс $marketplace" >&2
     failures=$((failures + 1))

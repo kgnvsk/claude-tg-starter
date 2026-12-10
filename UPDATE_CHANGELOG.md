@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-10.de39786d6f45`
+- Реліз: `2026-12-10.ca683ee8b60f`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `de39786d6f454b1821092da7c58e814033474f40`
+- Ревізія вихідного комплекту: `ca683ee8b60f7eb8cda7b7d1dc99cb8fe02df1eb`
 - Дата релізу: `2026-12-10`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,21 +19,10 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    personal-inbox: third Codex pass (kept consent binding, «..», stale folder drafts, wrong authors, fingerprint)
-    personal-inbox: second Codex pass (request tied to the draft everywhere, old orders, exact states)
-    personal-inbox: Codex review of the block (consent bound to the showing, files after consent, partial outcomes)
-    telegram-personal: second Codex pass (what a plan checks, empty downloads, admins)
-    Skills diet, review: a git checkout updates too; ~/bin/tender-watch stays
-    corporate: worker skill copies follow Claude Code's rules; both readers refuse unsafe paths
-    telegram-personal: Codex review of the block (plans, files, people, folders)
-    personal-inbox skill and readme: what his accounts can do now
-    personal-inbox: files, voice, replies, forwards, groups and folders, as a person would
-    telegram-personal: everything a person does in their own Telegram
-    Premium: no marketing-skills, superpowers or tender-watch; updates retire them
-    corporate: company sessions list only the skills the owner's session lists
-    Modules after an update: only for the release planned, one setup at a time
-    Receiver reconciler accepts the receiver of release 2026-12-07.a0525e47819d
-    Install: an author's plugin manifest no longer stops it; updated agents get the modules
+    tests: the bridge's 6to4 relay range is not a server address
+    install-plugins: only a read that finds no declaration lets a retired marketplace record stay (Codex review)
+    install-plugins: keep the CLI record instead of an unscoped remove (Codex review)
+    install-plugins: a retired marketplace already out of user settings is removed from every scope
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не
