@@ -137,6 +137,7 @@ MANAGED_BIN_NAMES = frozenset(
         "tg-turn-end",
         "threads-dl",
         "transcribe",
+        "transcribe-full",
         "transcribe-telegram",
         "ukargparse.py",
         "update-safety-check",

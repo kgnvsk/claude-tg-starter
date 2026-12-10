@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+"""Transcribe a recording of any length into text without losing any of it silently.
+
+One gpt-4o-mini-transcribe request for a long recording drops or repeats passages and cuts the end off (client
+report 07.12.2026; on 10.12.2026 a 24-minute voice came back as its first 7.5 minutes in three runs of three).
+Here a recording longer than 90 s is cut inside its pauses into pieces of 10-75 s. Every piece is checked: characters
+per second of speech, a repeated run of 12 words, text on silence, no text on speech. A doubtful piece is asked again
+of stronger models; a piece that stays doubtful, fails or does not fit the time budget is named in the text, so
+whoever reads it sees the gap. Limits of the check: a gap smaller than about half a piece, and speech under 12 s in a
+piece that is not empty, are not caught (short pieces make the first rare: none in the 10.12 runs).
+The one-request `transcribe` stays as it is (Novsky pins its hash); word timings (--words) are left to it. An agent's
+own transcribe with a local model for an OpenAI outage keeps it for direct calls; this program asks OpenAI only.
+
+usage: transcribe-full [--words] [--language xx] <audio>
+env: TRANSCRIBE_DEADLINE_SECONDS - the whole budget (540 s); a caller with its own timeout passes a smaller one.
+"""
+import concurrent.futures
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+READY = "--novsky-provider-ready"
+URL = "https://api.openai.com/v1/audio/transcriptions"
+# The first, then the stronger ones. No whisper-1: on 10.12.2026, with no language set, it went on in Russian
+# from the middle of a Ukrainian voice.
+MODELS = ("gpt-4o-mini-transcribe", "gpt-transcribe", "gpt-4o-transcribe")
+ONE_PIECE_SECONDS, PIECE_MIN, PIECE_TARGET, PIECE_MAX, TAIL_MIN = 90, 30, 60, 75, 10
+MIN_SPEECH, MIN_CPS, MAX_CPS, REPEAT_WORDS, EMPTY_SPEECH = 12, 7, 24, 12, 1.5
+PARALLEL = 6
+# Self-contained containers read from the disk only: a playlist, concat or a link inside an untrusted file would reach
+# other files or the network (as the kit's media senders); mpeg for the .mpeg the company sessions' tool takes.
+FORMATS = "mp3,wav,ogg,flac,aac,mov,matroska,mpeg"
+# The codes transcribe sends; a test keeps the two lists equal.
+LANGUAGES = frozenset(
+    "af ar az be bg bs ca cs cy da de el en es et fa fi fr gl he hi hr hu hy id is it ja kk kn ko lt lv mi mk mr ms "
+    "ne nl no pl pt ro ru sk sl sr sv sw ta th tl tr ur vi zh".split())
+UK_PROMPT = "Голосове повідомлення українською мовою."
+# Kana, CJK and Hangul carry a syllable or a word per character: counted as three for the rate.
+WIDE = re.compile(r"[぀-ヿ㐀-鿿가-힯]")
+NUMBER = r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"
+
+
+def seconds_from(name: str, default: float) -> float:
+    try:
+        value = float(os.environ.get(name) or default)
+    except ValueError:
+        return default
+    return value if 0 < value < 86400 else default
+
+
+BUDGET = seconds_from("TRANSCRIBE_DEADLINE_SECONDS", 540)
+DEADLINE = time.monotonic() + BUDGET
+RESERVE = min(5.0, BUDGET / 10)  # what a request needs at least; a small caller budget keeps a small reserve
+MAX_TIME = seconds_from("TRANSCRIBE_MAX_TIME_SECONDS", 120)
+CONNECT = seconds_from("TRANSCRIBE_CONNECT_TIMEOUT_SECONDS", 10)
+TOOLS_ENV = {"PATH": os.environ.get("PATH") or "/usr/bin:/bin"}  # ffmpeg gets no credentials
+LOCK = threading.Lock()
+QUIET_UNTIL = [0.0]  # a rate limit holds every worker, not only the one it hit
+# A decoder that skipped broken data says so on its own line; metadata lines are indented and never match.
+DAMAGE = re.compile(r"^(?:Error while decoding|\[[^\]]* @ 0x[0-9a-f]+\] .*(?:error|invalid|corrupt|missing|broken|prematurely|truncat))",
+                    re.M | re.I)
+
+
+def fail(message: str) -> int:
+    print(message, file=sys.stderr)
+    return 1
+
+
+def parse(argv: list[str]) -> tuple[bool, str, bool, list[str]]:
+    words, language, flag = False, os.environ.get("TRANSCRIBE_LANGUAGE", ""), False
+    while len(argv) > 1 and argv[0] in ("--words", "--language"):
+        if argv[0] == "--words":
+            words, argv = True, argv[1:]
+        else:
+            language, flag, argv = argv[1], True, argv[2:]
+    return words, language, flag, argv
+
+
+def left() -> float:
+    return DEADLINE - time.monotonic()
+
+
+def run(command: list[str], **options) -> subprocess.CompletedProcess:
+    """Never past the deadline: a timeout comes back as exit 124, the child killed; none starts after it."""
+    if left() <= 0:
+        return subprocess.CompletedProcess(command, 124, "", "timed out")
+    try:
+        return subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=left(), **options)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(command, 124, "", "timed out")
+
+
+def clock(seconds: float) -> str:
+    whole = int(seconds)
+    if whole >= 3600:
+        return f"{whole // 3600}:{whole % 3600 // 60:02d}:{whole % 60:02d}"
+    return f"{whole // 60:02d}:{whole % 60:02d}"
+
+
+def length_of(path: Path, *guard: str) -> float | None:
+    """The first audio track's length (the one converted); the container's when the track declares none and it is
+    the only track there."""
+    probe = run(["ffprobe", "-v", "error", *guard, "-show_entries", "stream=codec_type,duration:format=duration",
+                 "-of", "json", str(path)], env=TOOLS_ENV)
+    try:
+        info = json.loads(probe.stdout)
+        streams = info.get("streams") or []
+        audio = next((s for s in streams if s.get("codec_type") == "audio"), {})
+        value = audio.get("duration")
+        if value in (None, "N/A") and len(streams) == 1:
+            value = info["format"]["duration"]
+        value = float(value)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+    return value if 0 < value < 86400 else None
+
+
+def prepare(source: Path, folder: Path) -> tuple[Path, float, list[tuple[float, float]], float | None, bool]:
+    """A speech-sized mp3 without the source's metadata, its length, its pauses (the silence level follows its
+    loudness), the length the source itself declares and whether the decoder skipped broken data."""
+    guard = ("-protocol_whitelist", "file", "-format_whitelist", FORMATS)
+    audio = folder / "audio.mp3"
+    done = run(["ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-y", *guard, "-i", str(source), "-map_metadata", "-1",
+                "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "48k", "-af", "volumedetect", str(audio)],
+               env=TOOLS_ENV)
+    if done.returncode != 0:
+        raise ValueError((done.stderr.strip().splitlines() or ["ffmpeg failed"])[-1][:200])
+    mean = re.search(rf"^\[Parsed_volumedetect_\d+ @ [^\]]+\] mean_volume: ({NUMBER}) dB$", done.stderr, re.M)
+    noise = min(-25.0, max(-65.0, float(mean.group(1)) - 14)) if mean else -30.0
+    duration = length_of(audio)
+    if duration is None:
+        raise ValueError("no length")
+    found = run(["ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-i", str(audio),
+                 "-af", f"silencedetect=noise={noise:.1f}dB:d=0.4", "-f", "null", "-"], env=TOOLS_ENV)
+    pauses = pauses_of(found.stderr, duration) if found.returncode == 0 else []
+    return audio, duration, pauses, length_of(source, *guard), bool(DAMAGE.search(done.stderr))
+
+
+def pauses_of(log: str, duration: float) -> list[tuple[float, float]]:
+    """Pauses in log order, clamped to the recording and merged; a pause that runs to the end has no end line."""
+    found, start = [], None
+    for kind, value in re.findall(rf"^\[silencedetect @ [^\]]+\] silence_(start|end): ({NUMBER})", log, re.M):
+        if kind == "start":
+            start = float(value)
+        elif start is not None:
+            found.append((start, float(value)))
+            start = None
+    if start is not None:
+        found.append((start, duration))
+    merged: list[tuple[float, float]] = []
+    for begin, end in sorted((max(0.0, a), min(duration, b)) for a, b in found):
+        if end <= begin:
+            continue
+        if merged and begin <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((begin, end))
+    return merged
+
+
+def plan(duration: float, pauses: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Up to 90 s one piece. Longer: pieces of 10-75 s, each cut inside the longest pause that reaches 30-75 s into
+    the piece (nearest to 60 s among equals), else at the window's end; the window keeps 10 s for the last piece."""
+    if duration <= ONE_PIECE_SECONDS:
+        return [(0.0, duration)]
+    pieces, start = [], 0.0
+    while duration - start > PIECE_MAX:
+        high = min(start + PIECE_MAX, duration - TAIL_MIN)
+        low = min(start + PIECE_MIN, high)
+        window = [(b - a, min(max((a + b) / 2, low), high)) for a, b in pauses if b > low and a < high]
+        cut = max(window, key=lambda w: (w[0], -abs(w[1] - start - PIECE_TARGET)))[1] if window else high
+        pieces.append((start, cut))
+        start = cut
+    return pieces + [(start, duration)]
+
+
+def speech(begin: float, end: float, pauses: list[tuple[float, float]]) -> float:
+    return max(0.0, (end - begin) - sum(max(0.0, min(end, b) - max(begin, a)) for a, b in pauses))
+
+
+def doubt(text: str, spoken: float) -> str | None:
+    words = re.findall(r"\w+", text.lower())
+    runs = [tuple(words[i:i + REPEAT_WORDS]) for i in range(len(words) - REPEAT_WORDS + 1)]
+    if len(set(runs)) < len(runs):
+        return "repeat"
+    weight = len(text) + 2 * len(WIDE.findall(text))
+    if (text and spoken < 0.5) or weight > (spoken + 1) * MAX_CPS:  # text on silence, more than speech holds
+        return "long"
+    if (not text and spoken >= EMPTY_SPEECH) or (spoken >= MIN_SPEECH and weight < spoken * MIN_CPS):
+        return "short"
+    return None
+
+
+def hold_off(key: str, keys: list[str]) -> str:
+    """"go" once a shared rate-limit hold is over; "retired" when the key was refused meanwhile; "late" when the
+    budget ends first. Checked again under the lock right before each request."""
+    while True:
+        with LOCK:
+            if key not in keys:
+                return "retired"
+            wait = QUIET_UNTIL[0] - time.monotonic()
+        if wait <= 0:
+            return "go" if left() >= RESERVE else "late"
+        if wait > left() - RESERVE:
+            return "late"
+        time.sleep(wait)
+
+
+def ask(piece: Path, model: str, fields: list[tuple[str, str]], keys: list[str]) -> str | None:
+    """The text of one request, None on any failure. A key refused for quota, billing or itself is retired for the
+    rest of the recording; a rate limit holds every worker for a while, twice at most."""
+    for key in list(keys):
+        reason = ""
+        for attempt in range(3):
+            state = hold_off(key, keys)
+            if state == "late":
+                return None
+            if state == "retired":
+                reason = state
+                break
+            # --disable: no ~/.curlrc (a trace option there would write the key to disk); scalars as plain strings.
+            command = ["curl", "--disable", "-sS", "-H", "@-", "-X", "POST", URL, "--connect-timeout", str(int(CONNECT)),
+                       "--max-time", str(max(1, int(min(MAX_TIME, left() - 2)))),
+                       "-F", f"file=@{piece.name}", "--form-string", f"model={model}",
+                       "--form-string", "response_format=json"]
+            for name, value in fields:
+                command += ["--form-string", f"{name}={value}"]
+            try:
+                done = run(command, input=f"Authorization: Bearer {key}\n", cwd=piece.parent)
+            except OSError:  # curl could not start: this request failed, the other models still answer
+                return None
+            try:
+                body = json.loads(done.stdout) if done.returncode == 0 else None
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                return None
+            if "error" not in body:
+                return " ".join(body["text"].split()) if isinstance(body.get("text"), str) else None
+            error = body["error"] if isinstance(body["error"], dict) else {}
+            reason = f"{error.get('message', '')} {error.get('code') or error.get('type') or ''}"
+            if "rate_limit_exceeded" not in reason:
+                break
+            with LOCK:
+                QUIET_UNTIL[0] = max(QUIET_UNTIL[0], time.monotonic() + random.uniform(2, 4) * (attempt + 1))
+        if reason == "retired":
+            continue
+        if re.search(r"quota|billing|insufficient|invalid_api_key|account_deactivated", reason):
+            with LOCK:
+                if key in keys:
+                    keys.remove(key)
+                    print("A key was refused; the other one, if any, takes the rest.", file=sys.stderr)
+            continue
+        return None
+    return None
+
+
+def better(candidate: tuple[str, str], best: tuple[str, str] | None) -> bool:
+    """Among doubtful answers: one without a repeated run, then the longer when text is missing and the shorter when
+    there is too much of it (an invention)."""
+    rank = lambda item: (item[1] != "repeat", -len(item[0]) if item[1] == "long" else len(item[0]))
+    return best is None or rank(candidate) > rank(best)
+
+
+def transcribe_piece(audio: Path, number: int, begin: float, end: float, pauses: list[tuple[float, float]],
+                     fields: list[tuple[str, str]], keys: list[str], prompt: str) -> tuple[str | None, str | None, bool]:
+    """(text, mark, asked again): mark is None, "doubt" or "failed". The piece is cut here and removed after."""
+    piece = audio.with_name(f"piece-{number:03d}.mp3")
+    try:
+        if left() < RESERVE:
+            return None, "failed", False
+        cut = run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{begin:.3f}", "-t", f"{end - begin:.3f}",
+                   "-i", audio.name, "-c", "copy", piece.name], cwd=audio.parent, env=TOOLS_ENV)
+        if cut.returncode != 0 or not piece.is_file() or piece.stat().st_size == 0:
+            return None, "failed", False
+        spoken = speech(begin, end, pauses)
+        best, empty = None, 0
+        for model in MODELS:
+            text = ask(piece, model, fields, keys)
+            if text is None:
+                continue
+            if (prompt and text == prompt) or not re.search(r"\w", text):  # silence comes back as the prompt
+                text = ""
+            # Nothing heard is asked of every model: quiet speech can sit under the silence level. Where the pauses
+            # leave little speech, two empty answers and no words from any model is silence; words that one model
+            # did hear are kept, with a mark.
+            if not text and spoken < EMPTY_SPEECH:
+                empty += 1
+                continue
+            problem = doubt(text, spoken)
+            if problem is None:
+                # Words where two models heard nothing are kept, with a mark.
+                return text, "doubt" if empty >= 2 else None, model != MODELS[0]
+            if better((text, problem), best):
+                best = (text, problem)
+        if best is not None:
+            return best[0], "doubt", True
+        return ("", None, True) if empty >= 2 else (None, "failed", True)
+    except OSError:  # curl or ffmpeg could not start
+        return None, "failed", False
+    finally:
+        try:
+            piece.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] != [READY]:
+        # Word timings, and (shortcut) a host without ffmpeg - install-base always installs it - stay transcribe's
+        # own one request, with its own configuration.
+        if parse(list(argv))[0] or not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+            os.execv(str(HERE / "transcribe"), [str(HERE / "transcribe"), *argv])
+        # The same configuration transcribe reads, sourced by the shell, so its quoting means the same.
+        # The caller's budget wins over a value in .env.
+        os.execvp("bash", ["bash", "-c", 'd="${TRANSCRIBE_DEADLINE_SECONDS-}"; set -a; [ -f "$1" ] && . "$1"; set +a; '
+                           '[ -z "$d" ] || export TRANSCRIBE_DEADLINE_SECONDS="$d"; shift; exec "$@"', "transcribe-full",
+                           str(Path.home() / ".claude/channels/telegram/.env"), sys.executable,
+                           str(Path(__file__).resolve()), READY, *argv])
+    argv = argv[1:]
+    try:
+        from agent_connections import provider_environment
+    except ImportError:  # a kit before 13.09.2026 keeps the key in .env only
+        environment = dict(os.environ)
+    else:
+        try:
+            environment = provider_environment(Path.home().resolve(), "openai", os.environ)
+        except (OSError, ValueError):
+            return fail("Provider configuration unavailable.")
+    _, language, flag, rest = parse(list(argv))
+    if not rest:
+        return fail("Usage: transcribe-full [--words] [--language xx] <audio>")
+    source = Path(rest[0])
+    if not source.is_file():
+        return fail(f"Not found: {rest[0]}")
+    # A key with a line break would add a header of its own.
+    keys = [key for key in (environment.get("OPENAI_API_KEY"), environment.get("OPENAI_API_KEY_FALLBACK"))
+            if key and not any(char.isspace() for char in key)]
+    if not environment.get("OPENAI_API_KEY"):
+        return fail("No OPENAI_API_KEY")
+    prompt = ""
+    if language == "":
+        if flag:
+            return fail("Invalid language: (empty)")
+        fields = []
+    elif language == "uk":
+        prompt = UK_PROMPT
+        fields = [("language", "uk"), ("prompt", prompt)]
+    elif language in LANGUAGES:
+        fields = [("language", language)]
+    elif flag:
+        return fail(f"Invalid language: {language}")
+    else:
+        print(f"TRANSCRIBE_LANGUAGE={language} is not a language code OpenAI transcribes (uk, ru, en…); "
+              "the language is detected instead", file=sys.stderr)
+        fields = []
+
+    scratch = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
+    for stale in scratch.glob("transcribe-full.*"):  # left by a run that was killed: private audio
+        try:
+            if stale.is_dir() and time.time() - stale.stat().st_mtime > 3600:
+                shutil.rmtree(stale, ignore_errors=True)
+        except OSError:
+            pass
+    folder = Path(tempfile.mkdtemp(prefix="transcribe-full.", dir=scratch))
+    try:
+        try:
+            audio, duration, pauses, declared, damaged = prepare(source, folder)
+        except ValueError as error:
+            return fail(f"Cannot read the recording: {error}")
+        pieces = plan(duration, pauses)
+        with concurrent.futures.ThreadPoolExecutor(PARALLEL) as pool:
+            results = list(pool.map(lambda job: transcribe_piece(audio, job[0], *job[1], pauses, fields, keys, prompt),
+                                    enumerate(pieces)))
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+    if all(mark == "failed" for _, mark, _ in results):
+        return fail("OpenAI transcription request failed")
+    parts = ["[Увага: у записі є пошкоджені місця, частина могла не розшифруватися]"] if damaged else []
+    for (begin, end), (text, mark, _) in zip(pieces, results):
+        if mark == "failed":
+            parts.append(f"[Увага: фрагмент {clock(begin)}–{clock(end)} не розшифровано]")
+        elif mark:
+            parts.append(f"[Увага: фрагмент {clock(begin)}–{clock(end)} розпізнано ненадійно]")
+        if text:
+            parts.append(text)
+    if declared and declared - duration > 2:  # ffmpeg read only the start of a damaged or cut-off file
+        parts.append(f"[Увага: запис пошкоджений: розшифровано {clock(duration)} з {clock(declared)}]")
+    print(f"transcribe-full: {clock(duration)}, {len(pieces)} piece(s), asked again "
+          f"{sum(1 for *_, again in results if again)}, marked {sum(1 for _, mark, _ in results if mark)}",
+          file=sys.stderr)
+    print(" ".join(parts))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

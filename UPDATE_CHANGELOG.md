@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-10.f8140038d306`
+- Реліз: `2026-12-10.21ea2a11361a`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `f8140038d306f37cfcffb3b371a4bb12784914a8`
+- Ревізія вихідного комплекту: `21ea2a11361abc0c13b6fba17da9207eecfb804c`
 - Дата релізу: `2026-12-10`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,8 +19,16 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Plugin check tests: no install names in the comment; the fixture's records hold objects
-    Plugin check accepts the entry declarations Claude Code 2.1.341 writes
+    transcribe-full after the final check: words after two empty answers are marked, a curl that cannot start fails one request
+    transcribe-full after Codex round 7: silence is decided after every model has answered
+    transcribe-full after Codex round 6: silence needs two empty answers and no words from any model
+    transcribe-full after Codex round 5: no fallback into the old helper, nothing heard is asked again, staff pieces of a minute
+    transcribe-full after Codex round 4: no key on a command line, short phrases kept, the receiver's wait moderate
+    transcribe-full after Codex round 3: damage named, company sessions keep their own cutting, waits re-checked
+    transcribe-full after Codex round 2: every media step inside the budget, metadata kept out, a refused key retired for good
+    transcribe-full after Codex review: a mark whenever no model passes, ffmpeg kept to local self-contained files
+    transcribe-full: word timings and a host without ffmpeg go to transcribe whole; a kit before 13.09 reads the key from .env
+    Long voices keep every part of their text: transcribe-full cuts at pauses and checks each piece
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

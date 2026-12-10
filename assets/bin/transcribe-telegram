@@ -10,17 +10,20 @@ import sys
 
 
 DEFAULT_TRANSCRIBE_TIMEOUT_SECONDS = 150
+# transcribe-full cuts a long voice into pieces and asks a doubtful one again; the receiver waits for it before the
+# next update, so the cap stays moderate and the pieces it does not reach are named in the text.
+FULL_TRANSCRIBE_TIMEOUT_SECONDS = 300
 
 
-def transcribe_timeout_seconds() -> int:
+def transcribe_timeout_seconds(default: int = DEFAULT_TRANSCRIBE_TIMEOUT_SECONDS) -> int:
     raw = os.environ.get(
         "TRANSCRIBE_SUBPROCESS_TIMEOUT_SECONDS",
-        str(DEFAULT_TRANSCRIBE_TIMEOUT_SECONDS),
+        str(default),
     )
     try:
         return max(1, min(int(raw), 600))
     except ValueError:
-        return DEFAULT_TRANSCRIBE_TIMEOUT_SECONDS
+        return default
 
 
 def parse_args() -> argparse.Namespace:
@@ -39,14 +42,23 @@ def main() -> int:
         os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude"
     ) / "channels/telegram"
     db = Path(state) / "messages.db"
-    transcribe = home / "bin/transcribe"
+    # One request loses the middle and the end of a long voice; transcribe-full cuts it at pauses and checks each
+    # piece. The Codex payload carries no transcribe-full (owner, 23.10.2026: Codex agents unchanged).
+    transcribe = home / "bin/transcribe-full"
+    timeout = min(FULL_TRANSCRIBE_TIMEOUT_SECONDS, transcribe_timeout_seconds(FULL_TRANSCRIBE_TIMEOUT_SECONDS))
+    if not transcribe.exists():
+        transcribe = home / "bin/transcribe"
+        timeout = transcribe_timeout_seconds()
 
     try:
         completed = subprocess.run(
             [str(transcribe), str(args.audio)],
             capture_output=True,
             text=True,
-            timeout=transcribe_timeout_seconds(),
+            timeout=timeout,
+            # transcribe-full ends by itself before the timeout, the pieces it did not reach named in the text.
+            env={**os.environ, "TRANSCRIBE_DEADLINE_SECONDS": str(timeout - min(30, timeout // 5))}
+            if transcribe.name == "transcribe-full" else None,
         )
     except subprocess.TimeoutExpired:
         print("transcription timed out; retry the voice message", file=sys.stderr)

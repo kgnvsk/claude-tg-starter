@@ -22,6 +22,7 @@ import os
 import pathlib
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -53,6 +54,17 @@ SCREEN_SNAPSHOT = AGENT_ROOT / "logs/.queue-unblock-screen"
 BACKGROUND_HINT = re.compile(r"ctrl\+b to run in background", re.IGNORECASE)
 # The byte itself: screen's stuff types the two characters "^B" literally (Codex, 06.10 21:18).
 CTRL_B = "\x02"
+# Яша, Яша Creative, Яша Direct, 10.12.2026: a weekly limit refused 29 to 41 hours before its reset, and Claude Code
+# answered with its limit menu instead of waiting for the reset by itself, as it does when the reset is near: «What do
+# you want to do? 1. Stop and wait for limit to reset … Enter to confirm · Esc to cancel». Nobody presses a key in the
+# bot's terminal, so the CLI queued every offer and took none, long after the reset. Esc closes the menu and the CLI
+# takes its queue again. The menu counts only as the screen's last thing (its question, its first choice and its footer
+# as the last line); the selector and the footer's dot come out of a hardcopy as any one character.
+LIMIT_MENU_QUESTION = re.compile(r"^\s*What do you want to do\?\s*$")
+LIMIT_MENU_FIRST = re.compile(r"^\s*(?:\S\s+)?1\.\s+Stop and wait for limit to reset\s*$")
+LIMIT_MENU_FOOTER = re.compile(r"^\s*Enter to confirm\s*\S\s*Esc to cancel\s*$")
+LIMIT_MENU_CHOICE = re.compile(r"^\s*(?:\S\s+)?[2-4]\.\s+\S")
+ESC = "\x1b"
 # This agent's own unit. Its screen session is the unit's main process; other profiles of the
 # same Unix user run their own sessions (Knopa: main-bot beside a neighbour's).
 SERVICE = os.environ.get("CLAUDE_TELEGRAM_SERVICE") or "claude-telegram.service"
@@ -164,6 +176,76 @@ def screen_text(session: str) -> str | None:
         SCREEN_SNAPSHOT.unlink(missing_ok=True)
 
 
+def limit_menu_shown(text: str | None) -> bool:
+    """Claude's limit menu is the last thing on the screen, as one block: its question, its first choice, its other
+    choices and its footer as the last line, nothing in between and nothing below.
+
+    Its lines printed higher up, or the same footer under another dialog, are no menu waiting for a key (Codex on PR 638).
+    """
+    lines = [line for line in (text or "").splitlines() if line.strip()]
+    if not lines or not LIMIT_MENU_FOOTER.match(lines[-1]):
+        return False
+    question = max((index for index, line in enumerate(lines[:-1]) if LIMIT_MENU_QUESTION.match(line)), default=None)
+    if question is None or len(lines) - question > 7:
+        return False
+    first, others = lines[question + 1], lines[question + 2:-1]
+    return bool(LIMIT_MENU_FIRST.match(first)) and all(LIMIT_MENU_CHOICE.match(line) for line in others)
+
+
+def limit_incident() -> dict | None:
+    """The limit watcher's open incident, read as the receiver reads it: a regular file of at most 1 MiB; None otherwise."""
+    path = AGENT_ROOT / "logs/claude-limit-recovery.json"
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode) or path.lstat().st_size > 1_048_576:
+            return None
+        with path.open("rb") as handle:
+            incident = json.loads(handle.read(1_048_577))["incident"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    if not isinstance(incident, dict) or incident.get("resolved") or incident.get("expired"):
+        return None
+    return incident
+
+
+def provider_holds() -> bool:
+    """The receiver still holds its queue for a Claude limit, by its own rule (providerHoldsDrain): its stored pause, or
+    the watcher's open incident with a reset not yet two minutes past, unless a turn ended normally after the latest
+    sign of the limit (providerServedAfterLimit). Esc then would only send an offer the CLI already queued into the
+    same limit and bring the menu back (Codex on PR 638). Unreadable means no hold: it must not keep a bot deaf."""
+    now_ms = time.time() * 1000
+    incident = limit_incident()
+    reset = incident.get("reset_epoch_ms") if incident else None
+    limited = type(reset) is int and reset + 120_000 > now_ms and reset < now_ms + 8 * 86_400_000
+    seen = incident.get("event_epoch_ms") if incident else None
+    try:
+        with closing(sqlite3.connect(f"file:{STATE_DIR / 'messages.db'}?mode=ro", uri=True, timeout=5)) as db:
+            row = db.execute("SELECT value FROM delivery_runtime WHERE key='provider_pause_until'").fetchone()
+            try:
+                limited = limited or bool(row and float(row[0]) > now_ms)
+            except (TypeError, ValueError):
+                pass
+            if not limited:
+                return False
+            refused = db.execute(
+                "SELECT max(closed_at) FROM delivery_turns WHERE close_kind = 'stop_failure' AND closed_at IS NOT NULL "
+                "AND (lower(coalesce(close_detail, '')) LIKE '%limit%' OR lower(coalesce(close_detail, '')) LIKE '%credit%')"
+            ).fetchone()[0]
+            since = max(refused or 0, seen if type(seen) is int else 0)
+            return not (since and db.execute(
+                "SELECT 1 FROM delivery_turns WHERE close_kind = 'stop' AND closed_at > ? LIMIT 1", (since,)).fetchone())
+    except sqlite3.Error:
+        return limited
+
+
+def detached(session: str) -> bool:
+    """Nobody sits at this session's terminal: a key there belongs to whoever is."""
+    try:
+        listed = subprocess.run(["screen", "-ls"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return re.search(rf"^\s*{re.escape(session)}\s.*\(Detached\)", listed.stdout, re.MULTILINE) is not None
+
+
 def unblock_foreground() -> None:
     # A read only, without the lock: most minutes nobody waits and the lock stays free for its owners.
     if (waiting_age() or 0) < UNBLOCK_AFTER_SECONDS:
@@ -189,20 +271,33 @@ def unblock_foreground() -> None:
             pass
         session = own_screen()
         text = screen_text(session) if session else None
-        if not text or not BACKGROUND_HINT.search("\n".join(text.rstrip().splitlines()[-15:])):
+        tail = "\n".join(text.rstrip().splitlines()[-15:]) if text else ""
+        if limit_menu_shown(text):
+            # The menu decides alone: a key for anything else under it would land in the menu (Codex on PR 638).
+            if provider_holds():
+                return
+            # Read again right before the key: the request still waits, the menu is still the last thing on the screen,
+            # and nobody sits at the terminal. It narrows the window between the snapshot and the key to a moment.
+            fresh = screen_text(session) if (waiting_age() or 0) >= UNBLOCK_AFTER_SECONDS else None
+            if not limit_menu_shown(fresh) or not detached(session):
+                return
+            key, where, name, done = ESC, "behind Claude's limit menu", "Esc", "sent Esc (close the menu)"
+        elif BACKGROUND_HINT.search(tail):
+            key, where, name, done = CTRL_B, "behind a foreground command", "Ctrl+B", "pressed Ctrl+B (run in background)"
+        else:
             return
         try:
-            pressed = subprocess.run(["screen", "-S", session, "-p", "0", "-X", "stuff", CTRL_B],
+            pressed = subprocess.run(["screen", "-S", session, "-p", "0", "-X", "stuff", key],
                                      capture_output=True, timeout=10)
         except (OSError, subprocess.SubprocessError) as error:
-            log(f"a message waited {age}s behind a foreground command; Ctrl+B not sent: {error}")
+            log(f"a message waited {age}s {where}; {name} not sent: {error}")
             return
         if pressed.returncode:
-            log(f"a message waited {age}s behind a foreground command; Ctrl+B not sent: screen {session} answered {pressed.returncode}")
+            log(f"a message waited {age}s {where}; {name} not sent: screen {session} answered {pressed.returncode}")
             return
         UNBLOCK_STATE.parent.mkdir(parents=True, exist_ok=True)
         UNBLOCK_STATE.write_text(f"{time.time():.0f}\n", encoding="utf-8")
-        log(f"a message waited {age}s behind a foreground command: pressed Ctrl+B (run in background) in {session}")
+        log(f"a message waited {age}s {where}: {done} in {session}")
     finally:
         lock.close()
 
