@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-10.ad8c457821d7`
+- Реліз: `2026-12-10.1f7f587f58d5`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `ad8c457821d7278825addc3e29406c6a751dd1bb`
+- Ревізія вихідного комплекту: `1f7f587f58d5c28a664d0c08a911e79658e85511`
 - Дата релізу: `2026-12-10`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,8 +19,8 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Codex review: the file name survives Telegram's own parser
-    A file from tg-send-file reaches the chat under its own name
+    Codex review: the Starter probe reaches its FATAL line and keeps the key home
+    A Starter install that stops on its OpenAI check names OpenAI's answer
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

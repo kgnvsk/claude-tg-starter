@@ -2037,7 +2037,17 @@ if [ "$STARTER_FOUNDATION_REQUIRED" = 1 ]; then
   # its baseline is accepted. Auth and Telegram are checked at later stages.
   runuser -u "$AGENT_USER" -- env HOME="$H" \
     "$H/bin/onboarding-status" --foundation-only --strict || {
-      echo "FATAL: базові можливості Novsky Starter ще не готові. Перевір OpenAI API key, доступ і баланс API та повідомлення перевірки вище; повтори встановлення." >&2
+      # OpenAI's own answer goes in the line Novsky shows: without it a student's install stopped twice on this step
+      # with nothing to act on (10.12.2026). The probe asks OpenAI once per key memory-index uses, as the agent user,
+      # and prints «ok» or why not; a probe that hangs or breaks leaves the plain message.
+      why="$(runuser -u "$AGENT_USER" -- env HOME="$H" \
+        timeout 75 python3 "$KIT/assets/lib/openai-key-probe.py" "$H/bin/memory-index" 2>/dev/null)" || why=""
+      why="${why%%$'\n'*}"
+      if [ "$why" = ok ]; then
+        echo "FATAL: базові можливості Novsky Starter ще не готові, хоча ключ OpenAI працює: дивись повідомлення перевірки вище; повтори встановлення." >&2
+      else
+        echo "FATAL: базові можливості Novsky Starter ще не готові: ${why:-OpenAI не відповів на перевірку ключа}. Виправ це й повтори встановлення." >&2
+      fi
       exit 1
     }
   rm -f "$H/.claude/product/starter-foundation-pending"
