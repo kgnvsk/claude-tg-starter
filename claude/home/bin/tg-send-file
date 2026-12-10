@@ -110,6 +110,7 @@ class StreamingMultipart:
 
 
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+NAME_ESCAPES = {"%": "%25", "\\": "%5C", '"': "%22", "\r": "%0D", "\n": "%0A"}
 CHAT_ID = re.compile(r"(?:[1-9][0-9]*|-[1-9][0-9]*)\Z")
 BOT_TOKEN = re.compile(r"[A-Za-z0-9:_-]+\Z")
 
@@ -299,7 +300,8 @@ def read_outbox_file(argument: str) -> tuple[str, bytes]:
     )
     if identity(before) != identity(after) or len(data) != after.st_size:
         raise SendError("tg-send-file: file changed while being read")
-    return resolved.name, data
+    # A Linux name may hold bytes that are no UTF-8 (surrogate escapes); the upload and the history row both need text.
+    return re.sub("[\ud800-\udfff]", "_", resolved.name), data
 
 
 def multipart(
@@ -313,8 +315,10 @@ def multipart(
 ) -> tuple[bytes, str]:
     boundary = f"tg-send-file-{secrets.token_hex(16)}"
     marker = boundary.encode("ascii")
-    ascii_name = re.sub(r"[^A-Za-z0-9._-]", "_", filename) or "document"
-    encoded_name = urllib.parse.quote(filename, safe="")
+    # The file's own name. Telegram reads filename and ignores RFC 5987's filename*, so «Chics_CFO_волна1_v2.xlsx» reached
+    # the chat as «Chics_CFO______1_v2.xlsx» (Chics, 10.12.2026). Its parser takes «\» as an escape and percent-decodes
+    # the value (tdlib HttpReader), so «%», «\», the quote and line breaks go percent-encoded and arrive as themselves.
+    quoted_name = "".join(NAME_ESCAPES.get(c, c) for c in filename) or "document"
     parts = [
         b"--" + marker,
         b'Content-Disposition: form-data; name="chat_id"',
@@ -336,10 +340,7 @@ def multipart(
     parts.extend(
         (
             b"--" + marker,
-            (
-                f'Content-Disposition: form-data; name="{file_field}"; '
-                f'filename="{ascii_name}"; filename*=UTF-8\'\'{encoded_name}'
-            ).encode("ascii"),
+            f'Content-Disposition: form-data; name="{file_field}"; filename="{quoted_name}"'.encode("utf-8"),
             f"Content-Type: {mimetypes.guess_type(filename)[0] or 'application/octet-stream'}".encode("ascii"),
             b"",
             data,

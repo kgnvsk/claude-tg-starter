@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-10.ca683ee8b60f`
+- Реліз: `2026-12-10.ad8c457821d7`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `ca683ee8b60f7eb8cda7b7d1dc99cb8fe02df1eb`
+- Ревізія вихідного комплекту: `ad8c457821d7278825addc3e29406c6a751dd1bb`
 - Дата релізу: `2026-12-10`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,10 +19,8 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    tests: the bridge's 6to4 relay range is not a server address
-    install-plugins: only a read that finds no declaration lets a retired marketplace record stay (Codex review)
-    install-plugins: keep the CLI record instead of an unscoped remove (Codex review)
-    install-plugins: a retired marketplace already out of user settings is removed from every scope
+    Codex review: the file name survives Telegram's own parser
+    A file from tg-send-file reaches the chat under its own name
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не
