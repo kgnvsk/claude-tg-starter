@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-10.1f7f587f58d5`
+- Реліз: `2026-12-10.f8140038d306`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `1f7f587f58d5c28a664d0c08a911e79658e85511`
+- Ревізія вихідного комплекту: `f8140038d306f37cfcffb3b371a4bb12784914a8`
 - Дата релізу: `2026-12-10`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,8 +19,8 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Codex review: the Starter probe reaches its FATAL line and keeps the key home
-    A Starter install that stops on its OpenAI check names OpenAI's answer
+    Plugin check tests: no install names in the comment; the fixture's records hold objects
+    Plugin check accepts the entry declarations Claude Code 2.1.341 writes
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

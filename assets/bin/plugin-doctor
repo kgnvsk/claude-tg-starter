@@ -31,6 +31,9 @@ RECORD_FIELDS = {
 # same second, does not. Demanding it rejected a healthy install and blocked the
 # whole update, so it is checked only when the CLI actually wrote it.
 OPTIONAL_RECORD_FIELDS = {"gitCommitSha"}
+# Claude Code 2.1.341 also copies the marketplace entry's declarations (skills, strict, relativeSource) into the
+# record: every fresh install of 10.12.2026 stopped here. It is a JSON object, never a string.
+OPTIONAL_OBJECT_FIELDS = {"entryDeclarations"}
 
 
 class DoctorError(ValueError):
@@ -516,12 +519,15 @@ def validate_install(
         record,
         RECORD_FIELDS,
         "метадані встановлених плагінів",
-        OPTIONAL_RECORD_FIELDS,
+        OPTIONAL_RECORD_FIELDS | OPTIONAL_OBJECT_FIELDS,
     )
     declared = (RECORD_FIELDS | (OPTIONAL_RECORD_FIELDS & set(record))) - {"scope"}
     if record.get("scope") != "user" or any(
         not isinstance(record.get(field), str) or not record[field]
         for field in declared
+    ) or any(
+        field in record and not isinstance(record[field], dict)
+        for field in OPTIONAL_OBJECT_FIELDS
     ):
         raise DoctorError("метадані встановлених плагінів некоректні")
     plugin, marketplace = plugin_parts(plugin_id)
