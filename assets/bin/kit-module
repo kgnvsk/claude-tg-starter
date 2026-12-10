@@ -100,8 +100,10 @@ case "${1:-}" in
     dir="$(module_dir "${2:-}")"
     name="$2"
     shift 2
-    bash "$dir/setup.sh" "$@"
     install -d -m 700 "$STATE"
+    # One setup of a module at a time: the job after a kit update (modules-after-update) and the agent itself may
+    # start the same one (Codex review, 10.12.2026). flock -o keeps the lock in flock, out of a daemon the setup starts.
+    flock -o "$STATE/.$name.lock" bash "$dir/setup.sh" "$@"
     current="$(release)"
     printf '%s\n' "${current:-невідомий випуск} · $(date -u +%Y-%m-%dT%H:%MZ)" > "$STATE/$name"
     ;;

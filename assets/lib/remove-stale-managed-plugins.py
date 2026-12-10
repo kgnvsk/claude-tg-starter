@@ -2,7 +2,8 @@
 """Remove the install of the plugins the reviewed policy change retires.
 
 update.sh runs it as the agent, in the window, after install-core has turned them off, with the plugin ids
-preflight-maintenance-plugins.py printed: example-skills from Premium Kit 2026-08-15.ad3c045409ea. Each one's own
+preflight-maintenance-plugins.py printed: marketing-skills and superpowers (10.12.2026), and example-skills too from
+Premium Kit 2026-08-15.ad3c045409ea. Each one's own
 cache folder goes, every version, then its ledger record. No `claude plugin` command runs here: near the end of a
 login the CLI can wipe it (kit #186). A link the agent planted could only point this at what the agent may delete
 anyway; links are refused all the same.

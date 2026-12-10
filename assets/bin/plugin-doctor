@@ -118,11 +118,11 @@ def read_stable_file(
         raise DoctorError(f"{label}: некоректний об’єкт") from None
 
 
-def read_json_descriptor(descriptor: int, label: str) -> dict[str, Any]:
+def read_json_descriptor(descriptor: int, label: str, strict: bool = True) -> dict[str, Any]:
     try:
         raw_bytes = read_stable_file(descriptor, label, MAX_JSON_BYTES)
         raw = raw_bytes.decode("utf-8")
-        value = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
+        value = json.loads(raw, object_pairs_hook=reject_duplicate_keys) if strict else json.loads(raw)
     except DoctorError:
         raise
     except (OSError, UnicodeDecodeError, ValueError, RecursionError):
@@ -189,11 +189,11 @@ def entry_exists(directory_fd: int, name: str) -> bool:
     return True
 
 
-def read_json_at(directory_fd: int, name: str, label: str) -> dict[str, Any]:
+def read_json_at(directory_fd: int, name: str, label: str, strict: bool = True) -> dict[str, Any]:
     descriptor = open_trusted_file_at(directory_fd, name, label)
     try:
         os.lseek(descriptor, 0, os.SEEK_SET)
-        return read_json_descriptor(descriptor, label)
+        return read_json_descriptor(descriptor, label, strict)
     finally:
         os.close(descriptor)
 
@@ -549,11 +549,15 @@ def validate_install(
             # carries marketplace.json and no plugin.json at all, and its
             # recorded version is the repository sha rather than a release. The
             # payload is identified there by name, so that is what we match.
+            # The plugin's own manifests are the author's files and are read the way Claude CLI reads them: the
+            # last of repeated keys wins. marketing-skills shipped plugin.json with four "version" keys on
+            # 09.12.2026; the CLI installed it, this check refused it, and every install that day stopped here.
             if entry_exists(manifest_directory_fd, "plugin.json"):
                 manifest = read_json_at(
                     manifest_directory_fd,
                     "plugin.json",
                     "маніфест плагіна",
+                    strict=False,
                 )
                 # A manifest need not declare a version: frontend-design ships
                 # plugin.json with none, and the ledger then records the sha the
@@ -572,6 +576,7 @@ def validate_install(
                     manifest_directory_fd,
                     "marketplace.json",
                     "маніфест набору плагінів",
+                    strict=False,
                 )
                 entries = manifest.get("plugins")
                 matches = isinstance(entries, list) and any(

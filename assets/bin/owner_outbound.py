@@ -127,7 +127,7 @@ def known_ids(home: Path, via: str, peer=None) -> set[str]:
                 try:
                     row = json.loads(line)
                     if matches(row) and row.get('message_id'):
-                        found.add(str(row['message_id']))
+                        found.update(str(row['message_id']).split(','))  # a Telegram album: its ids, joined
                 except (ValueError, AttributeError):
                     pass
     except OSError:
@@ -136,7 +136,7 @@ def known_ids(home: Path, via: str, peer=None) -> set[str]:
         try:
             row = json.loads(path.read_text())
             if matches(row) and row.get('state') == 'sent' and row.get('message_id'):
-                found.add(str(row['message_id']))
+                found.update(str(row['message_id']).split(','))
         except (OSError, ValueError, AttributeError):
             pass
     return found

@@ -1930,7 +1930,7 @@ fi
 # as it is. A setup that fails is said and the install goes on: the module stays in the kit and the agent sets it up
 # later from the owner's chat. Only for a new agent: Novsky stops the bot before every run of this script, and the
 # setups fetch packages (the WhatsApp bridge builds with Go for minutes), so an update or a repeat run on a working
-# agent sets nothing up; that agent sets a module up itself on the first request. Novsky gives this script 30 minutes,
+# agent sets nothing up here: a job of its own does it once the bot is back (the else branch). Novsky gives this script 30 minutes,
 # so the modules get what is left of its first 25. timeout runs inside the agent's own session (runuser starts a new
 # one): on expiry it ends the whole setup, downloads and builds included, killing what is still there 30 s later.
 # A repeat of a first install that stopped on the way (MODULES_PENDING) sets them up as the first run would have.
@@ -1954,6 +1954,33 @@ if [ "$NEW_AGENT" = 1 ] || [ -e "$MODULES_PENDING" ]; then
       || echo "  ⚠ модуль $preinstall_module зараз не поставився; агент поставить його сам: kit-module setup $preinstall_module" >&2
   done
   rm -f "$MODULES_PENDING"
+else
+  # Owner, 10.12.2026: «все это должно ставиться сразу, а не где-то там в запасе». An agent that is updated gets the
+  # same modules, and the ones it has follow the kit. Its bot is stopped while this script runs, so the setups go to a
+  # job of their own: systemd starts it (nothing of this run is inherited, the installer's lock included), it waits for
+  # the bot to be back and runs modules-after-update as the agent. Root-installed modules stay with their installers.
+  after_update_modules=()
+  for preinstall_module in instagram-dm youtube-comments meta-ads personal-inbox; do
+    product_has_feature "$preinstall_module" || continue
+    [ -f "$KIT/modules/$preinstall_module/setup.sh" ] || continue
+    case "$preinstall_module" in
+      instagram-dm) [ "$MODULE_INSTAGRAM_DM" != 1 ] || continue ;;
+      youtube-comments) [ "$MODULE_YOUTUBE_COMMENTS" != 1 ] || continue ;;
+    esac
+    after_update_modules+=("$preinstall_module")
+  done
+  if [ "${#after_update_modules[@]}" -gt 0 ]; then
+    # The job sets up nothing once another kit is in place (this update rolled back or replaced); a repeat of this
+    # update stops the job an earlier attempt left waiting; Type=exec reports a job that did not start (Codex, 10.12).
+    after_update_release="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("releaseId", ""))' \
+      "$KIT/RELEASE.json" 2>/dev/null || true)"
+    echo "  модулі ${after_update_modules[*]}: агент поставить або оновить їх сам після запуску (журнал ~/logs/modules-after-update.log)"
+    systemctl stop "kit-modules-$AGENT_USER.service" >/dev/null 2>&1 || true
+    systemd-run --quiet --collect --service-type=exec --unit "kit-modules-$AGENT_USER" --uid "$AGENT_USER" \
+      "$KIT/assets/lib/install-env" "$H" "$KIT/assets/lib/modules-after-update" "$KIT" "$AGENT_SERVICE" \
+      "${after_update_release:-unknown}" "${after_update_modules[@]}" </dev/null \
+      || echo "  ⚠ модулі після оновлення не заплановано; агент поставить їх сам: kit-module setup <модуль>" >&2
+  fi
 fi
 # END product modules preinstall
 

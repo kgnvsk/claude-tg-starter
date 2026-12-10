@@ -556,7 +556,7 @@ require_primary_service_stopped
 # A changed managed-plugin policy needs a separate migration with its own
 # rollback plan. A normal kit update keeps the installed CLI/plugin cache and
 # checks the local pinned source before install-core changes any live file.
-# The one reviewed change is let through and names the plugins it retires.
+# A reviewed change is let through and names the plugins it retires.
 RETIRED_PLUGINS="$(python3 "$KIT/assets/lib/preflight-maintenance-plugins.py" "$KIT" "$H")"
 # With an unchanged golden, use the staged verifier. When this kit advances
 # only its reviewed golden, the installed verifier must inspect the old local

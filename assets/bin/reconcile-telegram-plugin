@@ -42,6 +42,8 @@ PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
         "ea0b2ab4cf08f911a87f675cfb7468ce87fcdb16bbf4e3d4791bed1267e454c0",
         # ca181d473d98 Merge pull request #597 from kgnvsk/fix/bot-username-any-20261204
         "f0e52cacc11b8116718538e0effe2ca28571d45c134c8091f41ff702db21ad39",
+        # a0525e47819d Merge pull request #613 (installer seated as superadmin), released as 2026-12-07.a0525e47819d.
+        "a17e131f1af438794009f09d5ab5977f50d148efd8806b3d238472d1fd596c02",
         # The golden before a group mention by any of the bot's active names reaches the bot.
         "ed8411ecffc05ecb0c003a656ac2415b3af681aa77781438b6e123f0ae8eb3c3",
         # The golden before The golden before a side session's copy stays inert and a copy its session starts again asks for a clean restart.

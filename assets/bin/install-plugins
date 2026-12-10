@@ -338,6 +338,21 @@ plugin = report.get("plugin") if isinstance(report, dict) else ""
 print(plugin if isinstance(plugin, str) else "")
 '
 }
+# The line the owner reads names the plugin and the doctor's reason, not only that the check failed.
+doctor_failure_reason() {
+  python3 -c '
+import json, sys
+try:
+    report = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(0)
+if not isinstance(report, dict):
+    raise SystemExit(0)
+parts = [report.get(key) for key in ("plugin", "reason")]
+line = ": ".join(part for part in parts if isinstance(part, str) and part)
+print("".join(ch for ch in line if ch.isprintable())[:300])
+'
+}
 
 # A plugin already on disk is never reinstalled above, so a contract that has
 # since grown a skill leaves the cache one skill short: the check refuses, the
@@ -349,10 +364,11 @@ if ! doctor_report="$("$PLUGIN_DOCTOR" --json 2>/dev/null)"; then
   if [ -n "$stale_plugin" ] &&
      "$CLAUDE" plugin update "$stale_plugin" </dev/null >/dev/null 2>&1; then
     echo "  ↻ $stale_plugin (оновлено під розширений контракт)"
-    "$PLUGIN_DOCTOR" --json >/dev/null 2>&1 && repaired=0
+    doctor_report="$("$PLUGIN_DOCTOR" --json 2>/dev/null)" && repaired=0
   fi
   if [ "$repaired" -ne 0 ]; then
-    echo "FATAL: встановлені плагіни не пройшли локальну перевірку" >&2
+    doctor_reason="$(printf '%s' "$doctor_report" | doctor_failure_reason)"
+    echo "FATAL: встановлені плагіни не пройшли локальну перевірку${doctor_reason:+ ($doctor_reason)}" >&2
     exit 1
   fi
 fi

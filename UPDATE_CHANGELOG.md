@@ -1,9 +1,9 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-08.c0889aa2e666`
+- Реліз: `2026-12-10.de39786d6f45`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `c0889aa2e66681284d061299e347c1aa4e032b7d`
-- Дата релізу: `2026-12-08`
+- Ревізія вихідного комплекту: `de39786d6f454b1821092da7c58e814033474f40`
+- Дата релізу: `2026-12-10`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
 
@@ -19,8 +19,21 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    scheduler: 2 MB only for a million-token model; the cut keeps whole characters
-    scheduler: a check's output reaches the task whole up to 2 MB
+    personal-inbox: third Codex pass (kept consent binding, «..», stale folder drafts, wrong authors, fingerprint)
+    personal-inbox: second Codex pass (request tied to the draft everywhere, old orders, exact states)
+    personal-inbox: Codex review of the block (consent bound to the showing, files after consent, partial outcomes)
+    telegram-personal: second Codex pass (what a plan checks, empty downloads, admins)
+    Skills diet, review: a git checkout updates too; ~/bin/tender-watch stays
+    corporate: worker skill copies follow Claude Code's rules; both readers refuse unsafe paths
+    telegram-personal: Codex review of the block (plans, files, people, folders)
+    personal-inbox skill and readme: what his accounts can do now
+    personal-inbox: files, voice, replies, forwards, groups and folders, as a person would
+    telegram-personal: everything a person does in their own Telegram
+    Premium: no marketing-skills, superpowers or tender-watch; updates retire them
+    corporate: company sessions list only the skills the owner's session lists
+    Modules after an update: only for the release planned, one setup at a time
+    Receiver reconciler accepts the receiver of release 2026-12-07.a0525e47819d
+    Install: an author's plugin manifest no longer stops it; updated agents get the modules
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

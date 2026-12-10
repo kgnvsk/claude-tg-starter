@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Refuse an in-place kit update if its managed plugin contract would change.
 
-The one reviewed change is accepted; the plugins it retires are printed, one per line, for update.sh.
+A reviewed change is accepted; the plugins it retires are printed, one per line, for update.sh.
 """
 
 from __future__ import annotations
@@ -19,23 +19,40 @@ FILES = (
     "managed-plugins.json",
     "plugin-contract.json",
 )
-# The one reviewed change of policy and contract: SHA-256 of FILES installed -> staged, and the plugins it retires.
+# The reviewed changes of policy and contract: SHA-256 of FILES installed -> staged, and the plugins each retires.
 # Premium Kit 2026-08-15.ad3c045409ea, the first build AI Dealer sent buyers on 15.08.2026 (and every build from
 # 12.08), still enables example-skills@anthropic-agent-skills and requires every enabled plugin; from
-# 2026-08-15.9c7da51afd24 it is managed and off and only Telegram is required, nothing else differs. In the window,
-# after install-core has turned it off, update.sh removes its install (remove-stale-managed-plugins.py) and
-# plugin-doctor checks the result (07.12.2026).
+# 2026-08-15.9c7da51afd24 it is managed and off and only Telegram is required. Owner, 10.12.2026: marketing-skills
+# and superpowers go too (no call in 30 days on Арти, Кеш or Кнопа; the marketing list alone was 43.8K of the 71K
+# characters of skills every session carried). Both earlier policies move straight to this one. In the window,
+# after install-core has turned them off, update.sh removes their installs (remove-stale-managed-plugins.py) and
+# plugin-doctor checks the result. A release archive and a git checkout (DEPLOY.md: git pull, then update.sh) carry
+# the same policy in other bytes: build_product sorts every list, the committed managed-plugins.json keeps the
+# manifest's order. Each moves to its own kind.
+RELEASE = (
+    "5c2a112e0f84f6b7aed96b75400a1172109ae191c11f80c21d9600455285c215",
+    "21b5810ea597d3f4e6e7ecf70c62a85e674e4d61f3417bb17d541dc1c0fecad2",
+)
+CHECKOUT = (
+    "2e6a1d859da077a8b24c0d227123785bcedb5cf6b460c69e88ebec93a0a83be3",
+    "21b5810ea597d3f4e6e7ecf70c62a85e674e4d61f3417bb17d541dc1c0fecad2",
+)
+RETIRED = ("marketing-skills@marketingskills", "superpowers@superpowers-marketplace")
 REVIEWED_TRANSITIONS = {
     (
         "42f9c48df1f55890529f8fd6ea8a93adeb53f6f3b3fd0b0a3b1b103e21f30f34",
         "c90eba47d7562312ee47957d80f235bdfc0437414edc6a7efda930479bb51598",
-    ): (
-        (
-            "d7f838aadb7c5844bffd47a3268f1e9447e908f0c8980674be9b3e4d0fb87672",
-            "7d077a2a8d6c3dda8237f79b7d6077db1aa1120bf4c1d6b80d01e550b0372dd4",
-        ),
-        ("example-skills@anthropic-agent-skills",),
-    ),
+    ): (RELEASE, ("example-skills@anthropic-agent-skills", *RETIRED)),
+    # Every release from 2026-08-15.9c7da51afd24 to 2026-12-08.c0889aa2e666.
+    (
+        "d7f838aadb7c5844bffd47a3268f1e9447e908f0c8980674be9b3e4d0fb87672",
+        "7d077a2a8d6c3dda8237f79b7d6077db1aa1120bf4c1d6b80d01e550b0372dd4",
+    ): (RELEASE, RETIRED),
+    # Every commit of main from then to e23b9a48.
+    (
+        "7efa325ce0ac23e5bf3d54050b2914b95f7c864e7d172d29bd5b738224e9eac1",
+        "7d077a2a8d6c3dda8237f79b7d6077db1aa1120bf4c1d6b80d01e550b0372dd4",
+    ): (CHECKOUT, RETIRED),
 }
 MAX_BYTES = 1024 * 1024
 SHA256 = re.compile(r"^[0-9a-f]{64}$")

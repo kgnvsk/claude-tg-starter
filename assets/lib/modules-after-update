@@ -1,0 +1,52 @@
+#!/bin/bash
+# The full kit's modules for an agent that was updated (install-core «product modules preinstall», owner 10.12.2026:
+# «все это должно ставиться сразу, а не где-то там в запасе»). systemd starts it as the agent once install-core has
+# run; it waits for the bot to be back, then sets up, the agent's own way (kit-module setup), each module named that
+# is not set up yet or was set up from an older release. A repeat setup keeps sign-ins and state and stops on a helper
+# the owner changed. What does not set up is said in the log and left for the agent: kit-module setup <module>.
+# It works only for the release it was planned with: an update that was rolled back, or replaced by another one, puts
+# a different kit in place, and then nothing is set up (Codex review, 10.12.2026).
+# Usage: modules-after-update KIT SERVICE RELEASE MODULE...
+set -u
+kit="$1"
+service="$2"
+expected="$3"
+shift 3
+mkdir -p "$HOME/logs"
+exec >> "$HOME/logs/modules-after-update.log" 2>&1
+echo "== $(date -u +%Y-%m-%dT%H:%MZ) після оновлення кита до $expected: $*"
+release_now() {
+  python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("releaseId", ""))' \
+    "$kit/RELEASE.json" 2>/dev/null || true
+}
+free_enough() {
+  local free_kb
+  free_kb="$(df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 {print $4}')"
+  [[ "$free_kb" =~ ^[0-9]+$ ]] && [ "$free_kb" -ge 3145728 ]
+}
+for _ in $(seq 120); do
+  systemctl is-active --quiet "$service" && break
+  sleep "${MODULES_AFTER_UPDATE_POLL:-30}"
+done
+if ! systemctl is-active --quiet "$service"; then
+  echo "бот не запустився за годину: модулі поставить наступне оновлення або сам агент"
+  exit 0
+fi
+for module in "$@"; do
+  if [ "$(release_now)" != "$expected" ]; then
+    echo "на місці вже інший комплект, ніж $expected (оновлення повернуто або замінено): модулі не ставлю"
+    exit 0
+  fi
+  record="$HOME/.claude/product/modules/$module"
+  if [ -f "$record" ] && [ "$(sed -n '1s/ · .*//p' "$record")" = "$expected" ]; then
+    continue
+  fi
+  if ! free_enough; then
+    echo "на диску менше 3 ГБ: решту модулів не ставлю, агент поставить їх сам, коли звільниться місце"
+    exit 0
+  fi
+  echo "модуль $module: ставлю"
+  timeout -k 30 1800 env KIT_MODULE_KIT="$kit" "$kit/assets/bin/kit-module" setup "$module" </dev/null \
+    || echo "⚠ модуль $module зараз не поставився; агент поставить його сам: kit-module setup $module"
+done
+echo "== готово"
