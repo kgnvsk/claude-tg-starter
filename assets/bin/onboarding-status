@@ -376,6 +376,11 @@ def claude_authenticated() -> bool:
 
 def codex_authenticated() -> bool:
     command = str(CODEX_BIN) if CODEX_BIN.is_file() else "codex"
+    try:  # ChatGPT ended this login: the status below reads only the local file, codex-image-generate left the mark
+        if (HOME / "logs/codex-login-ended").stat().st_mtime > (HOME / ".codex/auth.json").stat().st_mtime:
+            return False
+    except OSError:
+        pass
     code, output = command_output([command, "login", "status"])
     return code == 0 and "Logged in" in output
 

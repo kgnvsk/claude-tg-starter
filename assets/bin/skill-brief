@@ -92,6 +92,42 @@ def listing_cap(settings: dict[str, object]) -> int:
     return max(1, int(DEFAULT_CONTEXT_CHARS * fraction))
 
 
+def plugin_skill_dirs(root: Path, plugin_id: str, record: dict, manifest: dict):
+    """A plugin may share its root with other entries of the same marketplace."""
+    name, _, vendor = plugin_id.rpartition("@")
+    entry = record.get("entryDeclarations", {})
+    if not isinstance(entry, dict):
+        raise ValueError(f"некоректний опис плагіна {plugin_id}")
+    declared = entry.get("skills") if entry.get("relativeSource") in (".", "./") else None
+    catalog_path = root / ".claude-plugin/marketplace.json"
+    if declared is None and catalog_path.is_file():
+        catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+        if isinstance(catalog, dict) and catalog.get("name") == vendor:
+            entries = catalog.get("plugins", [])
+            if not isinstance(entries, list):
+                raise ValueError(f"некоректний список плагінів для {plugin_id}")
+            for item in entries:
+                if isinstance(item, dict) and item.get("name") == name and item.get("source") in (".", "./"):
+                    declared = item.get("skills")
+                    break
+    if declared is None:
+        extra = manifest.get("skills", [])
+        if not extra and not (root / "skills").exists() and (root / "SKILL.md").is_file():
+            declared = ["."]
+        else:
+            declared = ["skills", *(extra if isinstance(extra, list) else [extra])]
+    for raw in declared if isinstance(declared, list) else [declared]:
+        if not isinstance(raw, str) or not raw or Path(raw).is_absolute() or ".." in Path(raw).parts:
+            raise ValueError(f"некоректний шлях навички плагіна {plugin_id}")
+        folder = root / raw
+        if not folder.resolve().is_relative_to(root):
+            raise ValueError(f"шлях навички поза плагіном {plugin_id}")
+        paths = [folder / "SKILL.md"] if (folder / "SKILL.md").is_file() else folder.glob("*/SKILL.md")
+        for path in paths:
+            if path.is_file() and path.resolve().is_relative_to(root):
+                yield path.parent
+
+
 def active_plugin_roots(settings: dict[str, object]) -> list[tuple[Path, str]]:
     enabled = settings.get("enabledPlugins", {})
     if not isinstance(enabled, dict):
@@ -130,13 +166,14 @@ def active_plugin_roots(settings: dict[str, object]) -> list[tuple[Path, str]]:
         if not separator or not plugin_name:
             raise ValueError(f"ідентифікатор плагіна {plugin_id} некоректний")
         manifest_path = root / ".claude-plugin" / "plugin.json"
+        manifest = {}
         if manifest_path.is_file():
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             manifest_name = manifest.get("name") if isinstance(manifest, dict) else None
             if not isinstance(manifest_name, str) or not manifest_name:
                 raise ValueError(f"маніфест плагіна {plugin_id} некоректний")
             plugin_name = manifest_name
-        roots.append((root, plugin_name))
+        roots.extend((folder, plugin_name) for folder in plugin_skill_dirs(root, plugin_id, record, manifest))
     return roots
 
 
@@ -154,7 +191,8 @@ def inventory(settings: dict[str, object]) -> list[tuple[str, int, bool]]:
     for root, prefix in [(SKILLS_DIR, ""), *active_plugin_roots(settings)]:
         if not root.is_dir():
             continue
-        for path in root.rglob("SKILL.md"):
+        paths = [root / "SKILL.md"] if prefix else root.rglob("SKILL.md")
+        for path in paths:
             m = FRONTMATTER.match(path.read_text(encoding="utf-8", errors="replace"))
             front = m.group(1) if m else ""
             found = read_description(front) if m else None

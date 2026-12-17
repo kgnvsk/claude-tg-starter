@@ -52,6 +52,7 @@ MANAGED_BIN_NAMES = frozenset(
         "provider-quota",
         "claude-login",
         "claude-telegram-bot",
+        "codex-image-cutout",
         "codex-image-generate",
         "codex-image-result",
         "delivery-shadow-report",

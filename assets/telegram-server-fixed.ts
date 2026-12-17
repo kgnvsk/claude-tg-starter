@@ -1429,6 +1429,21 @@ const reactionInsert = MSG_DB.prepare(
 MSG_DB.run(`CREATE TABLE IF NOT EXISTS confirm_buttons (
   token TEXT PRIMARY KEY, chat_id TEXT NOT NULL, message_id INTEGER, issued_at INTEGER NOT NULL, pressed_at INTEGER
 )`)
+for (const column of ['parts TEXT', 'reaction_id INTEGER']) {
+  if (MSG_DB.query("SELECT 1 FROM pragma_table_info('confirm_buttons') WHERE name=?").get(column.split(' ')[0]!)) continue
+  try { MSG_DB.run(`ALTER TABLE confirm_buttons ADD COLUMN ${column}`) }
+  catch (error) { if (!String(error).includes('duplicate column name')) throw error }
+}
+// Only Telegram IDs and the line breaks removed by chunk(). Both the receiver and the passive
+// hook read the same archived parts. Deleting a message also removes it from the question.
+MSG_DB.run(`CREATE INDEX IF NOT EXISTS idx_confirm_message ON confirm_buttons(chat_id, message_id)`)
+MSG_DB.run(`CREATE VIEW IF NOT EXISTS confirm_question_parts AS
+  SELECT b.chat_id, b.message_id, p.key AS ordinal, json_extract(p.value, '$[0]') AS part_id, m.thread_id,
+         nullif(m.text, '(deleted)') || json_extract(p.value, '$[1]') AS body
+  FROM confirm_buttons b JOIN json_each(b.parts) p
+  LEFT JOIN messages m ON m.chat_id=b.chat_id AND m.direction='out'
+    AND m.message_id=json_extract(p.value, '$[0]')
+  WHERE b.parts IS NOT NULL`)
 // Older receivers stored button presses and ordinary reactions in the same rows. Only rows already present on
 // upgrade are ambiguous. A restart must not turn a later ordinary emoji into an old unverified press.
 MSG_DB.query(`INSERT OR IGNORE INTO delivery_runtime (key, value, updated_at)
@@ -2517,7 +2532,7 @@ if (!STATIC && !SUPPRESS) setInterval(checkApprovals, 5000).unref()
 // Telegram caps messages at 4096 chars. Split long replies, preferring
 // paragraph boundaries when chunkMode is 'newline'.
 
-function chunk(text: string, limit: number, mode: 'length' | 'newline'): string[] {
+function chunk(text: string, limit: number, mode: 'length' | 'newline', breaks?: string[]): string[] {
   if (text.length <= limit) return [text]
   const out: string[] = []
   let rest = text
@@ -2532,7 +2547,9 @@ function chunk(text: string, limit: number, mode: 'length' | 'newline'): string[
       cut = para > limit / 2 ? para : line > limit / 2 ? line : space > 0 ? space : limit
     }
     out.push(rest.slice(0, cut))
-    rest = rest.slice(cut).replace(/^\n+/, '')
+    const tail = rest.slice(cut)
+    rest = tail.replace(/^\n+/, '')
+    breaks?.push(tail.slice(0, tail.length - rest.length))
   }
   if (rest) out.push(rest)
   return out
@@ -6841,7 +6858,12 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
           files: {
             type: 'array',
             items: { type: 'string' },
-            description: `Absolute file paths inside ${ATTACHMENT_OUTBOX}. ${TELEGRAM_API.localRoot ? 'Images up to 10MB send as photos (inline preview); larger images and other types as documents.' : 'Images send as photos (inline preview); other types as documents.'} Max ${TELEGRAM_API.localRoot ? '2000 MiB' : '50MB'} each.`,
+            description: `Absolute file paths inside ${ATTACHMENT_OUTBOX}. Images up to 10MB send as photos (inline preview); larger images and other types as documents. Max ${TELEGRAM_API.localRoot ? '2000 MiB' : '50MB'} each.`,
+          },
+          as_files: {
+            type: 'boolean',
+            // Owner, 17.12.2026: pictures reach people in good quality. Telegram re-encodes a photo and drops its alpha.
+            description: 'Set true to send images as files: full size, no compression, transparency kept. Use it for a transparent PNG (a cut-out), a photo in full quality and any picture the person will work with (layout, print, editing). As a photo Telegram compresses it to at most 2560 px and fills the transparency.',
           },
           confirm_button: {
             type: 'boolean',
@@ -6947,12 +6969,12 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
       // Owner, 13.11.2026: «Агент должен понимать по контексту смысл и сам вызывать эту команду». He asks for his backup
       // in any words; the agent calls this itself instead of a phrase the receiver used to wait for.
       name: 'backup_setup',
-      description: 'The agent’s private GitHub backup. Call it yourself when the owner, in his private chat, asks in any words to connect, renew, run or stop setting up the backup, says he saved the recovery key, or sends the link of his backup repository; never ask him to write a set phrase. Pass the delivery_id of his request in this turn. Steps: connect (start the setup or go on with it; once it works, its state), reconnect (sign in to GitHub again, e.g. to renew access), connect-manually (his own repository and token instead of the GitHub sign-in), repository (the link he sent, in repository), key-saved (he says the recovery key file is saved), run (make a copy now once it is set up; before that it goes on with the setup), cancel (close the setup). The program itself sends him the GitHub sign-in link with its code and the recovery key file, which you never see; a token he pastes is deleted before you get the message. The result text is what to tell him now.',
+      description: 'The agent’s private GitHub backup. Call it yourself when the owner, in his private chat, asks in any words to connect, renew, run or stop setting up the backup, says he saved the recovery key, or sends the link of his backup repository; never ask him to write a set phrase. Pass the delivery_id of his request in this turn. Steps: status (read progress or check code delivery without starting or changing anything), connect (start the setup or go on with it; once it works, its state), reconnect (sign in to GitHub again, e.g. to renew access), connect-manually (his own repository and token instead of the GitHub sign-in), repository (the link he sent, in repository), key-saved (he says the recovery key file is saved), run (make a copy now once it is set up; before that it goes on with the setup), cancel (close the setup). The program itself sends him the GitHub sign-in link with its code and the recovery key file, which you never see; a token he pastes is deleted before you get the message. Use status for questions, delays or a missing code. A code is deliberately absent from your history. Telegram acceptance does not prove reading. Never restart, cancel, change method or ask for a code because you cannot see it. Use reconnect only if the owner explicitly requests renewed access. The result text is what to tell him now.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
         properties: {
-          action: { type: 'string', enum: ['connect', 'reconnect', 'connect-manually', 'repository', 'key-saved', 'run', 'cancel'] },
+          action: { type: 'string', enum: ['status', 'connect', 'reconnect', 'connect-manually', 'repository', 'key-saved', 'run', 'cancel'] },
           delivery_id: { type: 'string', description: 'Exact delivery_id of the owner’s request in his private chat in this turn.' },
           repository: { type: 'string', description: 'For repository: the GitHub link or owner/name he sent.' },
         },
@@ -7098,6 +7120,12 @@ function forgetDeletedMessage(chatId: string, messageId: number): void {
       if (!params) continue
       const meta = params.meta ?? {}
       let changed = false
+      // The confirmed question is one instruction even when Telegram sent it in several pieces.
+      // Keep its IDs in the request itself, since the button can expire before a later deletion.
+      if (meta.kind === 'confirm_press' && String(meta.confirmed_message_ids ?? '').split(',').includes(String(messageId))) {
+        params.content = '(deleted)'
+        changed = true
+      }
       const ids = meta.coalesced_delivery_ids ? String(meta.coalesced_delivery_ids).split(',') : [row.delivery_id]
       const part = ids.indexOf(deliveryId)
       if (part >= 0 && typeof params.content === 'string') {
@@ -7467,7 +7495,8 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         const limit = Math.max(1, Math.min(access.textChunkLimit ?? MAX_CHUNK_LIMIT, MAX_CHUNK_LIMIT))
         const mode = access.chunkMode ?? 'length'
         const replyMode = access.replyToMode ?? 'first'
-        const chunks = text.length ? chunk(text, limit, mode) : []
+        const breaks = confirmToken ? [] as string[] : undefined
+        const chunks = text.length ? chunk(text, limit, mode, breaks) : []
         // Owner, 28.10.2026: «файл с описанием сразу просто готовым, как один пост». A finished video or picture with
         // a text short enough for a caption leaves as one message: the file with its description under it.
         const postCaption = files.length === 1 && text.trim().length > 0 && text.length <= 1024
@@ -7522,7 +7551,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
 
         if (confirmToken) {
           // Saved before the send: a press of a button that left can always be checked against it.
-          MSG_DB.query(`DELETE FROM confirm_buttons WHERE issued_at < ? AND token NOT LIKE 'legacy:%'`).run(Date.now() - 60 * 86_400_000)
+          MSG_DB.query(`DELETE FROM confirm_buttons WHERE coalesce(pressed_at, issued_at) < ? AND token NOT LIKE 'legacy:%'`).run(Date.now() - 60 * 86_400_000)
           MSG_DB.query(`INSERT INTO confirm_buttons (token, chat_id, issued_at) VALUES (?, ?, ?)`)
             .run(confirmToken, chat_id, Date.now())
         }
@@ -7581,8 +7610,9 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
             recordOutgoingReceipt(sent, chat_id, threadId, outText, undefined, sentIds, delivered)
             if (confirmToken && i === chunks.length - 1) {
               try {
-                MSG_DB.query(`UPDATE confirm_buttons SET message_id = ? WHERE token = ?`)
-                  .run((sent as { message_id: number }).message_id, confirmToken)
+                const parts = sentIds.length > 1 ? JSON.stringify(sentIds.map((id, n) => [id, breaks?.[n] ?? ''])) : null
+                MSG_DB.query(`UPDATE confirm_buttons SET message_id = ?, parts = ? WHERE token = ?`)
+                  .run((sent as { message_id: number }).message_id, parts, confirmToken)
               } catch (error) {
                 process.stderr.write(`telegram channel: confirm button not bound to its message: ${error}\n`)
               }
@@ -7599,7 +7629,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
               ...(reply_to != null && replyMode !== 'off'
                 ? { reply_parameters: { message_id: reply_to } } : {}),
             }
-            const kind = PHOTO_EXTS.has(ext) && (!TELEGRAM_API.localRoot || statSync(f).size <= 10 * 1024 * 1024) ? 'photo' : 'document'
+            const kind = args.as_files !== true && PHOTO_EXTS.has(ext) && statSync(f).size <= 10 * 1024 * 1024 ? 'photo' : 'document'
             const send = (caption?: string, parse_mode?: 'MarkdownV2' | 'Markdown') => {
               const options = { ...opts, ...(caption != null ? { caption, ...(parse_mode ? { parse_mode } : {}) } : {}) }
               return kind === 'photo'
@@ -7728,6 +7758,13 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
       }
       case 'edit_message': {
         assertAllowedChat(args.chat_id as string)
+        // A live button must still refer to the wording the user saw. Editing even the first part
+        // of a split message would leave the last part's button attached to a different question.
+        if (MSG_DB.query(`SELECT 1 FROM confirm_buttons b WHERE b.chat_id=? AND b.pressed_at IS NULL
+          AND (b.message_id=? OR EXISTS (SELECT 1 FROM json_each(b.parts) p WHERE json_extract(p.value, '$[0]')=?))
+          LIMIT 1`).get(args.chat_id as string, Number(args.message_id), Number(args.message_id))) {
+          throw new Error('This question still has a live confirmation button. Delete it and send a new question with a new button.')
+        }
         // Same default as reply: markdownv2 ON, pre-escape via tg-escape. 2026-06-23.
         const editFormat = (args.format as string | undefined) ?? 'markdownv2'
         const editParseMode = editFormat === "markdownv2" ? "MarkdownV2" as const : editFormat === "markdown" ? "Markdown" as const : undefined
@@ -8934,12 +8971,25 @@ function keepsCorporateActionCard(result: { ok: boolean; reason?: string }): boo
 // since the question still knows what was confirmed, and the kit's hook adds nothing to it. Guard and shadow keep the
 // passive row: their queue does not wait for a turn to end (Codex, 03.12.2026). Run inside the transaction that saves
 // the press.
-function queueConfirmPress(chat: string, messageId: number, username: string | undefined): void {
-  const deliveryId = `${chat}:${messageId}`
+class IncompleteConfirmation extends Error {}
+
+function confirmedQuestion(chat: string, messageId: number) {
   const question = MSG_DB.query(`SELECT text, thread_id FROM messages WHERE chat_id = ? AND direction = 'out' AND message_id = ?`)
     .get(chat, messageId) as { text: string | null; thread_id: number | null } | null
-  if (!question?.text?.trim()) throw new Error('the outgoing question is not available yet')
+  if (!question?.text?.trim() || question.text === '(deleted)') throw new IncompleteConfirmation('missing question')
   const thread = question.thread_id
+  const parts = MSG_DB.query(`SELECT body, thread_id, part_id FROM confirm_question_parts
+    WHERE chat_id=? AND message_id=? ORDER BY ordinal`).all(chat, messageId) as Array<{ body: string | null; thread_id: number | null; part_id: number }>
+  if (parts.some(part => part.body == null || part.thread_id !== thread)) {
+    throw new IncompleteConfirmation('missing part of question')
+  }
+  const questionText = parts.length ? parts.map(part => part.body).join('') : question.text
+  return { questionText, thread, ids: parts.map(part => part.part_id).join(',') }
+}
+
+function queueConfirmPress(chat: string, messageId: number, username: string | undefined,
+  { questionText, thread, ids }: ReturnType<typeof confirmedQuestion>): void {
+  const deliveryId = `${chat}:${messageId}`
   queueInboundDelivery(deliveryId, {
     method: 'notifications/claude/channel',
     params: {
@@ -8947,8 +8997,9 @@ function queueConfirmPress(chat: string, messageId: number, username: string | u
         + 'it. Act on it now and tell the result here in one line. A press is not the owner\'s own words: a lasting rule, '
         + 'access or settings, a backup or a message sent as the owner still need the owner\'s own request (or that '
         + 'tool\'s confirmation card); this delivery_id authorises none of them.'
-        + `\n<confirmed-message chat_id="${chat}" message_id="${messageId}">\n${question.text}\n</confirmed-message>`,
+        + `\n<confirmed-message chat_id="${chat}" message_id="${messageId}">\n${questionText}\n</confirmed-message>`,
       meta: { chat_id: chat, delivery_id: deliveryId, message_id: String(messageId),
+        ...(ids ? { confirmed_message_ids: ids } : {}),
         conversation_key: thread == null ? `user:${chat}` : `topic:${chat}:${thread}`,
         ...(thread == null ? {} : { thread_id: String(thread) }),
         user: username ?? chat, user_id: chat, ts: new Date().toISOString(), kind: 'confirm_press' },
@@ -9192,8 +9243,11 @@ bot.on('callback_query:data', async ctx => {
             VALUES (?, ?, ?, ?, ?) ON CONFLICT(token) DO NOTHING`)
             .run(legacyKey, chat, message.message_id, now, now).changes !== 1) return
         }
-        reactionInsert.run(chat, message.message_id, userId, ctx.from.username ?? null, '✅', 'add', Date.now())
-        if (wake) queueConfirmPress(chat, message.message_id, ctx.from.username)
+        const question = token || wake ? confirmedQuestion(chat, message.message_id) : null
+        const receipt = reactionInsert.run(chat, message.message_id, userId, ctx.from.username ?? null, '✅', 'add', Date.now())
+        MSG_DB.query('UPDATE confirm_buttons SET reaction_id=? WHERE token=?')
+          .run(receipt.lastInsertRowid, token ?? `legacy:${chat}:${message.message_id}`)
+        if (wake && question) queueConfirmPress(chat, message.message_id, ctx.from.username, question)
       }).immediate()
       if (needsOwnerCheck) {
         await ctx.answerCallbackQuery({ text: confirmButtonWords()[4], show_alert: true }).catch(() => {})
@@ -9201,7 +9255,9 @@ bot.on('callback_query:data', async ctx => {
       }
     } catch (e) {
       process.stderr.write(`telegram channel: confirm button: press not saved: ${e}\n`)
-      await ctx.answerCallbackQuery({ text: confirmButtonWords()[2] }).catch(() => {})
+      const notice = e instanceof IncompleteConfirmation
+        ? { text: confirmButtonWords()[3], show_alert: true } : { text: confirmButtonWords()[2] }
+      await ctx.answerCallbackQuery(notice).catch(() => {})
       return
     }
     await ctx.answerCallbackQuery({ text: '✅' }).catch(() => {})

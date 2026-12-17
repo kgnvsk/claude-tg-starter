@@ -46,7 +46,7 @@ for module in "$@"; do
     exit 0
   fi
   echo "модуль $module: ставлю"
-  timeout -k 30 1800 env KIT_MODULE_KIT="$kit" "$kit/assets/bin/kit-module" setup "$module" </dev/null \
+  timeout -k 30 1800 env KIT_MODULE_AFTER_UPDATE=1 KIT_MODULE_KIT="$kit" "$kit/assets/bin/kit-module" setup "$module" </dev/null \
     || echo "⚠ модуль $module зараз не поставився; агент поставить його сам: kit-module setup $module"
 done
 echo "== готово"

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
+import errno
 import fcntl
 import getpass
 import hashlib
@@ -37,6 +39,9 @@ INTERVAL = 24 * 3600
 # takes as long as the database is big (Manzik, 02.10.2026: 115 MB needed 77 s, so every backup stopped on
 # sqlite-capture-failed). A backup may take the helper's maximum.
 SQLITE_TIMEOUT_SECONDS = 600
+# The regular-file budget also bounds the full attachment inspection. At 20 MiB/s
+# the snapshot default of 120 s expires partway through a multi-GiB video.
+FILE_TIMEOUT_SECONDS = 600
 AGE_VERSION = "v1.3.2"
 AGE_DIGESTS = {
     "linux-amd64": "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10",
@@ -105,7 +110,7 @@ ERROR_CODE = re.compile(r"^[a-z][a-z0-9-]{0,80}$")
 
 
 class BackupError(RuntimeError):
-    pass
+    failure_notified = False
 
 
 
@@ -235,6 +240,258 @@ def notice(key: str, ukrainian: str, home: Path, **values) -> str:
         return ukrainian.format(**values)
 
 
+def capture_failure(error, say):
+    """Only these local failures are known to have stopped before upload."""
+    if error == "sanitizer-timeout":
+        return say("backup.progress_timeout", "Час на перевірку файлу вичерпано. Ця копія не завантажена. Повторний вхід у GitHub не потрібен.")
+    if error in {"sanitizer-rejected-source", "snapshot-source-changed", "snapshot-no-space",
+                 "snapshot-access-denied", "snapshot-local-failed", "snapshot-database-failed",
+                 "snapshot-text-encoding"}:
+        return say("backup.progress_rejected", "Не вдалося безпечно підготувати файл для бекапу. Завантаження не почалося. Повторний вхід у GitHub не потрібен.")
+    if error == "snapshot-coverage-incomplete":
+        return say("backup.progress_coverage", "Через неповне охоплення файлів копію не завантажено. Причину зазначено у звіті перевірки.")
+    return None
+
+
+# The installed snapshot/restore pair is independently pinned by Novsky. Use its
+# file list and extra-file interface, keeping the original sanitizer and SQLite
+# backups. A new file appearing after selection waits for the next snapshot.
+STATE_POLICY = "agent-state-v1"
+STATE_PATHS = {"knowledge", "memory", "memories", "rules", "agent-rules", "obsidian-vault",
+               "chats", "conversations", "messages", "transcripts", "goals", "tasks", "notes"}
+STATE_TEXT = {".md", ".mdx", ".txt", ".org", ".rst", ".csv", ".tsv", ".json", ".jsonl",
+              ".ndjson", ".jsonc", ".xml", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf",
+              ".env", ".srt", ".vtt", ".ics", ".vcf", ".sql", ".canvas", ".base", ".html",
+              ".css", ".service", ".timer", ".cron", ".sh", ".py", ".ts", ".js", ".lock"}
+STATE_DATABASE = {".sqlite", ".sqlite3", ".db", ".db3"}
+REBUILT_FOLDERS = {".git", ".cache", "__pycache__", "node_modules", ".venv", ".venvs",
+                   ".pytest_cache", ".mypy_cache", ".next", ".ruff_cache", ".tox", ".pnpm-store",
+                   "site-packages", "dist-packages", ".trash", ".Trash", ".idea", ".vscode-server",
+                   ".quiet-runs", ".quiet-delivery", ".ssh", ".gnupg", ".mozilla", "browser-profile",
+                   "browser-profiles", "browser-data", "user-data-dir", ".codex"}
+REBUILT_PATHS = {"backups", ".npm", ".bun/install", "work/tmp", "work/.tmp", "tmp",
+                 ".claude/cache", ".claude/history.jsonl", ".claude/plugins/marketplaces",
+                 ".claude/debug", ".claude/file-history", ".claude/paste-cache",
+                 ".claude/shell-snapshots", ".claude/plugins/cache", ".claude/session-env",
+                 ".claude/telemetry", ".claude/statsig", ".local/share/claude/versions",
+                 "go/pkg", ".local/aws-cli", ".local/share/pki", ".local/share/claude-telegram-corporate",
+                 ".local/share/claude-telegram-corporate.previous",
+                 ".local/state/agent-github-backup", ".local/state/agent-nightly-github-backup",
+                 ".local/state/turn-parts"}
+
+
+def _disposable_directory(path, relative):
+    # Browser profiles often have service-specific names. Their sessions
+    # need reauthorization, even if a file inside looks like ordinary JSON.
+    protected = (relative.parts[:2] == (".claude", "projects")
+                 or STATE_PATHS.intersection(relative.parts))
+    if relative.parts[0] == ".atarax" and "quiet-runs" in path.name and "archive" in path.name:
+        return True
+    return (not protected and (re.search(r"(?:^|[-_.])(?:chrome|chromium|firefox)(?:[-_.]|$)", path.name.lower())
+                              or re.match(r"^backups?(?:[._-]?\d|$)", path.name.lower()))
+            or (path / "Local State").is_file()
+            or ((path / "Preferences").is_file()
+                and any((path / name).exists() for name in ("Cookies", "Network", "History")))
+            or (path / "pyvenv.cfg").is_file())
+
+
+def _conversation_rows(path, relative):
+    # Store dialogue in a searchable, non-executable form. Tool payloads,
+    # image blocks and private reasoning are not portable conversation text.
+    session = hashlib.sha256(relative.encode()).hexdigest()[:24]
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise BackupError("conversation-changed")
+        for raw in stream:
+            if not raw.strip():
+                continue
+            try:
+                entry = json.loads(raw)
+            except (ValueError, RecursionError):
+                raise BackupError("conversation-unreadable") from None
+            if not isinstance(entry, dict):
+                continue
+            role = entry.get("type") or entry.get("role")
+            msg = entry.get("message")
+            if not role and isinstance(msg, dict):
+                role = msg.get("role")
+            if role == "summary":
+                content = entry.get("summary")
+            elif role in ("user", "assistant"):
+                content = (msg.get("content") if isinstance(msg, dict)
+                           else msg if isinstance(msg, str) else entry.get("content"))
+            elif role is None and isinstance(msg, str):
+                role, content = "message", msg
+            else:
+                continue
+            if isinstance(content, list):
+                content = "\n".join(part["text"] for part in content
+                                    if isinstance(part, dict) and part.get("type") == "text"
+                                    and isinstance(part.get("text"), str))
+            if isinstance(content, str) and content.strip():
+                yield session, str(entry.get("timestamp") or ""), role, content
+
+
+def _state_file(relative, size, sanitizer):
+    path = Path(relative)
+    suffix = path.suffix.lower()
+    # Inventory sources still go through the standard discovery and redaction
+    # pass. They supply the reconnect inventory even when their bytes are left out.
+    if suffix in sanitizer.ARCHIVE_SUFFIXES:
+        return False
+    if suffix in sanitizer.ATTACHMENT_SUFFIXES:
+        return (suffix in {".pdf", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"}
+                and size <= sanitizer.MAX_BYTES and bool(STATE_PATHS.intersection(path.parts[:-1])))
+    if sanitizer.credential_inventory_source(relative):
+        return True
+    if suffix in STATE_DATABASE or suffix in {".jsonl", ".ndjson"}:
+        return True
+    if path.parts[0] == "work" and not STATE_PATHS.intersection(path.parts[:-1]):
+        if suffix in {".html", ".css"}:
+            return False
+        # Batch downloads and numbered exports can outweigh the whole agent.
+        if suffix in {".txt", ".json", ".xml"}:
+            if re.match(r"^\d{6,}", path.stem):
+                return False
+            if "data" in path.parts[:-1] and re.search(
+                    r"(?:\d{3}|(?:^|[-_.])(?:lots?|raw|dump|batch|export|snapshot)(?:[-_.]|$))", path.stem.lower()):
+                return False
+    if suffix in STATE_TEXT or sanitizer.source_code_path(relative):
+        return size <= sanitizer.MAX_BYTES or bool(STATE_PATHS.intersection(path.parts[:-1]))
+    return not suffix and size <= 1024 * 1024
+
+
+def _claude_scope(home, context):
+    engine = context.get("engine")
+    return engine in ("claude", "claude-code") or (not engine and (home / ".claude").is_dir())
+
+
+def _capture_error(exc):
+    # The pinned snapshot wraps OS errors with an explicit cause. Never copy
+    # exception messages, filenames or file contents into status or logs.
+    cause = exc.__cause__ or exc
+    if isinstance(cause, (FileNotFoundError, NotADirectoryError)):
+        return "snapshot-source-changed"
+    if isinstance(cause, PermissionError):
+        return "snapshot-access-denied"
+    if isinstance(cause, OSError) and cause.errno in (errno.ENOSPC, errno.EDQUOT):
+        return "snapshot-no-space"
+    if isinstance(cause, sqlite3.Error):
+        return "snapshot-database-failed"
+    if isinstance(cause, UnicodeError):
+        return "snapshot-text-encoding"
+    return "snapshot-local-failed"
+
+
+@contextmanager
+def essential_inputs(home, context, *, required=None):
+    if not _claude_scope(home, context):
+        if required is not None:
+            raise BackupError("snapshot-source-changed")
+        yield context
+        return
+    snapshot = helper("agent-full-snapshot")
+    sanitizer = snapshot._sanitizer()
+    roots = context.get("includePaths", ["."])
+    if not isinstance(roots, list) or not roots:
+        raise BackupError("state-scope-invalid")
+    excluded = set(snapshot.EXCLUDED_ROOTS) | set(context.get("excludePaths", {})) | REBUILT_PATHS
+    selected, transcripts = set(), set()
+    seen = set()
+    skipped = 0
+
+    def visit(path):
+        nonlocal skipped
+        relative = path.relative_to(home)
+        name = relative.as_posix()
+        if name in seen:
+            return
+        seen.add(name)
+        # tg-context-inject expires per-turn fragments after ten minutes and
+        # missed-* copies after two days. Skip before lstat, keeping the chat DB,
+        # session transcripts, cursors and all other memory-v2 files.
+        if (re.fullmatch(r"\.local/state/memory-v2/missed--?\d+-\d+-[0-9a-f]{12}\.md(?:\.\d+)?", name)
+                or any(p in REBUILT_FOLDERS for p in relative.parts)
+                or any(p.as_posix() in excluded for p in (relative, *relative.parents))):
+            skipped += 1
+            return
+        info = path.lstat()
+        project = relative.parts[:2] == (".claude", "projects")
+        if stat.S_ISLNK(info.st_mode) and (
+                project or name in {".claude", ".claude/memory", ".claude/channels", ".claude/channels/telegram",
+                                     ".claude/channels/telegram/messages.db", "obsidian-vault", "CLAUDE.md"}):
+            raise BackupError("state-link-unsupported")
+        if stat.S_ISDIR(info.st_mode):
+            if path != home and _disposable_directory(path, relative):
+                skipped += 1
+                return
+            for child in path.iterdir():
+                visit(child)
+        elif stat.S_ISREG(info.st_mode) and "\\" not in name:
+            if project and path.suffix == ".jsonl" and not STATE_PATHS.intersection(relative.parts[3:-1]):
+                transcripts.add(name)
+            elif _state_file(name, info.st_size, sanitizer):
+                selected.add(name)
+            else:
+                skipped += 1
+        else:
+            skipped += 1
+
+    for item in roots:
+        root = home / snapshot._safe_relative(item, allow_dot=True)
+        if any(p.is_symlink() for p in root.parents if p != home and home in p.parents):
+            raise BackupError("state-scope-invalid")
+        try:
+            visit(root)
+        except OSError:
+            raise BackupError("state-scope-unreadable") from None
+    if required is not None:
+        # A fresh scan may drop short-lived job files. It must not silently lose
+        # any previously selected history, configuration, memory or rules.
+        if required.difference(selected, transcripts):
+            raise BackupError("snapshot-source-changed")
+        required.update(transcripts)
+        for name in selected:
+            path = Path(name)
+            temporary = (path.parts[0] in {"work", ".local"}
+                         and any(re.match(r"^(?:tmp|temp|scratch|ephemeral)(?:[-_.]|$)", part)
+                                 for part in path.parts[1:-1]))
+            if (not temporary or STATE_PATHS.intersection(path.parts)
+                    or path.name.casefold() not in {"progress.json", "status.json", "run.lock"}):
+                required.add(name)
+    if not selected and not transcripts:
+        raise BackupError("state-scope-empty")
+    plan = dict(context, includePaths=sorted(selected))
+    if not selected:
+        # The snapshot format requires a home root even for sessions-only
+        # requests. Declare the original as replaced by its text projection.
+        original = min(transcripts)
+        plan["includePaths"] = [original]
+        plan["excludePaths"] = {**context.get("excludePaths", {}), original: "normalized-in-conversation-database"}
+    scope = {"policy": STATE_POLICY, "selectedFiles": len(selected), "skippedEntries": skipped,
+             "sessionFiles": len(transcripts), "conversationTurns": 0}
+    plan["recoveryScope"] = scope
+    if not transcripts:
+        yield plan
+        return
+    directory = home / ".local/state/agent-full-backup/context"
+    if directory.resolve() != directory or "system/claude-conversations.sqlite" in context.get("extraFiles", {}):
+        raise BackupError("state-unsafe")
+    directory.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="dialogue-", dir=directory) as tmp:
+        target = Path(tmp) / "claude-conversations.sqlite"
+        with closing(sqlite3.connect(target)) as db:
+            db.execute("CREATE TABLE turns(session TEXT, timestamp TEXT, role TEXT, body TEXT)")
+            for name in sorted(transcripts):
+                db.executemany("INSERT INTO turns VALUES(?,?,?,?)", _conversation_rows(home / name, name))
+            scope["conversationTurns"] = db.total_changes
+            db.commit()
+        plan["extraFileRoots"] = [*context.get("extraFileRoots", []), tmp]
+        plan["extraFiles"] = {**context.get("extraFiles", {}), "system/claude-conversations.sqlite": str(target)}
+        yield plan
+
+
 class Backup:
     def __init__(self, home: Path):
         self.home = home.absolute()
@@ -351,6 +608,7 @@ class Backup:
                 self.home, {**helper("agent-full-snapshot").EXCLUDED_ROOTS, **excluded}), **declared}
         context.update(sourceHome=str(self.home), platform=platform.system(), architecture=platform.machine())
         context.setdefault("sqliteTimeoutSeconds", SQLITE_TIMEOUT_SECONDS)
+        context.setdefault("fileTimeoutSeconds", FILE_TIMEOUT_SECONDS)
         system_required = configured.get("systemContextRequired", platform.system() == "Linux" and Path("/run/systemd/system").is_dir())
         if system_required:
             config = self.load(self.config_path)
@@ -413,6 +671,48 @@ class Backup:
                 context["extraFileRoots"] = [*context.get("extraFileRoots", []), str(directory)]
                 context["extraFiles"] = {**context.get("extraFiles", {}), "system/user-crontab": str(directory / "crontab")}
         return context
+
+    def capture(self, output, recipient, *, age_binary, scheduled=False):
+        context = self.context()
+        claude = _claude_scope(self.home, context)
+        required = set() if scheduled and claude else None
+        for attempt in range(2):
+            try:
+                with essential_inputs(self.home, context, required=required) as plan:
+                    return self._snapshot(output, recipient, age_binary, plan)
+            except Exception as exc:
+                if not claude or isinstance(exc, BackupError) or getattr(exc, "code", None):
+                    raise
+                code = _capture_error(exc)
+                missing = getattr(exc.__cause__ or exc, "filename", None)
+                if (attempt or not scheduled or code != "snapshot-source-changed"
+                        or not isinstance(missing, str) or not Path(missing).is_relative_to(self.home)
+                        or Path(missing).is_relative_to(self.directory)):
+                    raise BackupError(code) from None
+                # Still under the original lock, before any upload. Use a fresh
+                # archive and re-run selection, sanitization and coverage checks.
+                output = output.with_name("retry.tar.gz.age")
+
+    def _snapshot(self, output, recipient, age_binary, context):
+        metadata = helper("agent-full-snapshot").create_snapshot(
+            self.home, output, recipient, age_binary=age_binary, context=context)
+        if "recoveryScope" in context:
+            metadata["recoveryScope"] = context["recoveryScope"]
+            coverage = metadata["coverage"]
+            required = {"home/" + name for name in context["includePaths"]
+                        if name == ".claude/channels/telegram/messages.db"
+                        or (name.startswith(".claude/memory/") and Path(name).suffix in STATE_DATABASE)}
+            if context["recoveryScope"]["conversationTurns"]:
+                required.add("system/claude-conversations.sqlite")
+            if not required.issubset(coverage.get("sqliteBackups", [])):
+                coverage["complete"] = False
+                coverage["captureErrors"].append({"path": "conversations", "reason": "conversation-database-omitted"})
+            core = {"home/CLAUDE.md", "home/.claude/CLAUDE.md", "home/.claude/settings.json",
+                    "home/.claude/channels/telegram/access.json"}
+            if any(item["path"] in core for item in coverage.get("exclusions", [])):
+                coverage["complete"] = False
+                coverage["captureErrors"].append({"path": "configuration", "reason": "core-state-omitted"})
+        return metadata
 
     def use_configured_python(self):
         """Keep manual captures on the same interpreter as the installed schedule."""
@@ -511,9 +811,10 @@ class Backup:
             if checked.get("id", checked.get("repositoryId")) != config["repositoryId"]:
                 raise BackupError("repository-identity-changed")
             age, _ = age_tools(self.directory)
-            metadata = helper("agent-full-snapshot").create_snapshot(
-                self.home, work / "snapshot.tar.gz.age", config["recipient"], age_binary=age, context=self.context())
-            self.save(self.directory / "last-capture.json", {"createdAt": metadata.get("createdAt"), "coverage": metadata.get("coverage", {})})
+            metadata = self.capture(work / "snapshot.tar.gz.age", config["recipient"], age_binary=age,
+                                    scheduled=scheduled)
+            self.save(self.directory / "last-capture.json", {"createdAt": metadata.get("createdAt"),
+                       "recoveryScope": metadata.get("recoveryScope"), "coverage": metadata.get("coverage", {})})
             if metadata.get("privacyPolicy") != PRIVACY_POLICY:
                 raise BackupError("secret-free-snapshot-required")
             if metadata.get("coverage", {}).get("complete") is False:
@@ -524,7 +825,7 @@ class Backup:
                                                   restore_helper=Path(__file__).resolve().with_name("agent-full-restore"),
                                                   retention=config.get("retention", 14))
             state.update(lastSuccessAt=int(time.time()), lastPublication=publication,
-                         lastSnapshot={k: metadata.get(k) for k in ("sha256", "size", "files", "createdAt", "privacyPolicy")},
+                         lastSnapshot={k: metadata.get(k) for k in ("sha256", "size", "files", "createdAt", "privacyPolicy", "recoveryScope")},
                          running=False, lastError=None)
             if scheduled:
                 state["lastNightlySlot"] = slot.date().isoformat()
@@ -539,8 +840,9 @@ class Backup:
                 code = "backup-failed"
             state.update(lastError=code, lastFailureAt=int(time.time()), running=False)
             self.save(self.state_path, state)
-            self.notify_failure(config, state)
-            raise BackupError(code) from None
+            failure = BackupError(code)
+            failure.failure_notified = self.notify_failure(config, state) is True
+            raise failure from None
         finally:
             if work is not None:
                 shutil.rmtree(work)
@@ -577,10 +879,16 @@ class Backup:
             prior = (notice("backup.prior_kept", "Попередню успішну копію збережено. ", self.home)
                      if state.get("lastSuccessAt") else
                      notice("backup.no_prior", "Першу успішну копію ще не створено. ", self.home))
-            message = notice("backup.auto_failed",
-                             "Автоматичний повний бекап GitHub не вдалося завершити. {prior}"
-                             "Напиши мені «перевір бекап»: перевіримо доступ до приватного репозиторію, строк дії токена та вільне місце.",
-                             self.home, prior=prior)
+            detail = None if native else capture_failure(
+                state.get("lastError"), lambda key, text: notice(key, text, self.home))
+            if detail:
+                message = notice("backup.capture_stopped", "Бекап GitHub зупинився. {detail} {prior}",
+                                 self.home, detail=detail, prior=prior.strip())
+            else:
+                message = notice("backup.auto_failed",
+                                 "Автоматичний повний бекап GitHub не вдалося завершити. {prior}"
+                                 "Напиши мені «перевір бекап»: перевіримо доступ до приватного репозиторію, строк дії токена та вільне місце.",
+                                 self.home, prior=prior)
             payload = json.dumps({"chat_id": chat_id, "text": message}).encode()
             # A native Codex bot keeps the cloud endpoint of 11.10: only the Claude channel has a local server.
             base = 'https://api.telegram.org' if native else telegram_api_base(path.parent)
@@ -588,18 +896,49 @@ class Backup:
                                   headers={"Content-Type": "application/json"}, method="POST")
             with request.urlopen(req, timeout=20) as response:
                 result = json.loads(response.read(16384))
-            if result.get("ok"):
+            if result.get("ok") is True:
+                # Only this attempt's Telegram receipt can suppress the receiver's fallback.
+                if not native:
+                    message = result.get("result") or {}
+                    mid = message.get("message_id")
+                    if (type(mid) is not int or mid <= 0 or
+                            str((message.get("chat") or {}).get("id")) != chat_id):
+                        return False
                 state["lastNotificationAt"] = now
                 self.save(self.state_path, state)
+                return not native
         except Exception:
             pass  # Never log the Telegram request URL or credential-bearing exception.
 
-    def status(self):
+    def _active_copy(self, state):
+        """A killed run may leave running=true on disk. Probe the same lock without creating a file."""
+        if state.get("running") is not True:
+            return False
+        try:
+            fd = os.open(self.directory / "run.lock", os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+        except FileNotFoundError:
+            return False
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+                raise BackupError("state-unsafe")
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            return False
+        finally:
+            os.close(fd)
+
+    def status(self, *, owns_lock=False):
         config, state = self.load(self.config_path), self.load(self.state_path)
         complete = bool(config.get("repositoryId") and config.get("keySavedAt") and self.token_path.exists())
         last = state.get("lastSuccessAt")
         current_policy = (state.get("lastSnapshot") or {}).get("privacyPolicy") == PRIVACY_POLICY
-        return {"schemaVersion": VERSION, "configured": complete, "enabled": bool(config.get("enabled")),
+        # A caller holding run.lock excludes any live capture. A leftover marker predates this caller.
+        running = not owns_lock and self._active_copy(state)
+        return {"running": running, "interrupted": state.get("running") is True and not running,
+                "schemaVersion": VERSION, "configured": complete, "enabled": bool(config.get("enabled")),
                 "privacyPolicy": PRIVACY_POLICY, "lastCopyMatchesPolicy": current_policy,
                 "repository": config.get("repository"), "keySaved": bool(config.get("keySavedAt")),
                 "lastSuccessAt": last, "lastAttemptAt": state.get("lastAttemptAt"),
@@ -657,7 +996,10 @@ def main():
         code = str(exc) if isinstance(exc, BackupError) else str(getattr(exc, "code", ""))
         if not ERROR_CODE.fullmatch(code):
             code = "operation-failed"
-        print(json.dumps({"ok": False, "error": code}))
+        result = {"ok": False, "error": code}
+        if args.command == "enable" and isinstance(exc, BackupError) and exc.failure_notified:
+            result["failureNotified"] = True
+        print(json.dumps(result))
         return 1
     finally:
         if descriptor is not None:

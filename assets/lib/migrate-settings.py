@@ -14,6 +14,7 @@ import tempfile
 # These are the old kit registrations, including their event and matcher.
 # A user's command may mention one of the same helpers for a different job.
 DEPRECATED_HOOKS = (
+    ("PreToolUse", "Bash|Agent|SendMessage", "{H}/bin/tg-native-task"),
     # Owner, 04.11.2026: the note also meets a background loop in Bash; the Monitor-only entry gives way to Monitor|Bash.
     ("PostToolUse", "Monitor", "{H}/bin/monitor-wakeup-note"),
     ("SessionStart", None, "{H}/bin/answer-context scheduled-hook"),
@@ -59,14 +60,17 @@ MANAGED_HOOKS = (
     ("PreToolUse", "Bash|Read|Edit|Write|MultiEdit", "{H}/bin/no-secrets-guard", 5),
     ("PreToolUse", "Bash|Edit|Write|MultiEdit", "{H}/bin/memory-budget-guard", 5),
     ("PreToolUse", "Bash|Edit|Write|MultiEdit", "{H}/bin/settings-model-guard", 90),
-    ("PreToolUse", "Bash|Agent|SendMessage", "{H}/bin/tg-native-task", 10),
+    ("PreToolUse", "Bash|Agent|SendMessage|Read|Glob|Grep|WebSearch|WebFetch|Edit|Write|MultiEdit|NotebookEdit|mcp__playwright__.*",
+     "{H}/bin/tg-native-task", 10),
     ("PostToolUse", "Bash|Agent|SendMessage|TaskStop", "{H}/bin/tg-native-task", 10),
     ("PostToolUse", "Monitor|Bash", "{H}/bin/monitor-wakeup-note", 5),
     ("PostToolUseFailure", "Bash|Agent|SendMessage|TaskStop", "{H}/bin/tg-native-task", 10),
     ("PostToolBatch", None, "{H}/bin/tg-native-task", 10),
     ("Stop", None, "{H}/bin/tg-reply-stop-guard", 35),
-    ("Stop", None, "{H}/bin/tg-turn-end", 5),
-    ("StopFailure", None, "{H}/bin/tg-turn-end", 5),
+    # Resolving task results precedes the final ledger write. Under CPU pressure
+    # a 5 s cutoff left a delivered callback open and held later messages.
+    ("Stop", None, "{H}/bin/tg-turn-end", 20),
+    ("StopFailure", None, "{H}/bin/tg-turn-end", 20),
     ("SessionStart", None, "{H}/bin/tg-turn-end", 5),
 )
 
@@ -233,7 +237,7 @@ def migrate(
             if isinstance(entry.get("hooks"), list)
         )
         # A registration whose time the kit raised keeps none of an older kit's 5 s (the parts had 5 s until 05.12.2026).
-        if already_present and (event == "Stop" or "/bin/owner-rules-part " in command):
+        if already_present and (event in ("Stop", "StopFailure") or "/bin/owner-rules-part " in command):
             for entry in entries:
                 if not isinstance(entry, dict):
                     continue

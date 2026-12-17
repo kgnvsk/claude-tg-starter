@@ -44,7 +44,7 @@ TELEGRAM_STATE = Path(os.environ.get("TELEGRAM_STATE_DIR")
 DB = TELEGRAM_STATE / "messages.db"
 STATE = AGENT_ROOT / ".claude" / "state" / "tg-confirm-press.json"  # press → {offers, at, session, settled}
 LOG = STATE.with_suffix(".log")  # a line per offer and per settled press: ids and reasons, never a message's text
-PRESS = "✅"  # not among Telegram's reactions: such a row is the button and nothing else
+PRESS = "✅"  # a reaction alone is ambiguous on receivers with a button ledger
 WINDOW = 14 * 86400  # a press waits this long for a session that may take it
 ORPHAN = 86400  # a press its asking session has not taken for this long goes to the session of the same chat
 OFFERS = 3  # a note no transcript shows is printed this many times in all
@@ -54,8 +54,9 @@ MARK = "[confirm-press "  # with «<chat>:<message_id>]» it opens a note: plain
 # The emoji and the action are literals, as in the WHERE of the receiver's idx_reaction_confirm: SQLite then knows
 # that index of presses alone holds every row asked for, and an ordinary prompt reads it instead of the whole table.
 WAITING = (
-    "SELECT r.chat_id, r.message_id, MIN(r.ts), r.user_id, r.username, m.text, m.ts FROM reactions r "
+    "SELECT r.chat_id, r.message_id, MIN(r.ts), r.user_id, r.username, m.text, m.ts FROM reactions r {index} "
     "JOIN messages m ON m.chat_id = r.chat_id AND m.message_id = r.message_id AND m.direction = 'out' "
+    "{buttons}"
     f"WHERE r.emoji = '{PRESS}' AND r.action = 'add' AND r.ts > ? GROUP BY r.chat_id, r.message_id ORDER BY MIN(r.ts)")
 
 CHANNEL_OPEN = re.compile(
@@ -216,6 +217,36 @@ def note(chat, message_id, pressed, user_id, username, text, sent, parts):
             f'<confirmed-message chat_id="{chat}" message_id="{message_id}">\n{text or ""}\n</confirmed-message>')
 
 
+def waiting_sql(columns):
+    if not columns:
+        return WAITING.format(buttons="", index="")  # receivers that predate tokens
+    # A reaction is a press only when the callback saved it. Before the exact row ID
+    # was recorded the receiver set pressed_at immediately before inserting the row.
+    match = "r.ts >= b.pressed_at"
+    if "reaction_id" in columns:
+        match = f"(r.id = b.reaction_id OR (b.reaction_id IS NULL AND {match}))"
+    join = ("JOIN confirm_buttons b ON b.chat_id=r.chat_id AND b.message_id=r.message_id "
+            f"AND b.pressed_at IS NOT NULL AND {match} ")
+    # Joining the button ledger otherwise makes SQLite scan the whole group reaction history.
+    return WAITING.format(buttons=join, index="INDEXED BY idx_reaction_confirm" if "reaction_id" in columns else "")
+
+
+def whole_questions(db, rows):
+    """Older receivers and single messages have no part list. Never act on a known fragment."""
+    split = db.execute("SELECT 1 FROM sqlite_master WHERE type='view' AND name='confirm_question_parts'").fetchone()
+    for chat, mid, pressed, user, username, text, sent in rows:
+        if not text or text == "(deleted)":
+            continue
+        if split:
+            parts = db.execute("SELECT body, thread_id FROM confirm_question_parts "
+                               "WHERE chat_id=? AND message_id=? ORDER BY ordinal", (chat, mid)).fetchall()
+            if parts:
+                if any(body is None or topic != parts[-1][1] for body, topic in parts):
+                    continue
+                text = "".join(body for body, _ in parts)
+        yield chat, mid, pressed, user, username, text, sent
+
+
 def main():
     if os.environ.get("ATARAX_SUPPRESS_TELEGRAM") == "1":
         return
@@ -224,15 +255,16 @@ def main():
         return
     now, transcript, me = time.time(), data.get("transcript_path") or "", str(data.get("session_id") or "")[:8]
     with contextlib.closing(sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=1.0)) as db:
-        rows = db.execute(WAITING, ((now - WINDOW) * 1000,)).fetchall()  # a double tap is two rows and one press
+        columns = {row[1] for row in db.execute("PRAGMA table_info(confirm_buttons)")}
+        rows = db.execute(waiting_sql(columns), ((now - WINDOW) * 1000,)).fetchall()
+        window = {f"{row[0]}:{row[1]}" for row in rows}
+        state = records() if rows else {}
         # The row and the press's own request are one transaction: a row with no request is passive.
-        rows = [row for row in rows if passive(db, f"{row[0]}:{row[1]}")]
-    state = records() if rows else {}  # the records are read only when there is a press to look up
+        rows = list(whole_questions(db, (row for row in rows
+                     if not state.get(f"{row[0]}:{row[1]}", {}).get("settled") and passive(db, f"{row[0]}:{row[1]}"))))
     mine = []
     for chat, message_id, pressed, user_id, username, text, sent in rows:
         key = f"{chat}:{message_id}"
-        if state.get(key, {}).get("settled"):
-            continue
         if seen(transcript, key, pressed):
             mine.append((key, "seen", None))
             continue
@@ -243,7 +275,12 @@ def main():
             why = "same-chat-after-a-day"
         else:
             continue
-        mine.append((key, why, note(chat, message_id, pressed, user_id, username, text, sent, parts)))
+        context = note(chat, message_id, pressed, user_id, username, text, sent, parts)
+        if len(context.encode("utf-16-le", "surrogatepass")) // 2 > CONTEXT_ROOM:
+            context = (f"{MARK}{key}] The confirmed question in chat {chat} ending at message {message_id} "
+                       "is too long to pass on whole. Do not act on a fragment. Ask in that chat for "
+                       "a short, self-contained confirmation of the exact action.")
+        mine.append((key, why, context))
     if not mine:
         return
     # ponytail: at least once and at most OFFERS times, not exactly once. An offer is recorded before its note is
@@ -283,7 +320,6 @@ def main():
             return
         # A press out of its two weeks is never asked about again, so its record goes. One written within the hour
         # stays: it may be another session's, of a press that came while this run was reading the database.
-        window = {f"{row[0]}:{row[1]}" for row in rows}
         state = {key: known for key, known in state.items() if key in window or now - known["at"] < 3600}
         temporary = STATE.with_suffix(".tmp")
         temporary.write_text(json.dumps(state), encoding="utf-8")

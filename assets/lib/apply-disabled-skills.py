@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Навички, що вимкнені: за замовчуванням продукту або рукою власника.
 
-    apply-disabled-skills.py <AGENT_HOME> <DEFAULT_OFF_JSON>
+    apply-disabled-skills.py <AGENT_HOME> <DEFAULT_OFF_JSON> [CONFIGURED_SKILL ...]
 
 Вимкнена навичка живе в ~/.claude/skills.disabled/<name>, а не в
 ~/.claude/skills/: Claude Code її не бачить, файли лишаються, увімкнути —
@@ -35,14 +35,15 @@ def load_names(path: Path) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        print("usage: apply-disabled-skills.py AGENT_HOME DEFAULT_OFF_JSON", file=sys.stderr)
+    if len(argv) < 3:
+        print("usage: apply-disabled-skills.py AGENT_HOME DEFAULT_OFF_JSON [CONFIGURED_SKILL ...]", file=sys.stderr)
         return 2
     home = Path(argv[1])
     on_dir = home / ".claude" / "skills"
     off_dir = home / ".claude" / "skills.disabled"
     state_path = home / ".claude" / "product" / "skills-default-off-applied.json"
     default_off = load_names(Path(argv[2]))
+    configured = set(argv[3:])
     applied = set(load_names(state_path))
 
     moved_default: list[str] = []
@@ -50,6 +51,8 @@ def main(argv: list[str]) -> int:
         if name in applied:
             continue
         applied.add(name)
+        if name in configured:
+            continue
         if (on_dir / name).is_dir() and not (off_dir / name).exists():
             off_dir.mkdir(parents=True, exist_ok=True)
             shutil.move(str(on_dir / name), str(off_dir / name))

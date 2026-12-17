@@ -1800,8 +1800,17 @@ fi
 # The default-off list is Premium's: a role kit whose job is video (creative
 # producer) keeps its studio on; the owner's own switches apply everywhere.
 SKILLS_DEFAULT_OFF="$KIT/assets/product/skills-default-off.json"
+CONFIGURED_SKILLS=()
 if [ "$(python3 "$PRODUCT_CONFIG" get productId)" != "premium" ]; then
   SKILLS_DEFAULT_OFF=/dev/null
+elif [ "$NEW_AGENT" != 1 ] || [ "$CLAUDE_UPDATE_MAINTENANCE" = 1 ]; then
+  SKILLS_DEFAULT_OFF=/dev/null
+else
+  [ "$MEETING_SETUP_STATUS" != configured ] || CONFIGURED_SKILLS+=(meet-listen)
+  # StreamPost is a single service using the main agent's bot, never a sibling agent's.
+  if [ "$AGENT_USER" = claude ] && [ -s /opt/streampost/.env ] && [ -s /opt/streampost/configs/admin.json ]; then
+    CONFIGURED_SKILLS+=(auto-publisher)
+  fi
 fi
 # Its moves and its state file stay in the agent's own folders: run as the agent, once a state file an older kit wrote
 # as root is the agent's (Codex, 20.11.2026: root wrote and chmodded it through whatever link stood there).
@@ -1809,7 +1818,7 @@ SKILLS_OFF_STATE="$H/.claude/product/skills-default-off-applied.json"
 if [ -e "$SKILLS_OFF_STATE" ] && [ ! -L "$SKILLS_OFF_STATE" ]; then
   "${AGENT_HOME_WRITE[@]}" own 600 "$SKILLS_OFF_STATE"
 fi
-runuser -u "$AGENT_USER" -- python3 "$KIT/assets/lib/apply-disabled-skills.py" "$H" "$SKILLS_DEFAULT_OFF"
+runuser -u "$AGENT_USER" -- python3 "$KIT/assets/lib/apply-disabled-skills.py" "$H" "$SKILLS_DEFAULT_OFF" "${CONFIGURED_SKILLS[@]}"
 "${AGENT_HOME_WRITE[@]}" adopt "$H/.claude/skills.disabled"
 
 if product_has_feature media-downloads || \
@@ -1950,7 +1959,8 @@ if [ "$NEW_AGENT" = 1 ] || [ -e "$MODULES_PENDING" ]; then
     fi
     echo "  модуль $preinstall_module: ставлю (обліковий запис підключається пізніше, за скілом модуля)"
     (cd / && runuser -u "$AGENT_USER" -- "$KIT/assets/lib/install-env" "$H" \
-      timeout -k 30 "$preinstall_left" env KIT_MODULE_KIT="$KIT" "$KIT/assets/bin/kit-module" setup "$preinstall_module" </dev/null) \
+      timeout -k 30 "$preinstall_left" env KIT_MODULE_AFTER_UPDATE="${CLAUDE_UPDATE_MAINTENANCE:-0}" KIT_MODULE_KIT="$KIT" \
+      "$KIT/assets/bin/kit-module" setup "$preinstall_module" </dev/null) \
       || echo "  ⚠ модуль $preinstall_module зараз не поставився; агент поставить його сам: kit-module setup $preinstall_module" >&2
   done
   rm -f "$MODULES_PENDING"

@@ -7,8 +7,8 @@ notify-developer "що не працює" [--tried "що вже зроблено
 # Owner, 08.12.2026: «если уже и не может сам, и там только это может сделать разработчик, то тогда он должен
 # отправлять типа просто уведомление разработчику. Но там нигде не должен упоминать Новский». The agent's own bot
 # writes to the developer the installation recorded as this agent's administrator (administrator.chatId: the install
-# greets him from this bot, so the bot may write to him), never to the owner himself and never to anyone else: a run
-# whose own sends are held back reaches only that verified developer (Codex, 08.12.2026). The same trouble (its key:
+# greets him from this bot). A self-installed agent writes to its owner in that role only on an ordinary run.
+# Quiet and request-bound runs may reach a separate administrator only. The same trouble (its key:
 # --key as given, else the text with its digits folded) goes once in six hours, at most twelve notices a day, a send
 # whose fate is unknown counted as made. The journal (~/.claude/developer-notices.jsonl, mode 600) keeps only the
 # time, the key and the outcome, never the words. Exit 0: told now or already; 3: nobody to tell; 4: the day's notices
@@ -73,13 +73,21 @@ def developer() -> tuple[str | None, str]:
     try:
         if INSTALLATION.stat().st_size > 1 << 20:
             return None, "no-developer"
-        chat = str(json.loads(INSTALLATION.read_text(encoding="utf-8"))["administrator"]["chatId"])
+        people = json.loads(INSTALLATION.read_text(encoding="utf-8"))
+        chat = str(people["administrator"]["chatId"])
     except (OSError, UnicodeError, ValueError, KeyError, TypeError):
         return None, "no-developer"
     if not VALID_ID.fullmatch(chat):
         return None, "no-developer"
-    if chat == profile_value("OWNER_CHAT_ID"):
-        return None, "owner-is-developer"
+    # Do not let a notice turn a quiet job or a request's bound reply into a separate owner message.
+    if os.environ.get("AGENT_NOTICE_OWNER_ROUTED") == "1" or any(os.environ.get(key) for key in NOT_THIS_SEND):
+        owner = people.get("owner")
+        recorded = str(owner.get("chatId", "")) if isinstance(owner, dict) else ""
+        current = profile_value("OWNER_CHAT_ID")
+        if chat in (current, recorded):
+            return None, "owner-is-developer"
+        if not VALID_ID.fullmatch(current):
+            return None, "no-developer"
     return chat, ""
 
 

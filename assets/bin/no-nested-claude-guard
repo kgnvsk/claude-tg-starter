@@ -50,6 +50,11 @@ relative `…/*` after a `cd` the CLI cannot follow (an expansion, `~`, `..`, a 
 is a new `mktemp -d` directory, or the full path in rm itself with every variable as `${VAR:?}`. Other targets
 still go through Claude's own deletion checks; this is a narrow liveness guard, not a replacement for them.
 
+It also refuses to cut a photo out with a local model. rembg with BiRefNet takes 8–13 GB on a processor: the server
+ran out of memory and the whole bot died with the work (Кнопа 20.11, Яша 66 times, Верні 8 times in a week, 17.12.2026).
+The rule in the instructions was not enough: helpers copy the model out of their old project scripts. The way out is
+~/bin/codex-image-cutout, so where that command is not installed nothing is refused.
+
 Bypass (rarely needed): touch ~/.claude/state/no-nested-claude-guard.bypass
 """
 import json
@@ -770,14 +775,33 @@ def whole_substitution(word) -> bool:
     return found and re.fullmatch(r"[/*.]*", rest) is not None
 
 
-def asks_in_terminal(word, lost: bool) -> bool:
-    """An rm target the CLI stops on for confirmation; `lost` = a cd before it that the CLI could not follow."""
+def mkdir_targets(args):
+    """Only mkdir operands, excluding a separate mode and keeping names after --."""
+    words = iter(args)
+    for word in words:
+        if word == "--":
+            yield from words
+            return
+        if word == "--mode" or re.fullmatch(r"-[pvZ]*m", word):
+            next(words, None)
+        elif not word.startswith("-") or word == "-":
+            yield word
+
+
+def asks_in_terminal(word, state: dict) -> bool:
+    """An rm target the CLI stops on for confirmation, including a freshly prepared output folder."""
     text = str(word)
     if EMPTY_VARIABLE_ROOT.match(text) or whole_substitution(word):
         return True
     if not word.star or text.startswith(("/", "~", "$")) or not WHOLE_FOLDER.search(text):
         return False
-    return lost or re.fullmatch(r"(?:\./)*\*+/*", text) is not None or PARENT.search(text) is not None
+    here = state["here"]
+    if here is None or re.fullmatch(r"(?:\./)*\*+/*", text) or PARENT.search(text):
+        return True
+    # CLI 2.1.280 stopped twice on cd /existing && mkdir -p img && rm -f img/*.
+    # Match the directory, not every relative glob following an unrelated mkdir.
+    parent = os.path.dirname(text.rstrip("/"))
+    return os.path.normpath(os.path.join(here, parent)) in state.get("prepared", ())
 
 
 def cwd_wide_cleanup(cmd: str, state: dict, depth: int = 0) -> bool:
@@ -805,8 +829,13 @@ def cwd_wide_cleanup(cmd: str, state: dict, depth: int = 0) -> bool:
         if exe in CHANGE_DIR:
             state["here"] = state["here"] and changed_dir(state["here"], words, state["pushed"])
             return False
+        if exe == "mkdir" and state["here"]:
+            state.setdefault("prepared", set()).update(
+                os.path.normpath(os.path.join(state["here"], path))
+                for path in mkdir_targets(rest))
+            return False
         if exe == "rm":
-            return any(asks_in_terminal(word, state["here"] is None) for word in rest)
+            return any(asks_in_terminal(word, state) for word in rest)
         return exe in SHELL_WRAPPERS and any(
             re.fullmatch(r"-[a-zA-Z]*c", word) and cwd_wide_cleanup(rest[i + 1], state, depth + 1)
             for i, word in enumerate(rest[:-1]))
@@ -827,6 +856,70 @@ def cwd_wide_cleanup(cmd: str, state: dict, depth: int = 0) -> bool:
     return any(cwd_wide_cleanup(script, state, depth + 1) for script in unread)
 
 
+CUTOUT = os.path.expanduser("~/bin/codex-image-cutout")
+CUTOUT_HINT = re.compile(r"python|\.py\b|\.sh\b|rembg|remove-background|\buvx?\b|\bpipx?\b")
+CUTOUT_CODE = re.compile(r"""(?:from|import)[ \t]+rembg\b|["']rembg["'][ \t]*,|\brembg[ \t]+[ipsb][ \t]"""
+                         r"""|["'][\w./-]*birefnet[\w./-]*["']|\bbirefnet\w*\(""", re.I)
+CUTOUT_PACKAGE = re.compile(r"rembg(?:$|[\[=<>~!@])", re.I)
+PACKAGE_TOOLS = re.compile(r"pip[\d.]*|pipx|uvx?")
+PYTHON = re.compile(r"python[\d.]*")
+PHOTO = re.compile(r"\.(?:jpe?g|png|webp|heic)$", re.I)
+HERE_DOCUMENT = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n[ \t]*\2[ \t]*(?:\n|$)", re.S)
+SCRIPT_BYTES = 512 * 1024
+
+
+def runs_the_model(code: str) -> bool:
+    return bool(CUTOUT_CODE.search(re.sub(r"(?m)(?:^|(?<=\s))#.*$", "", code)))
+
+
+def script_code(words, here: str) -> str:
+    """Text of the script file this command starts: `python3 cut.py`, `bash run.sh`, `./cut.py`."""
+    for word in words:
+        path = os.path.join(here, os.path.expanduser(os.path.expandvars(str(word))))
+        if re.search(r"\.(?:py|sh)$", path) and os.path.isfile(path) and os.path.getsize(path) <= SCRIPT_BYTES:
+            with open(path, encoding="utf-8", errors="replace") as stream:
+                return stream.read()
+    return ""
+
+
+def cuts_out_locally(cmd: str, here: str, depth: int = 0) -> bool:
+    """The command runs rembg or BiRefNet on a photo: as a program, a package, code in the command or in the script file
+    it starts. Reading, searching or only writing such a script passes, and so does HyperFrames' light matting of video.
+
+    shortcut: a script that imports another file with the model passes; the service survives that (OOMPolicy=continue)."""
+    if depth > MAX_UNWRAP_DEPTH or not CUTOUT_HINT.search(cmd):
+        return False
+    tokens, scripts = lex(cmd)
+    for words in simple_commands(tokens):
+        exe, rest = executed(words)
+        if exe in CHANGE_DIR and rest:
+            here = os.path.join(here, os.path.expanduser(os.path.expandvars(str(rest[-1]))))
+            continue
+        names = [str(word) for word in rest]
+        if exe == "rembg" or (names[:2] == ["-m", "rembg"]):
+            return True
+        if (PACKAGE_TOOLS.fullmatch(exe or "") or names[:2] == ["-m", "pip"]) and not {"uninstall", "remove", "show", "list"} & set(names) \
+                and any(CUTOUT_PACKAGE.match(name) for name in names):
+            return True
+        if "remove-background" in names:
+            source = next((name for name in names[names.index("remove-background") + 1:] if not name.startswith("-")), "")
+            if PHOTO.search(source):
+                return True
+        python = exe is not None and (PYTHON.fullmatch(exe) or exe in ("uv", "uvx"))
+        # -c, a here-document, or a script that this same command writes first
+        if python and runs_the_model("\n".join([*names, *(found.group(3) for found in HERE_DOCUMENT.finditer(cmd))])):
+            return True
+        if exe is not None and (python or exe in SHELL_WRAPPERS or re.search(r"\.(?:py|sh)$", exe)) \
+                and runs_the_model(script_code(words, here)):
+            return True
+        inner = [str(body) for word in words for body in word.subs]
+        if exe in SHELL_WRAPPERS:
+            inner += [names[k + 1] for k, name in enumerate(names[:-1]) if re.fullmatch(r"-[a-zA-Z]*c", name)]
+        if any(cuts_out_locally(code, here, depth + 1) for code in inner):
+            return True
+    return any(cuts_out_locally(script, here, depth + 1) for script in scripts)
+
+
 def main() -> None:
     try:
         data = json.load(sys.stdin)
@@ -843,8 +936,23 @@ def main() -> None:
     cmd = tool_input.get("command") or ""
 
     cwd = data.get("cwd")
+    here = cwd if isinstance(cwd, str) and cwd else os.getcwd()
     try:
-        cleanup = cwd_wide_cleanup(cmd, {"here": cwd if isinstance(cwd, str) and cwd else os.getcwd(), "pushed": []})
+        cutout = os.path.exists(CUTOUT) and cuts_out_locally(cmd, here)
+    except Exception:  # a parser gap must never block or break a command
+        cutout = False
+    if cutout:
+        deny(
+            "🚫 ФОН ВИРІЗАЄ GPT: rembg і BiRefNet з’їдають усю пам’ять сервера й зупиняють тебе разом із роботою.\n\n"
+            "Замість них одна команда: `~/bin/codex-image-cutout \"<фото>\" \"<повний шлях>.png\"`. Вона дає прозорий "
+            "PNG із пікселями й розміром самого фото. Кілька людей чи предметів на фото: додай `--keep \"<що лишити>\"`. "
+            "Кілька фото: та сама команда для кожного. Старий скрипт із rembg перепиши на неї.\n"
+            "Людина на ВІДЕО: `npx hyperframes remove-background <відео>`.\n"
+            "Якщо Codex не авторизований, скажи про це власнику, а локальну модель не став і не запускай."
+        )
+
+    try:
+        cleanup = cwd_wide_cleanup(cmd, {"here": here, "pushed": []})
     except Exception:  # a parser gap must never block or break a command
         cleanup = False
     if cleanup:
@@ -852,7 +960,8 @@ def main() -> None:
             "🚫 НЕВИЗНАЧЕНА ПАПКА ВИДАЛЕННЯ: на цьому `rm` Claude зупиниться на підтвердженні в терміналі, якого "
             "людина в чаті не бачить, і чат замовкне. Так буває з `rm … *` у поточній папці, з `\"$змінна\"/*` "
             "чи `\"$папка/$файл\"`, з `rm \"$(…)\"`, з `../…/*` і з `папка/*` після `cd`, який Claude не може простежити "
-            "(змінна, `~`, ще не створена папка). Фон і timeout цього не усувають.\n\n"
+            "(змінна, `~`, ще не створена папка). Також не очищай `папка/*` після `mkdir -p папка` "
+            "в тій самій команді. Фон і timeout цього не усувають.\n\n"
             "Для сканів, рендерів і чернеток створи нову папку: `work=$(mktemp -d)`, а результати пиши в неї. "
             "Не очищай стару папку перед початком і не повторюй цю команду. Якщо справді треба видалити файли, "
             "назви їх повним шляхом прямо в `rm`, без `cd` перед ним, а кожну змінну пиши як `${змінна:?}`: "

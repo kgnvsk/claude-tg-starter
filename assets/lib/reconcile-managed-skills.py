@@ -392,6 +392,14 @@ def reconcile(
                 raise PolicyError(f"оголошена навичка відсутня в комплекті: {name}")
 
     managed = set(policy["managed"]) | previous_managed | set(baseline)
+    if "slack-personal" in managed and "slack-personal" not in selected:
+        # Slack is no longer bundled. Keep the existing guide where an owner or a
+        # corporate profile still has an integration, without reading any tokens.
+        home = skills_root.parent.parent
+        profiles = (home / ".local/state/telegram-integrations").glob("user-*/slack/.config/slack-personal")
+        if any((folder / config).exists() for folder in (home / ".config/slack-personal", *profiles)
+               for config in ("app.json", "token.json", "pending.json")):
+            managed.discard("slack-personal")
     result, next_baseline = reconcile_entries(
         skills_root, targets, (managed - selected) | set(targets), baseline,
         disabled_root=disabled_root, check=check,

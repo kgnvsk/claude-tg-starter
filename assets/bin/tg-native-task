@@ -5,7 +5,8 @@
 # what counts as a launch; this hook takes exactly the same Bash, Agent and
 # SendMessage launches.
 #
-# PreToolUse (matcher Bash|Agent|SendMessage): a call that can start background
+# PreToolUse also keeps further foreground work off a long Telegram turn.
+# For Bash, Agent and SendMessage a call that can start background
 # work (Bash with run_in_background, Agent unless run_in_background is false,
 # every SendMessage) writes a durable `launching` intent keyed by its
 # tool_use_id before the tool runs. Under the receiver, if the ledger cannot
@@ -14,8 +15,8 @@
 # where the ledger still takes a write. With no ledger at all (no messages.db,
 # or a receiver from before the launch table) every mode lets the call run and
 # logs it. The mode is TG_DELIVERY_AUTHORITY, read like the receiver reads it:
-# an unknown value is guard. Any other call, and any call a subagent makes,
-# exits after parsing and never opens the database.
+# an unknown value is guard. The foreground check reads only an open turn
+# on the main thread. A subagent's own calls never open the database here.
 #
 # PostToolUse and PostToolUseFailure (matcher Bash|Agent|SendMessage|TaskStop)
 # resolve that intent in one transaction: a background ID resolves it and writes
@@ -395,6 +396,111 @@ def record_stop(session: str, stamp: str, arguments: dict, response: dict) -> No
         conn.close()
 
 
+# Bound a *running* main-channel turn, independently of the prompt's recall
+# hook. Never stop a command in flight or replay a request in a second process.
+FOREGROUND_MS = 45_000
+FOREGROUND_TOOLS = {
+    "Bash", "Agent", "Read", "Glob", "Grep", "WebSearch", "WebFetch",
+    "Edit", "Write", "MultiEdit", "NotebookEdit",
+}
+HANDOFF_REASON = (
+    "FOREGROUND TIME: this Telegram request has occupied the shared session for 45 seconds. "
+    "This call did not run. Do not retry it here. If the result is ready, deliver it now. "
+    "Otherwise hand off ONLY the remaining work to a background Agent (run_in_background: true), "
+    "with the original instructions, access limits, verified results, artifact paths and unfinished steps. "
+    "Do not repeat completed actions or start a duplicate worker. If already launched, use that task. "
+    "Bind the confirmed task_id to the original delivery_id with progress as required, then END this turn "
+    "without polling. On the notification verify and send the final result to the original chat. "
+    "If delegation is unavailable or unsafe, reply with what is done and the exact blocker."
+)
+
+
+def delivery_command(command: object) -> bool:
+    """Let the main session stage and send a finished result. A mention in a search is not a send."""
+    if not isinstance(command, str) or ("tg-" not in command and "telegram-outbox" not in command):
+        return False
+    import shlex
+
+    lexer = shlex.shlex(command.strip(), posix=True, punctuation_chars="|&;\n")
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    args = []
+    senders = ("tg-send", "tg-send-file", "tg-rich")
+    try:
+        for token in lexer:
+            if token and not token.strip("|&;\n"):
+                if not args:
+                    return False
+                first = Path(args[0]).name
+                if first in senders and token == "\n":
+                    for i, arg in enumerate(args):
+                        if arg.startswith("<<"):
+                            marker = arg[2:].lstrip("-") or (args[i+1] if i+1 < len(args) else "")
+                            lines = command.strip().splitlines()[1:]
+                            # Leave text inside the here-document alone. A new
+                            # command after its closing marker needs a handoff.
+                            return bool(marker and lines and lines[-1].lstrip("\t") == marker
+                                        and not any(line.lstrip("\t") == marker for line in lines[:-1]))
+                if first not in (*senders, "echo", "printf", "cat", "cd", "export"):
+                    return False
+                args = []
+                continue
+            if not args and (token == "env" or re.match(r"[A-Za-z_]\w*=", token)):
+                continue
+            args.append(token)
+    except ValueError:
+        return False
+    if args and Path(args[0]).name in senders:
+        return True
+    if len(args) < 3 or Path(args[0]).name not in ("cp", "mv"):
+        return False
+    dest = args[-1].replace("${HOME}/", "~/").replace("$HOME/", "~/")
+    if dest.startswith("~/"):
+        dest = str(AGENT_ROOT / dest[2:])
+    return ".." not in Path(dest).parts and Path(dest).is_relative_to(AGENT_ROOT / "telegram-outbox")
+
+
+def handoff_due(session: object, stamp: str | None, tool: object, arguments: dict) -> bool:
+    if not stamp or not isinstance(session, str) or not session or not isinstance(tool, str):
+        return False
+    if tool not in FOREGROUND_TOOLS and not tool.startswith("mcp__playwright__"):
+        return False
+    if tool in ("Bash", "Agent") and arguments.get("run_in_background") is True:
+        return False
+    if tool == "Bash" and delivery_command(arguments.get("command")):
+        return False
+    if tool == "mcp__playwright__browser_tabs" and arguments.get("action") == "close":
+        return False
+    # Charge from actual admission, never queue age. A service-only turn
+    # (including a result notification) has no admission of its own. Match
+    # the current attempt and process stamp, not a stale or recovered turn.
+    try:
+        conn = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=0.05)
+        try:
+            return conn.execute(
+                "SELECT 1 FROM delivery_turn_messages m JOIN delivery_results r "
+                "ON r.delivery_id=m.delivery_id AND r.turn_id=m.turn_id "
+                "WHERE m.turn_id=(SELECT turn_id FROM delivery_turns "
+                "WHERE session_id=? AND closed_at IS NULL ORDER BY turn_id DESC LIMIT 1) "
+                "AND r.session_id=? AND r.stamp=? AND r.state IN ('pending','deferred') "
+                "AND r.response_turn_id IS NULL AND m.taken_at<=? "
+                # The tool event has no delivery_id. Do not charge a second
+                # message or a worker's pending callback to the first message.
+                "AND NOT EXISTS (SELECT 1 FROM delivery_turn_messages sibling "
+                "WHERE sibling.turn_id=m.turn_id AND sibling.delivery_id<>m.delivery_id) "
+                "AND NOT EXISTS (SELECT 1 FROM delivery_task_returns x JOIN delivery_results w "
+                "ON w.delivery_id=x.delivery_id AND w.response_turn_id=x.turn_id "
+                "WHERE x.session_id=r.session_id AND x.stamp=r.stamp AND x.turn_id=m.turn_id "
+                "AND w.state IN ('pending','deferred')) LIMIT 1",
+                (session, session, stamp, int(time.time() * 1000) - FOREGROUND_MS),
+            ).fetchone() is not None
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        # Legacy, busy or unavailable ledger: keep the original launch checks.
+        return False
+
+
 def main() -> int:
     # Nested claude -p workers and cron sessions must not touch Telegram.
     if os.environ.get("ATARAX_SUPPRESS_TELEGRAM") == "1":
@@ -423,6 +529,13 @@ def main() -> int:
                 log(f"PostToolBatch {[item.get('tool_use_id') for item in calls]}: {error!r}")
         return 0
     if event not in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
+        return 0
+    if event == "PreToolUse" and handoff_due(data.get("session_id"), os.environ.get("TG_DELIVERY_STAMP"),
+                                            tool, arguments):
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "deny",
+            "permissionDecisionReason": HANDOFF_REASON,
+        }}))
         return 0
     if tool == "TaskStop" and event != "PostToolUse":
         return 0  # a failed or batched stop closes nothing

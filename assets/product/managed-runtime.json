@@ -151,6 +151,7 @@
     "bin/claude-limit-recovery",
     "bin/claude-login",
     "bin/claude-telegram-bot",
+    "bin/codex-image-cutout",
     "bin/codex-image-generate",
     "bin/codex-image-result",
     "bin/compaction-instructions.txt",

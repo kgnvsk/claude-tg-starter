@@ -28,10 +28,16 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "656ea093322aeb597b67eaa44063eeee3c39feef7e7e4a3c8388731b7a9743fb"
+    "0e415e0af843db4533266eb5515830e4ca13912ba22f64fd99c4fe63757ce842"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # The golden before images could go as files (as_files), released as 2026-12-17.8e7dac33aa37.
+        "e534f09eef154477dbe10a24b620a053fec681c5e197b4e851a5224fe6e09796",
+        # The golden before private GitHub backup status and sign-in receipts.
+        "7822eb1a4adc5098fcb8fecbc4a337238263d52f2676fe91ce2c6c2e7d72a6b1",
+        # 21ea2a11361a, the last published receiver before split confirmations.
+        "656ea093322aeb597b67eaa44063eeee3c39feef7e7e4a3c8388731b7a9743fb",
         # The golden before the developer's early /start held back only until the agent has answered him in either path.
         "24000d5409ee5e420ba4a950b695774b9417b4697f9d8aaeacabdd45fea3cefe",
         # The golden before the install greeting check reuses the receiver's start time and holds for a day after the install.

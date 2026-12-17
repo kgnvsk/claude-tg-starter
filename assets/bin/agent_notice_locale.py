@@ -759,6 +759,102 @@ _LATER_NOTICES = {
     "backup.no_prior": (
         "Первая успешная копия ещё не создана. ", "Pierwsza udana kopia nie została jeszcze utworzona. ",
         "No successful backup has been made yet. "),
+    "backup.chat_code_accepted": (
+        "Telegram принял отдельное сообщение с кодом для этого чата. Открой его и подтверди вход на странице GitHub. Новый код не нужен.",
+        "Telegram przyjął osobną wiadomość z kodem dla tego czatu. Otwórz ją i potwierdź logowanie na stronie GitHub. Nowy kod nie jest potrzebny.",
+        "Telegram accepted a separate message with the code for this chat. Open it and confirm sign-in on GitHub. You don't need a new code."),
+    "backup.chat_code_pending": (
+        "Вход в GitHub уже начат. Жду подтверждения отправки кода от Telegram. Повторно запускать вход не нужно.",
+        "Logowanie do GitHub już trwa. Czekam na potwierdzenie wysłania kodu przez Telegram. Nie trzeba zaczynać od nowa.",
+        "GitHub sign-in has started. I'm waiting for Telegram to confirm the message with the code. No need to start again."),
+    "backup.chat_login_retry": (
+        "Telegram пока не подтвердил отправку кода. Повторно отправляю то же сообщение. Новый вход не нужен.",
+        "Telegram jeszcze nie potwierdził wysłania kodu. Wysyłam tę samą wiadomość ponownie. Nie trzeba zaczynać logowania od nowa.",
+        "Telegram hasn't confirmed the code message yet. I'm retrying the same message. No need to start another sign-in."),
+    "backup.chat_code_closed": (
+        "Telegram не подтвердил отправку кода. Эта попытка входа в GitHub закрыта. Можно начать новую.",
+        "Telegram nie potwierdził wysłania kodu. Ta próba logowania do GitHub została zamknięta. Możesz zacząć nową.",
+        "Telegram didn't confirm the code message. This GitHub sign-in attempt is closed. You can start a new one."),
+    "backup.chat_code_unconfirmed": (
+        "Telegram не подтвердил отправку кода. Пока неизвестно, завершилась ли эта попытка входа в GitHub. Не запускай вторую.",
+        "Telegram nie potwierdził wysłania kodu. Jeszcze nie wiadomo, czy ta próba logowania do GitHub się zakończyła. Nie rozpoczynaj kolejnej.",
+        "Telegram didn't confirm the code message. I can't yet confirm whether this GitHub sign-in attempt ended. Don't start another one yet."),
+    "backup.chat_login_complete": (
+        "GitHub подключён. Код больше не нужен. Готовность резервной копии проверим отдельно.",
+        "GitHub jest połączony. Kod nie jest już potrzebny. Sprawdzimy osobno, czy kopia zapasowa jest gotowa.",
+        "GitHub is connected. You no longer need the code. We'll check the backup itself separately."),
+    "backup.chat_login_cancelled": (
+        "Эта попытка входа в GitHub отменена.",
+        "Ta próba logowania do GitHub została anulowana.",
+        "This GitHub sign-in attempt was cancelled."),
+    "backup.progress_running": (
+        "Копия ещё создаётся. Загрузка пока не подтверждена.",
+        "Trwa tworzenie kopii. Przesłanie nie jest jeszcze potwierdzone.",
+        "A backup is in progress. The upload has yet to be verified."),
+    "backup.progress_signin": (
+        "Вход в GitHub запрошен. Подтверждения отправки кода нет. Если код уже в чате, введи его на https://github.com/login/device.",
+        "Poproszono o zalogowanie do GitHub. Brak potwierdzenia wysłania kodu. Jeśli jest już na czacie, wpisz go na https://github.com/login/device.",
+        "A GitHub sign-in was requested. Code delivery is unconfirmed. If the code is already in this chat, enter it at https://github.com/login/device."),
+    "backup.progress_key": (
+        "GitHub подключён. Сохрани файл ключа восстановления отдельно от сервера и сообщи, когда сохранишь.",
+        "Połączono z GitHub. Zapisz plik klucza odzyskiwania poza serwerem i potwierdź zapis.",
+        "GitHub is connected. Save the recovery key file outside this server and confirm when it is saved."),
+    "backup.progress_file": (
+        "GitHub подключён. Передача ключа пока не подтверждена. Продолжи настройку, чтобы получить файл.",
+        "Połączono z GitHub. Brak potwierdzenia wysłania klucza. Kontynuuj konfigurację, aby otrzymać plik.",
+        "GitHub is connected. Key delivery is unconfirmed. Resume setup to receive the file."),
+    "backup.progress_repo": (
+        "Для ручного подключения нужна ссылка на приватный репозиторий.",
+        "Do ręcznego połączenia potrzebny jest link do prywatnego repozytorium.",
+        "Manual setup needs a private repository link."),
+    "backup.progress_token": (
+        "Для выбранного ручного подключения ожидаю токен этого репозитория.",
+        "Wybrano ręczną konfigurację. Czekam na token dla tego repozytorium.",
+        "Manual setup is waiting for a token scoped to this repository."),
+    "backup.progress_interrupted": (
+        "Последняя попытка прервалась. Новая копия не подтверждена. Перед повтором нужно проверить причину.",
+        "Ostatnia próba została przerwana. Brak potwierdzenia nowej kopii. Przed kolejną próbą sprawdź przyczynę.",
+        "The last attempt was interrupted. The new backup is unverified. Check the cause before retrying."),
+    "backup.progress_off": (
+        "Резервное копирование ещё не подключено.",
+        "Kopie zapasowe nie są jeszcze skonfigurowane.",
+        "Backups have yet to be set up."),
+    "backup.progress_ready": (
+        "Доступ настроен. Автоматическое копирование ещё не включено.",
+        "Dostęp jest skonfigurowany. Automatyczne kopie są jeszcze wyłączone.",
+        "Access is configured. Automatic backups are still off."),
+    "backup.progress_timeout": (
+        "Время проверки файла истекло. Эта копия не загружена. Входить в GitHub повторно не нужно.",
+        "Upłynął czas sprawdzania pliku. Ta kopia nie została przesłana. Ponowne logowanie do GitHub nie jest potrzebne.",
+        "A file check timed out. This backup was not uploaded. No new GitHub sign-in is needed."),
+    "backup.progress_rejected": (
+        "Не удалось безопасно подготовить файл для резервной копии. Загрузка не началась. Входить в GitHub повторно не нужно.",
+        "Nie udało się bezpiecznie przygotować pliku do kopii zapasowej. Przesyłanie się nie rozpoczęło. Nie trzeba ponownie logować się do GitHub.",
+        "A file could not be prepared safely for backup. The upload did not start. No new GitHub sign-in is needed."),
+    "backup.progress_coverage": (
+        "В копию попали не все нужные файлы. Загрузка не началась. Причина указана в отчёте о проверке.",
+        "W kopii brakuje wymaganych plików. Przesyłanie się nie rozpoczęło. Przyczyna jest podana w raporcie.",
+        "Required files are missing from the backup. The upload did not start. The check report explains why."),
+    "backup.progress_first_failed": (
+        "Последняя попытка завершилась ошибкой. Первая копия ещё не подтверждена.",
+        "Ostatnia próba zakończyła się błędem. Brak potwierdzenia pierwszej kopii.",
+        "The last attempt failed. The first backup is still unverified."),
+    "backup.capture_stopped": (
+        "Резервное копирование в GitHub остановилось. {detail} {prior}",
+        "Tworzenie kopii na GitHub zostało przerwane. {detail} {prior}",
+        "The GitHub backup stopped. {detail} {prior}"),
+    "backup.progress_unconfirmed": (
+        "Автобэкап включён. Первая копия ещё не подтверждена. Нужно проверить последнюю попытку.",
+        "Automatyczne kopie są włączone. Brak potwierdzenia pierwszej kopii. Sprawdź ostatnią próbę.",
+        "Automatic backups are enabled. The first backup is unverified. Check the last attempt."),
+    "backup.progress_policy": (
+        "Предыдущая копия есть. Копия по текущим правилам ещё не подтверждена.",
+        "Istnieje poprzednia kopia. Nie potwierdzono jeszcze kopii zgodnej z obecnymi zasadami.",
+        "A previous backup exists. A copy under the current policy has yet to be verified."),
+    "backup.progress_signup": (
+        "Если у тебя ещё нет аккаунта GitHub, зарегистрируйся на https://github.com/signup. После входа я настрою копии в приватном репозитории.",
+        "Jeśli nie masz konta GitHub, zarejestruj się na https://github.com/signup. Po zalogowaniu skonfiguruję kopie w prywatnym repozytorium.",
+        "If you need a GitHub account, sign up at https://github.com/signup. After sign-in I will set up backups in a private repository."),
     "backup.chat_first_running": (
         "Первая копия ещё создаётся. Сообщу результат после проверки загрузки.",
         "Pierwsza kopia jest jeszcze tworzona. Dam znać o wyniku po sprawdzeniu przesłania.",
@@ -948,17 +1044,39 @@ _LATER_NOTICES = {
         "GitHub connected. Private repository: https://github.com/{repo}. Save the recovery key file separately from "
         "the server and tell me once it's saved."),
     # Product owner, 13.11.2026: tg-answer-check hands a reply back to the agent in the owner's language.
+    "answer.source": (
+        "Ответ не отправлен. Проверь первоисточник ({source}, строка {line}) в этом запросе. Открой последнее решение "
+        "в доступной переписке (tg-chat, wa-chat или memory-open для входящего telegram/ этого чата), "
+        "оригинал письма, событие или саму страницу отдельной командой. Для каждого пункта сверь адресата, предмет, "
+        "срок, сумму и последующие изменения. Оставь только подтверждённые детали. "
+        "Память, поиск и собственные отчёты не подтверждают факт. Если проверить не удалось, "
+        "убери утверждение и прямо назови пробел. Не повторяй действие. Не открывай чужие личные данные. "
+        "Повтор без проверки снова не пройдёт.",
+        "Odpowiedź wstrzymana. W tym żądaniu sprawdź źródło ({source}, wiersz {line}). Otwórz ostatnie ustalenie w dozwolonej "
+        "rozmowie (tg-chat, wa-chat lub memory-open dla przychodzącej wiadomości telegram/ z tego czatu), oryginał "
+        "listu, wydarzenie lub stronę. Sprawdź osobę, przedmiot i termin. Dodaj konkretny szczegół ze źródła. "
+        "Pamięć, wyniki wyszukiwania i własne raporty nie wystarczą. Jeśli brak potwierdzenia, usuń stwierdzenie "
+        "i wskaż brak. Nie powtarzaj czynności ani nie otwieraj cudzych prywatnych danych. Ponowienie nie wystarczy.",
+        "Reply held. Check the original source ({source}, line {line}) in this request. Open the latest decision in the permitted "
+        "chat (tg-chat, wa-chat or memory-open for an incoming telegram/ message in this chat), the actual email, "
+        "event or page. Match the person, subject and deadline. Include a verified detail. Memory, search hits and "
+        "your own reports are insufficient. If verification fails, remove the claim and state the gap. Do not repeat "
+        "an action or access anyone else's private data. Retrying without verification will not work."),
     "answer.done": (
-        "Проверка ответа, один раз на запрос: ответ ещё не отправлен. Ты пишешь, что сделано ({found}), но с момента "
-        "запроса и за 10 минут до него ты ничего не делал и не проверял. Запрос от: {who}. Проверь саму вещь (файл, "
+        "Проверка ответа, один раз на запрос. Ответ задержан. Нет подтверждения ({found}). "
+        "Сначала проверь результат, чтобы не повторить действие. "
+        "Для нового действия нужен результат этого запроса. Для сводки учитывай и предыдущие 10 минут. "
+        "Запрос от: {who}. Проверь саму вещь (файл, "
         "задачу, страницу, архив чата) и напиши, что видишь; если это было раньше — напиши когда. Потом отправь ответ "
         "ещё раз.",
-        "Kontrola odpowiedzi, raz na prośbę: odpowiedź nie została jeszcze wysłana. Piszesz, że coś zostało zrobione "
-        "({found}), ale od prośby i przez 10 minut przed nią niczego nie robiłeś ani nie sprawdzałeś. Prośba od: {who}. "
+        "Kontrola odpowiedzi, raz na prośbę. Odpowiedź wstrzymana. Brak potwierdzenia ({found}). "
+        "Najpierw sprawdź wynik, żeby nie powtórzyć czynności. Nowa czynność wymaga "
+        "wyniku z tej tury. W podsumowaniu uwzględnij też poprzednie 10 minut. Prośba od: {who}. "
         "Sprawdź samą rzecz (plik, zadanie, stronę, archiwum czatu) i napisz, co widzisz; jeśli to było wcześniej, napisz "
         "kiedy. Potem wyślij odpowiedź ponownie.",
-        "Answer check, once per request: the reply has not been sent yet. It says something is done ({found}), but "
-        "since the request, and in the 10 minutes before it, you did and checked nothing. Request from: {who}. Check "
+        "Answer check, once per request. Reply held. No confirmation for this claim ({found}). "
+        "Check the outcome first to avoid repeating the action. A new action needs "
+        "a result from this turn. For a summary, also consider the previous 10 minutes. Request from: {who}. Check "
         "the thing itself (the file, the task, the page, the chat archive) and say what you see; if it happened "
         "earlier, say when. Then send the reply again."),
     "answer.launch": (
@@ -1377,7 +1495,9 @@ def tell_developer(text: str, key: str, *, home: Path) -> str:
         return text
     import subprocess
     try:
+        # The caller already routes the owner notice, including the owner's technical-alert preference.
         done = subprocess.run([str(home / "bin" / "notify-developer"), "--key", key, told[1]],
+                              env={**os.environ, "AGENT_NOTICE_OWNER_ROUTED": "1"},
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               timeout=45)
     except (OSError, subprocess.SubprocessError):

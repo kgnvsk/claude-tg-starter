@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""tg-answer-check: PreToolUse hook on the Telegram reply and edit_message tools. A reply whose words claim what this
-turn did not do goes back to the agent once, with what to do; every other reply is sent untouched.
+"""tg-answer-check: PreToolUse hook on the Telegram reply and edit_message tools.
+
+An assertion about past decisions or a named source needs a relevant original read in the current request.
+Recheck these on each send, including edits and retries. The older checks below still hold only once.
 
 Product owner, 13.11.2026: «не перепроверяет… ой, могу, ой, не могу, ой, да, ты прав, я не сделал. Или ой, не
 запустилось, ой, да, я не проверил. Вот этого всего не должно быть»; «агент не должен сдаваться… должен проверить, если
 не получается — починить, подключить, настроить и вернуться». The kit's version of four checks proven since that night
 on two live agents (their own reply-send-lock):
 
-  done    «зробив / сделал / I've fixed…», and neither this turn nor the 10 minutes before the request took any action;
+  done    «зробив / сделал / I've fixed…» without a successful tool result or a helper's report;
   launch  «запустив / запустил / is running…» after a start (a background Agent or command, nohup or &, reminder-task,
           crontab) that nothing read afterwards: no process, log or task list looked at, no helper's report;
   giveup  «не можу / не могу / I can't / не вийшло…» with no attempt since the request (nor in the 10 minutes before
@@ -21,18 +23,19 @@ on two live agents (their own reply-send-lock):
 
 Claims are matched in Ukrainian, Russian and English whatever the agent's language; the reply that goes back is in the
 owner's notice language (agent_notice_locale.py, Ukrainian by default) and says whose request it is: the owner's, or
-another person's in the chat (from the receiver's record). Never held: replies under MIN_CHARS, «🔄» acknowledgements,
+another person's in the chat (from the receiver's record). Short replies get only the explicit action check.
+Never held by the text checks: «🔄» acknowledgements,
 quotes, questions, conditions, negations, «you did», a time named («вчора», «at 14:20»), a refusal that a rule or a
 guard requires, a person-only step named after checking the connection, a turn with a helper's report. The three text
 checks hold one request once between them (the request: its sender's latest message in this chat or topic); the lock
 shows each queued message once and holds one reply at most MAX_HOLDS times in HOLD_WINDOW. A hold is given only after
 it is on record, so the same reply never comes back twice for one reason. Any error lets the reply through.
 
-~/.local/state/tg-answer-check: OFF switches the hook off; NO-DONE-CHECK, NO-LAUNCH-CHECK, NO-GIVEUP-CHECK and
+~/.local/state/tg-answer-check: OFF switches the hook off; NO-SOURCE-CHECK, NO-DONE-CHECK, NO-LAUNCH-CHECK, NO-GIVEUP-CHECK and
 NO-SEND-LOCK one check each, without a restart. log.jsonl keeps decisions and their reasons, never text.
 
-Not here: an agent whose own reply-send-lock is hooked keeps it, and this hook stays silent (one mechanism, not two
-holds); a subagent's reply passes (its turn is not in the main session record); company sessions have no reply tool,
+An agent with its own reply-send-lock keeps it. Only the new source rule runs alongside it in the direct owner chat.
+A subagent's reply passes (its turn is not in the main session record); company sessions have no reply tool,
 the host delivers their answer, so this hook never sees them.
 """
 import calendar
@@ -43,6 +46,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import sqlite3
 import sys
 import time
@@ -55,8 +59,9 @@ DB = TELEGRAM_STATE / "messages.db"
 STATE = HOME / ".local" / "state" / "tg-answer-check"
 OFF, LOG, SAVED = STATE / "OFF", STATE / "log.jsonl", STATE / "state.json"
 SWITCH = {"done": "NO-DONE-CHECK", "launch": "NO-LAUNCH-CHECK", "giveup": "NO-GIVEUP-CHECK", "lock": "NO-SEND-LOCK"}
+SWITCH["source"] = "NO-SOURCE-CHECK"
 TOOLS = "mcp__plugin_telegram_telegram__"
-MIN_CHARS = 80  # a shorter reply is conversation and is never held
+MIN_CHARS = 80  # short conversation passes unless it claims a concrete action
 ACK = "\U0001F504"  # «🔄 Прийняв: …», the kit's acknowledgement
 PREV_SECONDS = 600  # what the agent did this long before the request counts for it (the texts say «10 minutes»)
 TAIL = 8_000_000  # how much of the session record's end is read
@@ -90,6 +95,14 @@ DONE_CLAIM = re.compile(
     r"|updated|created|saved|connected|enabled|disabled|removed|deleted|checked|verified|sent|published|posted|paid"
     r"|installed)\b"
     r"|^\s*(?:done|fixed|sent)\b(?=\s*[.!:—-])", re.I | re.M)
+# Only after DONE_CLAIM and its exclusions. Checking a task description can be the answer itself.
+EXTERNAL_ACTION = re.compile(
+    r"отправ|надісла|відправ|опубл|вылож|разосла|розісла|оплат|оплачен|\b(?:sent|published|posted|paid)\b", re.I)
+TASK_CHANGE = re.compile(
+    r"постав|созда|створ|добав|дода|установ|встанов|обнов|онов|удал|видал|настро|налашту|\b(?:set up|created|added|updated|deleted)\b", re.I)
+ACTION_TARGET = re.compile(
+    r"\b(?:напоминани|нагадуван|задач|завданн|календар|расписани|розклад|будильник|таймер|reminders?\b|tasks?\b"
+    r"|calendar\b|schedule\b|alarms?\b|timers?\b)", re.I)
 RUNNABLE = (r"(?:сторож|задач|завданн|рендер|поиск|пошук|прог[оі]н|процесс?|проверк|перевірк|монтаж|сборк|збірк|выгрузк"
             r"|вивантаж|скрипт|программ|програм|напоминани|нагадуван|рассылк|розсилк|помощник|помічник|воркер|таймер)\w*")
 RUNS = r"(?:работа[ею]т|ид[её]т|идут|крутится|працю[єю]|працюють|йде|іде|йдуть|ідуть|крутиться)"
@@ -210,9 +223,19 @@ CHAT_READ = re.compile(r"\b(?:transcribe-telegram|memory-search|memory-open)\b|m
 
 # The hold texts, Ukrainian here and Russian, Polish and English in agent_notice_locale.py (one table for the kit).
 HOLD = {
+    "source": ("answer.source",
+               "Відповідь не надіслана. Перевір першоджерело ({source}, рядок {line}) у цьому запиті. "
+               "Відкрий останнє рішення в дозволеному чаті (tg-chat, wa-chat або memory-open для вхідного "
+               "telegram/ цього чату), оригінал листа, подію чи саму сторінку. Звір адресата, предмет і строк. "
+               "Для кожного пункту звір предмет, дату, суму та пізніші зміни. Читай оригінал окремою командою. "
+               "Залиш лише підтверджені деталі. Пам’ять, пошук і власні звіти не є підтвердженням. "
+               "Якщо перевірити не вдалося, прибери твердження і прямо назви прогалину. Не повторюй дію. "
+               "Не відкривай чужі приватні дані. Та сама відповідь без перевірки знову не пройде."),
     "done": ("answer.done",
-             "Перевірка відповіді, один раз на запит: відповідь ще не надіслана. Ти пишеш, що зроблено ({found}), але від "
-             "запиту і за 10 хвилин до нього ти нічого не робив і не перевіряв. Запит від: {who}. Перевір саму річ (файл, "
+             "Перевірка відповіді, один раз на запит. Відповідь затримано. Немає підтвердження ({found}). "
+             "Спершу перевір результат, щоб не повторити дію. "
+             "Для нової дії потрібен результат цього запиту. Для зведення враховуй і попередні 10 хвилин. "
+             "Запит від: {who}. Перевір саму річ (файл, "
              "задачу, сторінку, архів чату) і напиши, що бачиш; якщо це було раніше — напиши коли. Потім надішли відповідь "
              "ще раз."),
     "launch": ("answer.launch",
@@ -401,10 +424,15 @@ def pushback(text: str):
     return None
 
 
-def turn(path: str):
+def helper_note(text):
+    status = re.search(r"<status>([^<]*)</status>", str(text))
+    return "note", "", {"completed": bool(status and status[1].strip() == "completed")}, None
+
+
+def turn(path: str, scope=None):
     """(events since the request, events of the PREV_SECONDS before it), oldest first; None without a request in the
     record. An event is ("tool", name, input, (error?, result text, the CLI's toolUseResult) | None) or
-    ("note", "", {}, None) for a helper's report (a task-notification, also when queued as an attachment).
+    ("note", "", {"completed": bool}, None) for a helper's report, also when queued as an attachment.
     The request is the latest user prompt that is no tool result, CLI meta line, compaction summary or helper's report
     (Маркетинг, 10.11.2026: 12 of 66 channel messages that opened a turn were marked meta);
     Telegram sends and sidechains are no events (reading an attachment is)."""
@@ -415,6 +443,7 @@ def turn(path: str):
     if size > TAIL:
         lines = lines[1:]
     events, earlier, results, asked = [], [], {}, None
+    tool_sessions = set()
     for raw in reversed(lines):
         if not raw.strip():
             continue
@@ -432,11 +461,14 @@ def turn(path: str):
         content = (event.get("message") or {}).get("content")
         blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
         attachment = event.get("attachment") if isinstance(event.get("attachment"), dict) else {}
+        if (scope is not None and asked is None and "task_return" not in scope and
+                any(b.get("type") in ("tool_use", "tool_result") for b in blocks)):
+            tool_sessions.add(str(event.get("sessionId") or ""))
         if event.get("type") == "attachment":
             # A helper's report that arrives while the turn runs is queued into it as an attachment (as the stop guard
             # reads it); any other attachment, a queued channel message included, opens nothing.
             if attachment.get("type") == "queued_command" and attachment.get("commandMode") == "task-notification":
-                (events if asked is None else earlier).append(("note", "", {}, None))
+                (events if asked is None else earlier).append(helper_note(attachment.get("prompt")))
         elif event.get("type") == "assistant":
             for block in reversed(blocks):
                 name = str(block.get("name") or "")
@@ -451,18 +483,73 @@ def turn(path: str):
                     body = body if isinstance(body, str) else " ".join(
                         str(x.get("text") or "") for x in (body or []) if isinstance(x, dict))
                     response = event.get("toolUseResult") if isinstance(event.get("toolUseResult"), dict) else {}
-                    results[block.get("tool_use_id")] = (bool(block.get("is_error")), body[:3000], response)
+                    results[block.get("tool_use_id")] = (bool(block.get("is_error")), body, response)
         elif event.get("type") == "user" and not event.get("isCompactSummary"):
             text = content if isinstance(content, str) else " ".join(str(b.get("text") or "") for b in blocks)
+            # Only the source check needs this boundary. Freeze the suffix before the
+            # note is appended; done/launch and earlier keep their usual history.
+            if scope is not None and asked is None and "task_return" not in scope and "<task-notification>" in text:
+                scope["task_return"] = (event.get("sessionId"), content, events[::-1], tool_sessions)
             if event.get("isMeta") and not text.lstrip().startswith("<channel"):
                 continue  # a CLI line ([Image …], a reminder); a channel message is a request even when the CLI marks it meta
             if "<task-notification>" in text:
-                (events if asked is None else earlier).append(("note", "", {}, None))
+                (events if asked is None else earlier).append(helper_note(text))
             elif asked is None:
+                if scope is not None:
+                    scope["prompt"] = text
                 if at is None:
                     return events[::-1], []  # a request without a time: nothing before it counts
                 asked = at
     return None if asked is None else (events[::-1], earlier[::-1])
+
+
+def returned_request(data, inp, chat, scope):
+    """Only an unambiguous active callback can supply its original prompt and fresh reads.
+    No callback -> normal channel handling. Unproven callback -> no inherited evidence."""
+    if "task_return" not in scope:
+        return None
+    empty = ("", [], "")
+    try:
+        session, notice, events, sessions = scope["task_return"]
+        delivery = inp.get("delivery_id")
+        if (not session or not isinstance(session, str) or sessions - {session}
+                or data.get("session_id", session) != session or not delivery
+                or not chat or chat != owner_id() or not same(inp.get("chat_id"), chat)
+                or not isinstance(notice, str) or notice.count("<task-notification>") != 1
+                or notice.count("</task-notification>") != 1
+                or not re.fullmatch(r"\s*<task-notification>.*</task-notification>\s*", notice, re.S)):
+            return empty
+        # Keep unbound/ambiguous rows in the result. A delivery filter before
+        # checking uniqueness could make two callbacks appear to be one.
+        with contextlib.closing(sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=0.5)) as db:
+            rows = db.execute("""
+                SELECT r.prompt_hash, r.task_id, r.stamp, d.delivery_id, d.thread_id, d.request_payload
+                FROM delivery_turns t
+                JOIN delivery_task_returns r ON r.session_id=t.session_id AND r.turn_id=t.turn_id
+                LEFT JOIN delivery_results d ON d.delivery_id=r.delivery_id AND d.session_id=r.session_id
+                    AND d.response_turn_id=t.turn_id AND d.stamp=r.stamp AND d.state='pending' AND d.chat_id=?
+                WHERE t.session_id=? AND t.transcript_path=? AND t.closed_at IS NULL
+                    AND t.turn_id=(SELECT max(turn_id) FROM delivery_turns WHERE session_id=?)
+                LIMIT 2
+            """, (chat, session, data.get("transcript_path"), session)).fetchall()
+        if len(rows) != 1:
+            return empty
+        digest, task, run, bound, thread, payload = rows[0]
+        if (bound != delivery or not run or run != os.environ.get("TG_DELIVERY_STAMP")
+                or not same(thread, inp.get("thread_id"))
+                or hashlib.sha256(notice.encode("utf-8")).hexdigest() != digest
+                or re.findall(r"<task-id>\s*([A-Za-z0-9_-]{1,128})\s*</task-id>", notice) != [task]):
+            return empty
+        meta, prompt = payload_of(payload)
+        current = str(meta.get("message_id") or "")
+        if (not prompt.strip() or not re.fullmatch(r"[1-9][0-9]*", current) or delivery != f"{chat}:{current}"
+                or meta.get("delivery_id") != delivery or not same(meta.get("chat_id"), chat)
+                or not same(meta.get("user_id"), chat) or not same(meta.get("thread_id"), thread)
+                or meta.get("coalesced_delivery_ids") or meta.get("coalesced_messages")):
+            return empty
+        return prompt, events, current
+    except Exception:
+        return empty  # The outer hook fails open; a ledger read error must still run missing_source.
 
 
 def shell_text(command: str) -> str:
@@ -600,6 +687,36 @@ def gave_up(events: list, earlier: list, text: str):
     return "giveup"
 
 
+def completion_evidence(events: list, *, action: bool) -> bool:
+    """The latest attempt matters. Preparation before a failure cannot stand in for a successful retry."""
+    for kind, name, inp, result in reversed(events):
+        if kind == "note":
+            return inp["completed"]
+        if name in BOOK_TOOLS or name == "Skill":
+            continue
+        if name == "Read" and Path(str(inp.get("file_path") or "")).name.casefold() in {"skill.md", "claude.md"}:
+            continue
+        if name == "Bash" and re.fullmatch(r"\s*(?:cat|head|tail|less)\s+[^;|&\n]*\b(?:SKILL|CLAUDE)\.md[\"']?\s*",
+                                           str(inp.get("command") or ""), re.I):
+            continue
+        if action:
+            if side_call(name, inp) or name == "SendMessage" or original_read(name, inp, result, ""):
+                continue
+            if name == "Bash":
+                cmd = shell_text(str(inp.get("command") or ""))
+                if (re.search(r"(?:^|\s)(?:which|command -v|--preview|--dry-run|--help)(?:\s|$)", cmd)
+                        or (re.search(r"\b(?:tg-owner-digest|wa-digest|(?:tg|wa)-chat)\b", cmd)
+                            and not re.search(r"\bowner-send\b.*--(?:confirm|standing)\b", cmd))
+                        or (re.search(r"\bowner-send\b", cmd) and re.search(r"--via\b", cmd)
+                            and not re.search(r"--(?:confirm|standing)\b", cmd))):
+                    continue
+            started, _ = start_of(name, inp, result)
+            if started and started != "reminder-task / crontab":
+                return False  # the helper or background command started, but has not reported completion
+        return result is not None and not result[0]
+    return False
+
+
 def request_of(db, chat: str, thread, delivery: str, edited) -> tuple:
     """(key, requester) of the request a reply answers. The key: the message the reply's delivery_id names, else the
     latest message in this chat and topic (an edit's topic is the edited message's); (None, '') when the receiver's
@@ -616,6 +733,14 @@ def request_of(db, chat: str, thread, delivery: str, edited) -> tuple:
     named = next((r for r in rows if r[0] == "in" and message and str(r[2]) == message), None)
     if named:  # a newer message already in the archive is its own request, with its own check
         return f"{chat}|{topic}|{named[2]}", str(named[1] or "")
+    # A button names the outgoing question. Its own request survives removal from the queue.
+    if message and "request_payload" in {r[1] for r in db.execute("PRAGMA table_info(delivery_results)")}:
+        press = db.execute("SELECT request_payload FROM delivery_results WHERE delivery_id=? AND chat_id=?",
+                           (delivery, chat)).fetchone()
+        if press and press[0]:
+            meta, _ = payload_of(press[0])
+            if meta.get("kind") == "confirm_press" and (thread is None or same(meta.get("thread_id"), thread)):
+                return f"{chat}|{meta.get('thread_id') or ''}|press:{message}", str(meta.get("user_id") or "")
     sender = "" if chat.startswith("-") else chat
     latest = next((r for r in rows if r[0] == "in" and (not sender or str(r[1]) == sender)), None)
     if not latest:
@@ -681,15 +806,398 @@ def send_lock(db, inp: dict, chat: str, now: float, shown: dict, held: dict, bas
     return localized(*HOLD["lock"]) + "\n\n" + "\n\n".join(render(meta, content) for _, meta, content in fresh)
 
 
-def text_checks(data: dict, inp: dict, edit: bool, chat: str, text: str, once: dict, now: float, base: dict):
+# A status read and a conversation are not interchangeable. Look at successful, paired tool results in
+# this request only. No extra reads of private inboxes, no model-written "verified" flag and no quotes in logs.
+SOURCES = {
+    "telegram": r"telegram|телеграм\w*|тг",
+    "whatsapp": r"whatsapp|ватсап\w*|вотсап\w*",
+    "mail": r"письм(?:о|е|а|ах|ам|ом|ами)?|лист[іау]|почт[аеы]|пошт[аіи]|gmail|e-?mail",
+    "chat": r"переписк\w*|листуванн\w*|чат(?:е|а|і|у|ах|ом|ы)?|сообщени\w*|повідомленн\w*|chat|messages?",
+    "calendar": r"календар\w*|calendar",
+    "web": r"сайт\w*|сторінці|странице|website|site|webpage",
+}
+SOURCE_NAMES = {k: re.compile(rf"\b(?:{v})\b", re.I) for k, v in SOURCES.items()}
+AGREEMENT = re.compile(
+    r"\b(?:(?:мы|ми|они|вони)\s+(?:\w+\s+){0,2}(?:решили|вирішили|согласовали|узгодили|погодили|обсудили|обговорили)"
+    r"|договорились|домовились|домовилися|договаривались|согласовали|узгодили|we (?:had )?(?:agreed|decided|discussed)"
+    r"|подтвердил[аи]?|підтверди[вл]\w*|обещал[аи]?|пообіцяв|confirmed|promised"
+    r"|(?:план|срок\w*|термін\w*|дата|встреч\w*|зустріч\w*|условия|умови|бюджет|сумма|ціна|цена)\s+"
+    r"(?:(?:уже|вже|был[аи]?|були?|була|не)\s+){0,3}(?:согласован\w*|утвержд\w*|підтвердж\w*|узгоджен\w*|погоджен\w*|подтвержд\w*)"
+    r"|(?:ты|вы|ти|ви|он[аи]?|він|вона|вони|клиент\w*|клієнт\w*)\s+(?:(?:уже|вже|раньше|раніше|вчера|вчора|ещё|ще|так|не|мне|мені)\s+){0,3}"
+    r"(?:просил\w*|проси[вл]\w*|сказа[вл]\w*|написа[вл]\w*|обещал\w*|обіцяв|подтвердил\w*|підтвердив|отве[тч]\w*|відпові[вл]\w*)"
+    r"|(?:you|they|he|she|the client)\s+(?:already |previously |never )?(?:agreed|promised|replied|confirmed|said|wrote)"
+    r"|(?:по|за|согласно)\s+(?:нашей\s+|нашою\s+)?(?:договор[её]нност\w*|домовленістю))\b", re.I)
+CHECKED = re.compile(
+    r"\b(?:проверено|перевірено|сверено|звірено|verified|checked)\s*[:—–-]|"
+    r"\b(?:проверил[аи]?|перевіри[вл]\w*|сверил[аи]?|звірив|прочитал[аи]?|прочитав|i (?:checked|verified|read))\b", re.I)
+REPORT = re.compile(r"\b(?:открытые (?:дела|вопросы|задачи)|відкриті (?:питання|справи|задачі)|open (?:tasks|items)"
+                    r"|актуальн(?:ый|ий) (?:план|список)|(?:задача|вопрос|питання|дело|справа) (?:уже |вже )?(?:закрыт\w*|закрит\w*))\b", re.I)
+CITED = re.compile(r"\b(?:в|из|з|на(?= сайт[еі])|по данным|за даними|согласно|in|from|on|according to)\s+"
+                   r"(?:(?:его|её|последнем|последней|нашем|нашій|останньому|the|your|our|latest)\s+){0,2}"
+                   r"(?:письме|листі|переписке|листуванні|чат[еі]|повідомленні|сообщении|"
+                   r"календар[еі]|сайт[еіа]|почте|пошті|telegram|телеграме?|whatsapp|"
+                   r"website|calendar|chat|messages?|e-?mail)\b", re.I)
+HISTORY_CONTEXT = re.compile(
+    r"\b(?:я (?:ему |ей |им |їй |йому )?(?:сказал[а]?|просил[а]?|сказав|попросив)|"
+    r"переписк\w*|листуванн\w*|обсуждал\w*|обговорювал\w*|договор[её]нност\w*|домовлен\w*)\b", re.I)
+LIVE_ATTRIBUTION = re.compile(
+    r"\b(?:переписк\w*|листуванн\w*|письма? от|договор[её]нност\w*|домовлен\w*|"
+    r"чат[аеі]? с|сообщени[ея] от|последн\w+ ответ|telegram|whatsapp|сейчас|зараз|as of|dns)\b", re.I)
+LIMIT = re.compile(
+    r"\b(?:не (?:проверено|перевірено|подтверждено|підтверджено|проверял|проверил|перевірив|наш[её]л|знайшов|известно)"
+    r"|не (?:удалось|вдалося|могу|можу|смог)\s+(?:подтвердить|проверить|уточнить|підтвердити|перевірити|прочитать|найти|открыть|відкрити)"
+    r"|неясно|невідомо|неизвестно|нет доступа|немає доступу|нет подтверждения|нет данных|источник недоступен"
+    r"|не удалось|не вдалося|не знаю|не бачу підтвердження|не подтвержд[её]н[аоы]?|не делал проверку"
+    r"|неизвест[еаон]\w*|невідом\w*|нужен доступ|нужна ссылка|потрібен доступ|need access|не вижу"
+    r"|недоступ\w*|доступа (?:к [\w-]+ )?нет|не подтверждаю|не установлено|I don.t know|not confirmed"
+    r"|(?:cannot|could not|couldn't|can't) (?:verify|confirm|access)|unverified|not verified|no access)\b", re.I)
+NONFACT = re.compile(r"^(?:(?:предлагаю|пропоную|давай|let's|i suggest|проверю|перевірю|проверь|перевір|посмотрю|уточню|"
+                     r"напиши|открой|відкрий|send me|write to|open the|черновик|чернетка|draft|пожалуйста|"
+                     r"пожалуй|например|наприклад|допустим|предположим|i will check)\b|🔄)", re.I)
+ASK_HISTORY = re.compile(r"\b(?:о ч[её]м|что|про що|що|когда|коли|what|when)\s+"
+                         r"(?:(?:же|мы|ми|вы|ты|он[аи]?|ви|він|вона|я|мне|мені|did|we|you|they)\s+){0,4}"
+                         r"(?:решил\w*|вирішил\w*|договорил\w*|домовил\w*|согласовал\w*|узгодил\w*|"
+                         r"писа[лв]\w*|написа[лв]\w*|проси[лв]\w*|отве[тч]\w*|сказа[лв]\w*|обещал\w*|agree|decide|say|promise|write)\b"
+                         r"|\b(?:посмотри|проверь|прочитай|проверьте|загляни|передивись|перевір|check|read)\s+"
+                         r"(?:\w+\s+){0,3}(?:переписк\w*|листуванн\w*|чат\w*|messages?|chat|mail|email|письм\w*)\b", re.I)
+# In "edit what he wrote" the relative clause is the object of an edit.
+# Match its own verb locally. Another clause can still ask about history.
+EDIT_OBJECT = (r"\b(?:то|того|те)\s*,?\s*(?:что|що)\s+(?:он[аи]?|він|вона|вони)\s+"
+               r"(?:сказа[лв]\w*|написа[лв]\w*|проси[лв]\w*)\b")
+EDIT_REFERENCE = re.compile(
+    rf"\b(?:исправь|поправь|внеси|поменяй|замени|виправ|заміни|зміни|відредагуй)\s+"
+    rf"(?:(?:только|лише|тільки)\s+)?{EDIT_OBJECT}(?!\s*\?)"
+    rf"|{EDIT_OBJECT}\s*,?\s*(?:править|исправить|поправить|виправити|змінити)\b(?!\s*\?)"
+    rf"|\b(?:из|з)\s+{EDIT_OBJECT}(?=[^.!?\n]{{0,64}}\b(?:не делаем|пропусти|не робимо|пропускаємо)\b)", re.I)
+ATTRIBUTION = re.compile(r"\b(?:по (?:его|е[её]|их) словам|за (?:його|її|їхніми) словами|"
+                         r"(?!(?:не|я)\b)[^\W\d_]+\s+(?:сказа[лв]\w*|написа[лв]\w*|проси[лв]\w*))\b", re.I)
+# A request about how to respond is not itself a request to recall a conversation.
+# Remove only the local phrase in the inbound text, never an assertion in the reply.
+REQUEST_CLAUSE = re.compile(
+    r"\b(?:чтобы?|щоб)\s+(?:ты|я|вы|ти|ви)\s+(?:(?:мне|мені|ему|ей|йому|їй|нам|им|їм)\s+)?"
+    r"(?:сказа[лв]|написа[лв]|ответил|відповів)(?:а|и)?\b", re.I)
+NO_RETYPE = re.compile(
+    r"\b(?:(?:перепечатывать|передруковувати)\s+не (?:нужно|надо|треба)"
+    r"|не (?:нужно|надо|треба)\s+(?:перепечатывать|передруковувати))"
+    r"(?:\s+(?:то|те)\b)?(?:\s*,\s*|\s+)(?:что|що)\s+(?:(?:он[аи]?|він|вона|вони)\s+)?"
+    r"написа[лв]\w*\b(?![^.!?\n]*\?)", re.I)
+FORMAT_ONLY = re.compile(r"\b(?:правил\w*|ссылк\w*|посилання|скриншот\w*|знімок)\b", re.I)
+SUMMARY_REQUEST = re.compile(
+    r"\b(?:перескаж\w*|перекаж\w*|своими словами|своїми словами|суть|зміст|содержание|резюме|"
+    r"выжимк\w*|підсум\w*|кратк\w*|коротко|тезис\w*|тези|напомни\w*|нагадай\w*)\b", re.I)
+PAGE_INTENTION = re.compile(
+    r"^на\s+(?:странице|сторінці|сайте|сайті)\s+(?:сейчас|зараз)\s+(?:я\s+)?"
+    r"(?:проверю|перевірю|открою|відкрию|посмотрю|гляну|заменю|заміню|поправлю|виправлю)\b", re.I)
+PAGE_FACT = re.compile(r"\bна\s+(?:живом\s+|живому\s+)?(?:странице|сторінці|сайте|сайті)\s+"
+                       r"(?:указан\w*|вказан\w*|сейчас|зараз|отобража\w*|відобража\w*)\b", re.I)
+
+
+def source_claims(text, prompt):
+    """What needs a fresh read. Evaluate clauses separately so an honest caveat does not clear other facts."""
+    claims = []
+    prompt, edit_references = EDIT_REFERENCE.subn(" ", prompt)
+    format_references = 0
+    if FORMAT_ONLY.search(prompt) and not SUMMARY_REQUEST.search(prompt):
+        prompt, format_references = NO_RETYPE.subn(" ", prompt)
+    asked = ASK_HISTORY.search(prompt)
+    history_text = REQUEST_CLAUSE.sub(" ", prompt)
+    history = HISTORY_CONTEXT.search(history_text) or AGREEMENT.search(history_text)
+    heading = set()
+    text = re.sub(r"(?m)^[ \t]*\d+[.)][ \t]+", "• ", text)
+    for line in re.split(r"[\n;]+|(?<=[.!?…])\s+|,\s+(?=а |но |однако |але |but |"
+                         r"(?:\w+\s+){0,2}(?:неизвест|недоступ|не провер|не подтверж))", text):
+        item = re.match(r"\s*(?:[-•*]|\d+[.)])\s+", line)
+        if item:
+            line = line[item.end():]
+        plain = QUOTED.sub(" ", line).strip(" \t_*•-")
+        # An acknowledgement of this turn ("as you asked") isn't a claim about a past decision.
+        plain = re.sub(r",?\s*\b(?:как ты (?:просил|сказал)|як ти просив|коли ти просив)[.!]?$", "", plain, flags=re.I)
+        if not plain or plain.rstrip("*").endswith("?") or CONDITION.match(plain) or NONFACT.search(plain):
+            continue
+        if LIMIT.search(plain) or re.fullmatch(r"(?:хорошо,? |ок,? )?(?:договорились|домовились)[.!]*", plain, re.I):
+            continue
+        checked = CHECKED.search(plain)
+        # A footer can also describe the file just created or a new send. Those are checked by the
+        # action check, not by opening somebody else's mailbox.
+        footer = checked and re.match(r"(?:чем|чим)\s+", plain, re.I)
+        decision = AGREEMENT.search(plain) or REPORT.search(plain)
+        if (edit_references or format_references) and not decision:
+            decision = ATTRIBUTION.search(plain)
+        if heading and not (decision or checked):
+            claims.extend((k, line) for k in sorted(heading))
+            if not item:
+                heading.clear()
+            continue
+        heading.clear()
+        previous = checked and history
+        if footer and not (decision or previous or LIVE_ATTRIBUTION.search(plain)):
+            continue
+        # A future action on a page isn't a quote. A separate fact still has to stand on its own.
+        intention = PAGE_INTENTION.match(plain)
+        pos = intention.end() if intention else 0
+        cited = CITED.search(plain, pos) or PAGE_FACT.search(plain, pos)
+        if cited and not (decision or checked):
+            # "send to ...", "in this chat I'll remind you" and draft headers say nothing about past content.
+            if (EXTERNAL_ACTION.search(plain[:cited.start()]) or re.search(
+                    r"\b(?:напишу|напомню|нагадаю|перешлю|написал[аи]?|ответом|ссылк\w*|надсилати)\b", plain[:cited.start()], re.I)):
+                continue
+        if not (decision or checked or cited or (asked and not claims)):
+            continue
+        # A domain in a message does not turn a conversation into a claim about a website.
+        subject = plain[checked.end():] if checked and not decision else plain
+        if cited and not checked:
+            subject = cited[0]
+        kinds = {k for k, rx in SOURCE_NAMES.items() if rx.search(subject)}
+        if checked and ":" not in checked[0] and not (decision or kinds or previous):
+            continue
+        if (previous or decision or (asked and not claims)) and not kinds & {"mail", "telegram", "whatsapp", "chat", "calendar"}:
+            kinds = {k for k in ("whatsapp", "telegram", "chat", "mail") if SOURCE_NAMES[k].search(prompt)} or {"decision"}
+        if kinds & {"telegram", "whatsapp"}:
+            kinds.discard("chat")
+        if decision and (plain.endswith(":") or REPORT.fullmatch(plain) or not anchors(plain)):
+            heading = kinds or {"decision"}
+        else:
+            claims.extend((k, line) for k in sorted(kinds or {"record"}))
+    if heading and not claims:
+        claims.extend((k, text) for k in sorted(heading))
+    return claims
+
+
+def read_args(command):
+    """Only direct reads and simple output trimming. A sequence may only repeat the same chat reader."""
+    if any(c in command for c in ("\n", "$(", chr(96), "<")):
+        return []
+    parts = []
+    for part in command.split(";"):
+        if re.fullmatch(r"\s*echo\s+={2,}\s*", part):
+            continue
+        part = re.sub(r"\s+2>(?:&1|/dev/null)(?=\s|$)", "", part.strip())
+        part = re.sub(r"\s*\|\s*(?:head|tail)(?:\s+(?:-n\s*)?-?\d+)?$", "", part)
+        if re.search(r"[|&>]", part):
+            return []
+        try:
+            args = shlex.split(part)
+        except ValueError:
+            return []
+        if not args or any(a in args for a in ("--help", "-h", "--dry-run", "--members", "--folders", "--get")):
+            return []
+        parts.append([os.path.basename(args[0]), *args[1:]])
+    if not parts or (len(parts) > 1 and (parts[0][0] not in {"tg-chat", "wa-chat"}
+                                         or any(a[0] != parts[0][0] for a in parts))):
+        return []
+    return parts[0]
+
+
+CHAT_LINE = re.compile(r"^\d\d\.\d\d \d\d:\d\d (.+?) \[(?!reaction |revoked |call |poll_vote |protocol |edit |skip )"
+                       r"[^]\n]* #\S+\] (.+)$")
+
+
+def chat_records(body):
+    """Keep content separate from timestamps. A brief reschedule can refer to the preceding line by the same sender."""
+    previous = None
+    for row in body.splitlines():
+        match = CHAT_LINE.match(row)
+        if not match or match[1] == "?":
+            previous = None
+            continue
+        who, message = match.groups()
+        move = re.fullmatch(r"(?:перенесли на|перенесено на|rescheduled to) (\w+|\d\d?:\d\d)[.!]?", message, re.I)
+        if previous and who == previous[0] and move and not previous[1].endswith("?"):
+            new = anchors(move[1])
+            kind = detail_kind(next(iter(new))) if len(new) == 1 else None
+            if kind in ("day", "time") and not REVISED.search(previous[1]):
+                subject = [w for w in anchors(previous[1]) if detail_kind(w) != kind]
+                message = " ".join([*subject, move[1]])
+        previous = who, message
+        yield ("owner" if who == "власник" else "contact"), message
+
+
+def original_read(name, inp, result, chat, current=""):
+    """Return kind and content (empty on a failed lookup). Do not count snippets, launches or tool names in echo."""
+    error, body, response = result or (True, "", {})
+    body = body.strip()
+    if (error or not body or inp.get("run_in_background") or response.get("backgroundTaskId")
+            or re.match(r"(?i)(?:error\b|traceback|failed\b|usage:|not found|access denied|помилка|ошибка|архів WhatsApp неповний)", body)
+            or body in ("ok", "null", "[]", "{}")):
+        body = ""
+    if name == "WebFetch" and re.match(r"https?://", str(inp.get("url") or "")):
+        return "web", body
+    suffix = Path(str(inp.get("file_path") or "")).suffix.lower()
+    if name == "Read" and suffix in {".eml", ".ics"}:
+        return ("mail" if suffix == ".eml" else "calendar"), body
+    if name == "Read" and suffix in {".pdf", ".docx", ".csv", ".xlsx", ".odt"}:
+        return "document", body
+    if name.startswith("mcp__"):
+        tool = name.casefold()
+        for kind, pattern in (("mail", r"(?:gmail|mail).*?(?:read|get)_(?:email|message|thread)"),
+                              ("calendar", r"calendar.*?(?:get|list|search)_events?"),
+                              ("document", r"(?:drive|docs|sheets).*?(?:read|get|fetch)_(?:document|file|values|sheet)"),
+                              ("web", r"browser_(?:snapshot|get_page_text)")):
+            if re.search(pattern + "$", tool):
+                return kind, body
+    if name != "Bash":
+        return None
+    args = read_args(str(inp.get("command") or ""))
+    if not args:
+        return None
+    program = args[0]
+    if program in ("tg-chat", "wa-chat"):
+        return ("telegram" if program == "tg-chat" else "whatsapp"), list(chat_records(body))
+    if program == "memory-open":
+        original = re.match(r'<memory-source\b[^>]* source="telegram"[^>]* path="([^"]+)"[^>]*>\s*'
+                            r'\[in [^]]*\]\s*([^<]+)', body)
+        if (original and original[1].startswith(f"telegram/{chat}/")
+                and not (current and original[1].startswith(f"telegram/{chat}/message/{current}/"))
+                and all(flag in args and args[args.index(flag) + 1:][:1] == [value]
+                        for flag, value in (("--chat-id", chat), ("--path", original[1])))):
+            return "telegram", [("owner", original[2].partition("[continues at offset")[0])]
+        return None
+    if program == "gog":
+        for kind, pattern in (("mail", r"gmail (?:thread )?get"), ("calendar", r"calendar (?:events|event|get|list)"),
+                              ("document", r"docs cat|sheets get|drive cat")):
+            if re.match(rf"(?:{pattern})\b", " ".join(args[1:])):
+                return kind, body
+    if program in {"dig", "whois", "nslookup", "journalctl", "stat", "ffprobe"} or (
+            program == "systemctl" and args[1:2] in (["status"], ["is-active"])):
+        return "system", body
+    return None
+
+
+# The read must contain something from the claim. This is a relevance check, not a truth classifier.
+SOURCE_STOP = re.compile(
+    r"^(?:провер\w*|перевір\w*|свер\w*|соглас\w*|договор\w*|решили|узгод\w*|домов\w*|"
+    r"письм\w*|листув\w*|переписк\w*|телеграм\w*|сообщени\w*|повідомленн\w*|писал\w*|"
+    r"просил\w*|сказал\w*|написал\w*|ответил\w*|сегодня|вчера|вчора|данным|актуальн\w*|"
+    r"telegram|whatsapp|email|message\w*|agreed|checked|verified|calendar|календар\w*|"
+    r"этот|этом|уже|прямо|сейчас|сегодня|также|будет|были|этого|этой|наш[аиу]|"
+    r"чате|чату|подтвер\w*|было|чему|когда|какой|задач\w*|план|плану|плана|открыт\w*|клиент\w*|питанн\w*|список)$")
+
+
+DAY = re.compile(r"понеде|вторни|сред[ауые]|четвер|пятниц|суббот|воскре|понеді|вівтор|серед[ауи]|"
+                 r"субот[ауи]|неділ[яюі]|monday|tuesda|wednes|thursd|friday|saturd|sunday")
+REVISED = re.compile(r"\b(?:отмен\w*|скасов\w*|скасува\w*|перенесли|перенесен\w*|не (?:соглас\w*|подтвер\w*|підтвер\w*|узгод\w*)|"
+                     r"новая (?:цена|дата)|новый срок|под вопросом|отказ\w*|відмов\w*|cancelled|canceled|"
+                     r"not confirmed|not agreed|postponed|rescheduled)\b", re.I)
+
+
+def anchors(text):
+    text = re.sub(r"\b(?:не|not)\s+(?:(?:в|на|у|on|at)\s+)?(?:\d+:\d+|\w+)\s*,?\s+(?:а|але|but)\s+", " ", text, flags=re.I)
+    words = re.findall(r"\d{1,2}:\d\d|\d+(?:[.,]\d+)?|[^\W\d_]{4,}", text.casefold().replace("ё", "е"))
+    return {w if w[0].isdigit() else w[:6] for w in words if not SOURCE_STOP.match(w)}
+
+
+def detail_kind(word):
+    if DAY.fullmatch(word):
+        return "day"
+    if word[0].isdigit():
+        return "time" if ":" in word else "number"
+    return None
+
+
+def supported(line, rows, prompt):
+    # A time in the header is not a deadline. An unrelated subject on the same day is not an agreement.
+    words = anchors(line)
+    exact = {w for w in words if detail_kind(w)}
+    topic = words - exact
+    if not topic and ASK_HISTORY.search(prompt):
+        topic = {w for w in anchors(prompt) if not detail_kind(w)}
+    if not (topic or exact):
+        return False
+    role = None
+    if re.search(r"\b(?:ты|ти|ви|вы|you)\s+(?:уже |вже |already )?(?:прос|напис|сказ|подтвер|отве|wrote|said|confirmed)", line, re.I):
+        role = "owner"
+    elif re.search(r"\b(?:он[аи]?|він|вона|клиент\w*|клієнт\w*|the client)\s+(?:уже |вже |already )?"
+                   r"(?:прос|напис|сказ|обещ|подтвер|отве|підтвер|відпові|wrote|said|confirmed)", line, re.I):
+        role = "contact"
+    for who, facts, revised in reversed(rows):
+        if who and role and who != role:
+            continue
+        if topic and not topic.intersection(facts):
+            continue
+        if revised != bool(REVISED.search(line)):
+            return False
+        if exact <= facts:
+            return True
+        # A newer message about the subject names a different day, time or amount.
+        if {detail_kind(w) for w in exact - facts} & {detail_kind(w) for w in facts}:
+            return False
+    return False
+
+
+def missing_source(text, prompt, events, chat, current="", diagnostic=None):
+    needs = source_claims(text, prompt)
+    if not needs:
+        return None
+    opened = {}
+    for kind, name, inp, result in events:
+        if kind != "tool":
+            continue
+        read = original_read(name, inp, result, chat, current)
+        if not read:
+            continue
+        key, body = read
+        if not body:
+            opened.pop(key, None)
+            continue
+        # The chat helpers return oldest first. Never combine unrelated messages into one proof.
+        records = body if isinstance(body, list) else [(None, body)]
+        for who, record in records:
+            if record.strip() and not record.rstrip().endswith("?"):
+                opened.setdefault(key, []).append((who, anchors(record), bool(REVISED.search(record))))
+    for source, line in needs:
+        allowed = {"chat": {"telegram", "whatsapp"},
+                   "decision": {"telegram", "whatsapp", "mail", "document", "calendar"},
+                   "record": set(opened)}.get(source, {source})
+        if not any(k in opened and supported(line, opened[k], prompt) for k in allowed):
+            if diagnostic is not None:
+                # Only a location goes back to the model. Never copy a chat, path or quote to the hook log.
+                diagnostic["line"] = text.count("\n", 0, max(0, text.find(line))) + 1
+            return source
+    return None
+
+
+def text_checks(data: dict, inp: dict, edit: bool, chat: str, text: str, once: dict, now: float, base: dict,
+                *, source_only=False):
     """(hold text or None, log fields) of the three text checks, one hold per request between them."""
     body = text.strip()
-    if len(body) < MIN_CHARS or body.startswith(ACK):
+    found = None
+    if not off("source") and body and chat == owner_id():
+        scope = {}
+        try:
+            found = turn(str(data.get("transcript_path") or ""), scope)
+        except OSError:
+            pass
+        prompt = scope.get("prompt", "").strip()
+        channel = re.match(r"<channel\s+([^>]*)>", prompt)
+        events = found[0] if found else []
+        current = str(inp.get("delivery_id") or "").rsplit(":", 1)[-1]
+        if channel:
+            meta = dict(re.findall(r'(\w+)="([^"]*)"', channel[1]))
+            current = meta.get("message_id") or current
+            if (not same(meta.get("chat_id"), chat)
+                    or (meta.get("user_id") and not same(meta["user_id"], chat))
+                    or (meta.get("delivery_id") and inp.get("delivery_id") and not same(meta["delivery_id"], inp["delivery_id"]))
+                    or (inp.get("thread_id") is not None and not same(meta.get("thread_id"), inp["thread_id"]))):
+                events = []
+            prompt = prompt[channel.end():].partition("</channel>")[0]
+        returned = returned_request(data, inp, chat, scope)
+        if returned is not None:
+            prompt, events, current = returned
+        diagnostic = {}
+        source = missing_source(text, prompt, events, chat, current, diagnostic)
+        if source:
+            return localized(*HOLD["source"]).format(source=source, **diagnostic), {"why": "source-check", "source": source}
+    if source_only or body.startswith(ACK):
         return None, {}
-    done = None if off("done") else next(iter(claim_matches(DONE_CLAIM, text, earlier_ok=True)), None)
-    launch = None if off("launch") else next(iter(claim_matches(LAUNCH_CLAIM, text)), None)
-    refuse = None if off("giveup") else refusal(text)
-    pushed = None if off("giveup") else pushback(text)
+    short = len(body) < MIN_CHARS
+    claims = [] if off("done") else claim_matches(DONE_CLAIM, text, earlier_ok=True)
+    # A previous turn's work can explain a general status update, not a new send or a short task confirmation.
+    action = next((m for m in claims if EXTERNAL_ACTION.search(m.group())
+                   or (short and TASK_CHANGE.search(m.group()) and ACTION_TARGET.search(sentence(text, m)))), None)
+    done = action or next((m for m in claims if not short or LAUNCH_CLAIM.search(m.group())), None)
+    launch = None if short or off("launch") else next(iter(claim_matches(LAUNCH_CLAIM, text)), None)
+    refuse = None if short or off("giveup") else refusal(text)
+    pushed = None if short or off("giveup") else pushback(text)
     if not (done or launch or refuse or pushed):
         return None, {}
     with contextlib.closing(sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=1.0)) as db:
@@ -704,7 +1212,8 @@ def text_checks(data: dict, inp: dict, edit: bool, chat: str, text: str, once: d
             return None, {}
         record["done"] = True
         return None, {"after_" + record["why"].replace("-", "_"): True, "changed": record["h"] != digest}
-    found = turn(str(data.get("transcript_path") or ""))
+    if found is None:
+        found = turn(str(data.get("transcript_path") or ""))
     if found is None:
         return None, {"turn": "not found"}
     events, earlier = found
@@ -719,8 +1228,8 @@ def text_checks(data: dict, inp: dict, edit: bool, chat: str, text: str, once: d
             extra = {"attempts": sum(1 for e in events + earlier if e[0] == "tool" and not side_call(e[1], e[2]))}
         elif pushed and not any(e[0] == "note" or not side_call(e[1], e[2]) for e in events + earlier):
             why, fields, extra = "pushback", {"sentence": sentence(text, pushed)}, {"kind": "pushback"}
-    if not why and done and not refuse and not MISSING.search(text) and not any(
-            e[0] == "note" or e[1] not in BOOK_TOOLS for e in events + earlier):
+    if (not why and done and not refuse and not MISSING.search(text)
+            and not completion_evidence(events if action else events or earlier, action=bool(action))):
         why, fields = "done", {"found": f"«{' '.join(done.group(0).split())}»"}
     if not why:
         return None, {}
@@ -753,7 +1262,12 @@ def main() -> None:
         return
     inp = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
     chat = str(inp.get("chat_id") or "")
-    if not chat or not DB.exists() or OFF.exists() or own_lock(name):
+    if not chat or not DB.exists() or OFF.exists():
+        return
+    if own_lock(name):
+        reason, _ = text_checks(data, inp, edit, chat, str(inp.get("text") or ""), {}, time.time(), {}, source_only=True)
+        if reason:
+            print(json.dumps({"decision": "block", "reason": reason}))
         return
     STATE.mkdir(parents=True, exist_ok=True)
     os.chmod(STATE, 0o700)

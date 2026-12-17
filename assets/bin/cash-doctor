@@ -48,7 +48,9 @@ fi
 
 # 5. codex (картинки) — только если модуль установлен
 if [ -x "$H/.npm-global/bin/codex" ]; then
-  if timeout 20 "$H/.npm-global/bin/codex" login status 2>&1 | grep -q "Logged in"; then
+  if [ "$H/logs/codex-login-ended" -nt "$H/.codex/auth.json" ]; then  # codex-image-generate met it; the status below cannot see it
+    warn "ChatGPT завершив вхід Codex → картинки й вирізання фону не працюють (codex login --device-auth)"
+  elif timeout 20 "$H/.npm-global/bin/codex" login status 2>&1 | grep -q "Logged in"; then
     ok "Codex авторизовано (зображення працюють)"
   else
     warn "Codex не авторизовано → gpt-image-2 не працює (codex login --device-auth)"

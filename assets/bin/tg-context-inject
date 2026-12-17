@@ -1215,6 +1215,9 @@ def compaction_turn(session_id: object, chat_id: str, message: str | None) -> bo
         return False
 
 
+RECORDING_PLACEHOLDER = re.compile(r"(?:Переслано від [^\n]*:\n)?(?:\(voice message\)|\(audio: [^\n]*\))")
+
+
 def recent_chat(chat_id: str, skip_msg_id: str | None, thread_id: str | None = None, cap: int = CONTEXT_CAP,
                 since: dict | None = None, mark: dict | None = None, delivered: bool = False,
                 owner_view: bool = False) -> str:
@@ -1266,14 +1269,31 @@ def recent_chat(chat_id: str, skip_msg_id: str | None, thread_id: str | None = N
                 (*chat, skip, OWNER_VIEW - 1)).fetchone()
             if reach:
                 newer, marks = " AND ts >= ?", (reach[0],)
+        kind = "attachment_kind" if "attachment_kind" in columns else "NULL AS attachment_kind"
+        select = f"SELECT rowid AS rid, direction, username, {actor}, text, ts, message_id, {kind} FROM messages "
         rows = conn.execute(
-            f"SELECT direction, username, {actor}, text, ts, message_id FROM messages "
-            f"WHERE chat_id=? {topic_filter} AND (direction!='in' OR message_id IS NULL "
+            select + f"WHERE chat_id=? {topic_filter} AND (direction!='in' OR message_id IS NULL "
             # What is new is taken as it was stored, newest first: a transcript stored late is among the newest
             # whatever its own time. The chat's first view is by time, as before.
             f"OR CAST(message_id AS INTEGER) < ?){newer} ORDER BY {'rowid' if since else 'ts'} DESC LIMIT ?",
             (*chat, skip, *marks, most + 1 if since or wide else N_MSGS),
         ).fetchall()
+        # transcribe-telegram replaces a recording's placeholder in place, behind the row cursor.
+        # Revisit only placeholders already handed to this chat/topic, never on a service prompt.
+        waiting = set((since or {}).get("recordings", []))
+        if waiting and delivered and "attachment_kind" in columns:
+            late = []
+            for row in conn.execute(
+                select + f"WHERE chat_id=? {topic_filter} AND direction='in' AND attachment_kind IN ('voice','audio') "
+                f"AND rowid IN ({','.join('?' * len(waiting))}) AND rowid <= ? AND CAST(message_id AS INTEGER) < ? "
+                "ORDER BY rowid DESC", (*chat, *waiting, since["in"], skip)
+            ):
+                text = row["text"] or ""
+                if not RECORDING_PLACEHOLDER.fullmatch(text):
+                    waiting.discard(row["rid"])
+                    if text and text != "(deleted)" and int(row["message_id"]) not in opened:
+                        late.append(row)
+            rows = late + rows
         conn.close()
     except Exception:
         return ""
@@ -1281,6 +1301,13 @@ def recent_chat(chat_id: str, skip_msg_id: str | None, thread_id: str | None = N
         mark.update({"out": top, "in": held - 1 if held else top})
     beyond = bool(since or wide) and len(rows) > most  # more was written than even the copy of what does not fit takes
     rows = rows[:most]
+    if mark is not None:
+        # A queued message may hold the cursor back. Rows past it come through the normal query.
+        waiting.update(r["rid"] for r in rows if r["rid"] <= mark["in"] and r["direction"] == "in"
+                       and r["message_id"] is not None and r["attachment_kind"] in ("voice", "audio")
+                       and RECORDING_PLACEHOLDER.fullmatch(r["text"] or ""))
+        if waiting:
+            mark["recordings"] = sorted(waiting)[-OWNER_VIEW:]  # row numbers only, no text or files
     if not rows:
         return ""
     def stamp(ts) -> str:
@@ -1502,10 +1529,81 @@ def recall_query(text: str) -> str:
     return " ".join(useful[:12])
 
 
-def recalled_chat(chat_id: str, prompt: str, before_message_id: str | None = None) -> str:
+# The index removes common words only *after* this hook's twelve-word cut.
+OWNER_FILLER = RECALL_STOP | set("""
+    как что мне там тут вот так для про через при или чтобы тебя меня тебе того было были когда тогда сейчас
+    еще ещё снова раз очень тоже только просто типа короче слушай смотри бро можешь хочу вернись помнишь
+    скажи давайте спасибо делал делали сделать сделай нашел нашёл чего блин говорю говорили угу ага мда хмм ладно окей
+    мені зараз вже щоб знову тільки слухай дивись можеш знайди дякую
+    the and for with you can could how what about thanks
+""".split())
+OWNER_TERM = re.compile(r"(?:19|20)[0-9]{2}|[^\W\d_]+(?:[-'’ʼ][^\W\d_]+)*|[^\W\d_]{2,}-?[0-9]{1,2}[^\W\d_]?")
+SERVICE_NAMES = {word: name for name, variants in {
+    "gemini": "джемини джеміні джеминай гемини геміні",
+    "vercel": "версел версель верцел верцель",
+    "stripe": "страйп страип",
+    "youtube": "ютуб ютюб",
+    "github": "гитхаб гітхаб",
+    "google": "гугл ґуґл",
+    "whatsapp": "ватсап вотсап вацап ватсапп",
+    "telegram": "телеграм телеграмм",
+    "chatgpt": "чатгпт чатджипити",
+    "manus": "манус",
+}.items() for word in (name, *variants.split())}
+
+
+def owner_recall_query(body: str) -> str:
+    """Keep service names and both ends of a spoken request in one bounded lookup."""
+    body = re.sub(r"\[Увага: (?:фрагмент |у записі |запис пошкоджений:)[^\]\n]*\]", " ", body)
+    body = re.sub(r"(?i)(?<!\S)(?:(?:код|code|pin|otp)(?:\s*[:=])?\s*\d\S*|"
+                  r"(?:токен|ключ|пароль|token|password|secret|(?:api[-_]?)?key)(?:(?:\s*[:=]\s*)\S+|\s+(\S+)))",
+                  lambda m: " " + SERVICE_NAMES.get((m[1] or "").strip(".,!?").casefold(), "") + " ", body)
+    # Keep whole words only. Splitting paths, addresses and links would turn their parts into search terms.
+    tokens = []
+    for part in body.split():
+        word = part.strip(".,!?;:…()[]«»“”\"'").casefold()
+        if word.startswith(("sk-", "pk-", "rk-")) or re.fullmatch(r"[эм](?:-?[эм])+", word):
+            continue
+        listed = re.split(r"[/+,–—-]", word)
+        if len(listed) > 1 and all(item in SERVICE_NAMES for item in listed):
+            tokens.extend(listed)
+        elif 3 <= len(word) <= 32 and OWNER_TERM.fullmatch(word):
+            tokens.append(word)
+    words = list(dict.fromkeys(tokens))
+    names = {}
+    for word in words:
+        name = SERVICE_NAMES.get(word)
+        if not name and word.endswith(("а", "у", "і", "е", "ю")):
+            name = SERVICE_NAMES.get(word[:-1])
+        if name:
+            names[name] = None
+    if "джемми" in words and "youtube" in names:
+        names["gemini"] = None
+    if not names and len(words) < MIN_RECALL_WORDS:
+        return ""
+    if len(names) >= 12:
+        return " ".join(list(names)[:12])
+    # Keep the spoken spelling as well as the Latin name for older voice messages.
+    terms = [word for word in words if word not in OWNER_FILLER and word not in names]
+    # FTS matches the terms with OR. On a long service request incidental words
+    # can fill the whole result page before a relevant note gets a place.
+    room = min(6, 12 - len(names)) if names else 12
+    if names and len(terms) > room:
+        terms = [w for w in terms if w not in SERVICE_NAMES]
+    if len(terms) > room:
+        # A new service may occur only once, between long spoken clauses in another script.
+        latin = [word for word in terms if word.isascii() and word[0].isalpha()][:room // 2]
+        rest = [word for word in terms if word not in latin]
+        room -= len(latin)
+        terms = latin + rest[:room // 2] + rest[-(room - room // 2):]
+    return " ".join([*names, *terms])
+
+
+def recalled_chat(chat_id: str, prompt: str, before_message_id: str | None = None, *,
+                  owner_body: str | None = None) -> str:
     """Older material the last-30 window cannot reach. Empty when unavailable."""
-    query = recall_query(prompt)
-    if len(query.split()) < MIN_RECALL_WORDS:
+    query = owner_recall_query(owner_body) if owner_body is not None else recall_query(prompt)
+    if not query or (owner_body is None and len(query.split()) < MIN_RECALL_WORDS):
         return ""
     searcher = Path(os.environ.get("AGENT_ROOT") or Path.home()) / "bin" / "memory-search"
     timeout = min(RECALL_TIMEOUT, left(CONTEXT_BY))  # never past the hook's own time (sixth review, 05.12.2026)
@@ -1583,6 +1681,51 @@ TURN_DISPATCH = (
     "background from that chat, not new tasks. One session serves every chat in turn, so work longer than a short "
     "answer goes to a background Agent (run_in_background) and this turn ends."
 )
+
+SITE_VISUAL_CHECK = (
+    "SITE VISUAL CHECK (pass on if delegated). For a brief-only review, assess the brief and stop. "
+    "For page advice or edits, inspect the live page at requested sizes. "
+    "Check both screen edges for duplicate controls before and after scrolling. "
+    "After moving sections check the joins at both the old and new positions for gaps or overlaps. "
+    "Compare edits with the marked reference at full size, especially crop edges. "
+    "Keep the original, preview before publishing, then verify the authorized changes live. "
+    "If the issue recurs, reproduce it before republishing. Distinguish emulation from a real device."
+)
+
+
+def private_request_body(prompt: str, attrs: dict[str, str]) -> str | None:
+    """Only the current private request body, never reply metadata or chat history."""
+    if (attrs.get("user_id") not in (None, attrs.get("chat_id"))
+            or "forward_from" in attrs or "sender_chat_id" in attrs or "kind" in attrs):
+        return None
+    return _CHANNEL_OPEN_RE.sub("", prompt, count=1).partition("</channel>")[0]
+
+
+def visual_site_request(body: str) -> bool:
+    body = re.sub(r"https?://\S+", " ", body.casefold())
+    if re.match(r"\s*(?:просто|только|лише|тільки)\s+(?:оцени|оціни|проанализируй|проаналізуй)\s+тз\b", body):
+        return False
+    control = re.search(r"\b(?:кноп(?:к|ок|оч)|плашк|шапк|button|cta)\w*", body)
+    if control and re.search(r"\b(?:прокру[тч]|скрол|scroll)\w*", body):
+        return True
+    if not re.search(r"\b(?:(?:веб[- ]?)?сайт\w*|ленд[иі]нг\w*|веб[- ]?(?:страниц|сторін)\w*|"
+                     r"(?:(?:главн|головн|моб[иі]льн)\w+|внизу|вверху|унизу|вгорі) (?:страниц|сторін)\w*|"
+                     r"перв\w+ экран\w*|перш\w+ екран\w*|website|web ?page|homepage|landing page|mobile page|site)\b", body):
+        return False
+    if control or (re.search(r"\b(?:пройди|переглянь|посмотри|проверь|перевір)\b", body)
+                   and re.search(r"\b(?:как|як)\s+(?:покупатель|пользователь|покупець|користувач)\b", body)):
+        return True
+    if (re.search(r"\b(?:блок(?:и|а|у|ом|ов|ів|е)?|секци[яиюй]|секці[яіюй])\b", body)
+            and re.search(r"\b(?:местами|місцями|перестав\w*|перемест\w*|переміст\w*|подними|підніми|опусти)\b", body)):
+        return True
+    if (re.search(r"\b(?:заголов\w*|слов[ао]|надпис[ьи]|напис)\b", body)
+            and re.search(r"\b(?:крупн|больш|велик|шрифт|помест|вміст|розмір|размер)\w*", body)):
+        return True
+    if re.search(r"\b(?:замен|замін|обнов|онов|постав|размест|розміст)\w* .{0,30}\b(?:фото|картинк\w*)\b", body):
+        return True
+    return bool(re.search(r"\b(?:панел|футер|отступ|відступ|в[её]рстк|в[иі]зуал|дизайн|"
+                          r"моб[иі]л|айфон|портрет|обрез|обріз|кадрир|кадрув|макет|скрол|прокру[тч]|"
+                          r"выгляд|вигляд|layout|sticky|crop|scroll|portrait|responsive|mobile|iphone)\w*", body))
 
 
 MORE_RESULTS = re.compile(r"\(\+(\d+) more results: narrow the words, or raise --max-chars\)")
@@ -1680,7 +1823,7 @@ def leave_turn_parts(data: dict, left: dict) -> bool:
     return True
 
 
-def _since_last_turn(hook_event, data: dict, chat_id, thread_id, skip_msg_id):
+def _since_last_turn(hook_event, data: dict, chat_id, thread_id, skip_msg_id, verified):
     """The chat's record in this session and the call that saves this turn's: (record, remember). The record is
     {"out": the archive row up to which everything but people's messages was shown, "in": the same for people's
     messages, "opened": the messages that opened the chat's turns}; recent_chat reads by it and fills the next one.
@@ -1715,7 +1858,9 @@ def _since_last_turn(hook_event, data: dict, chat_id, thread_id, skip_msg_id):
         key = f"{chat_id}:{thread_id or ''}"
         last = seen.get(key)
         known = (isinstance(last, dict) and isinstance(last.get("out"), int) and isinstance(last.get("in"), int)
-                 and isinstance(last.get("opened"), list) and all(isinstance(item, int) for item in last["opened"]))
+                 and isinstance(last.get("opened"), list) and all(isinstance(item, int) for item in last["opened"])
+                 and isinstance(last.get("recordings", []), list) and len(last.get("recordings", [])) <= OWNER_VIEW
+                 and all(isinstance(item, int) for item in last.get("recordings", [])))
 
         def remember(mark: dict) -> None:
             # Nothing is recorded when the chat was not read (no room for it this turn, no archive): it comes with
@@ -1724,8 +1869,9 @@ def _since_last_turn(hook_event, data: dict, chat_id, thread_id, skip_msg_id):
                 return
             temporary = state.with_name(f"{state.name}.{os.getpid()}")
             try:
-                seen[key] = {"out": mark["out"], "in": mark["in"],
-                             "opened": [*(last["opened"] if known else []), int(skip_msg_id)][-40:]}
+                # A service prompt quoting a recording did not open its turn or receive its transcript.
+                opened = last["opened"] if known else []
+                seen[key] = {**mark, "opened": [*opened, int(skip_msg_id)][-40:] if verified else opened}
                 _SEEN_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)  # the folder also holds the copies of the chats
                 temporary.write_text(json.dumps(seen), encoding="utf-8")
                 os.chmod(temporary, 0o600)
@@ -1756,6 +1902,7 @@ def main() -> None:
         return
     prompt = data.get("prompt") or ""
     completed_tasks = []
+    claimed = False
     notice = False  # a task's notice: where it goes is recorded once the context is out (record_routes)
     if hook_event == "UserPromptSubmit" and os.environ.get("TG_TRANSPORT") != "daemon":
         if (
@@ -1770,6 +1917,7 @@ def main() -> None:
                     "reason": _TELEGRAM_BLOCK_REASON,
                 }))
                 return
+            claimed = True
         else:
             notice = isinstance(prompt, str) and TASK_NOTICE.fullmatch(prompt) is not None
             completed_tasks = open_service_turn(data, prompt if isinstance(prompt, str) else "")
@@ -1804,6 +1952,7 @@ def main() -> None:
     chat_id = None
     skip_msg_id = None
     thread_id = None
+    envelope = {}
     recalled = ""
 
     if hook_event == "SessionStart":
@@ -1817,7 +1966,8 @@ def main() -> None:
             chat_id = match.group(1)
             skip_msg_id = message_match.group(1) if message_match else None
             try:
-                thread_id = (channel_envelope_attributes(prompt) or {}).get("thread_id")
+                envelope = channel_envelope_attributes(prompt) or {}
+                thread_id = envelope.get("thread_id")
             except ValueError:
                 pass
 
@@ -1842,6 +1992,9 @@ def main() -> None:
         # service prompt that merely quotes a channel envelope (a background task's return) gets the check alone.
         channel_turn = hook_event != "SessionStart" and prompt.startswith("<channel")
         parts.append(ANSWER_CHECK + "\n" + TURN_DISPATCH if channel_turn else ANSWER_CHECK)
+        owner_body = private_request_body(prompt, envelope) if claimed and owner_view and chat_id.isdigit() else None
+        if owner_body and visual_site_request(owner_body):
+            parts.append(SITE_VISUAL_CHECK)
         if hook_event == "SessionStart" and skip_msg_id:
             try:
                 with sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=1.0) as conn:
@@ -1851,10 +2004,10 @@ def main() -> None:
             except sqlite3.Error:
                 pass
         # memory-search's chat-only filter is not a forum-topic boundary, and a forum's General has no topic id.
-        recalled = (recalled_chat(chat_id, data.get("prompt") or "", skip_msg_id)
+        recalled = (recalled_chat(chat_id, data.get("prompt") or "", skip_msg_id, owner_body=owner_body)
                     if shown and thread_id is None and not has_topics(chat_id) else "")
 
-    since, remember = _since_last_turn(hook_event, data, shown, thread_id, skip_msg_id)
+    since, remember = _since_last_turn(hook_event, data, shown, thread_id, skip_msg_id, verified)
 
     seen_now = []
 

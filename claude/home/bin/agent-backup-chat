@@ -24,13 +24,51 @@ REPOSITORY = re.compile(r'https://github\.com/([A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-
                         r'|((?=[^/]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9-]{2,38}/(?=[^/]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9_.-]{2,99})/?')
 # Owner, 13.11.2026: «Агент должен понимать по контексту смысл и сам вызывать эту команду… Это агент или терминал».
 # The agent picks the step from what the owner means, in any words; no phrase list decides it here.
-ACTIONS = ('connect', 'reconnect', 'connect-manually', 'repository', 'key-saved', 'run', 'cancel')
+ACTIONS = ('status', 'connect', 'reconnect', 'connect-manually', 'repository', 'key-saved', 'run', 'cancel')
 
 TTL = 24 * 3600
 
 
 def reply(text, **extra):
     return {'ok': True, 'text': text, **extra}
+
+
+def progress(state, status, say):
+    # No nonce, code, key, storage paths, raw errors or action flags in this reply.
+    if status.get('running'):
+        return reply(say('backup.progress_running', 'Копія ще створюється. Завантаження поки не підтверджено.'))
+    phase = state.get('phase')
+    if phase == 'github':
+        return reply(say('backup.progress_signin', 'Є запит на вхід у GitHub. Відправлення коду не підтверджено. Якщо код уже в чаті, введи його на https://github.com/login/device.'))
+    if phase == 'key':
+        if state.get('keyDelivered'):
+            return reply(say('backup.progress_key', 'GitHub підключено. Збережи файл ключа відновлення окремо від сервера та скажи, коли збережеш.'))
+        return reply(say('backup.progress_file', 'GitHub підключено. Передачу ключа ще не підтверджено. Продовж налаштування, щоб отримати файл.'))
+    if phase == 'repository':
+        return reply(say('backup.progress_repo', 'Для ручного підключення потрібне посилання на приватний репозиторій.'))
+    if phase == 'token':
+        return reply(say('backup.progress_token', 'Для обраного ручного підключення очікую токен цього репозиторію.'))
+    if status.get('interrupted'):
+        return reply(say('backup.progress_interrupted', 'Останню спробу перервано. Нову копію не підтверджено. Перевір причину перед повторним запуском.'))
+    if not status.get('configured'):
+        return reply(say('backup.progress_off', 'Бекап ще не підключено.'))
+    if not status.get('enabled'):
+        return reply(say('backup.progress_ready', 'Доступ налаштовано. Автоматичний бекап ще не ввімкнено.'))
+    when = status.get('lastSuccessAt')
+    detail = backend.capture_failure(status.get('lastError'), say)
+    if detail:
+        if when:
+            detail += ' ' + say('backup.prior_kept', 'Попередню успішну копію збережено. ').strip()
+        return reply(detail)
+    if not when:
+        if status.get('lastError'):
+            return reply(say('backup.progress_first_failed', 'Остання спроба завершилася помилкою. Першу копію ще не підтверджено.'))
+        return reply(say('backup.progress_unconfirmed', 'Автобекап увімкнено. Першу копію ще не підтверджено. Перевір останню спробу.'))
+    if status.get('lastCopyMatchesPolicy') is False:
+        return reply(say('backup.progress_policy', 'Попередня копія є. Копію за поточними правилами ще не підтверджено.'))
+    date = time.strftime('%d.%m.%Y %H:%M UTC', time.gmtime(when))
+    tail = say('backup.chat_last_failed', ' Остання спроба завершилася помилкою. Попередню копію збережено.') if status.get('lastError') else ''
+    return reply(say('backup.chat_enabled_last', 'Автобекап увімкнено. Остання успішна копія {date}.{tail}', date=date, tail=tail))
 
 
 def handle(backup, value, now=None):
@@ -66,7 +104,8 @@ def handle(backup, value, now=None):
         # A GitHub login that failed or expired closes its own setup; a newer setup keeps going.
         if state.get('nonce') and state.get('nonce') == value.get('nonce'):
             backup.save(state_path, {})
-        return {'ok': True}
+            return {'ok': True, 'closed': True}
+        return {'ok': True, 'closed': False}
     if value.get('operation') == 'key-delivered':
         if state.get('phase') == 'key':
             state['keyDelivered'] = True
@@ -93,6 +132,8 @@ def handle(backup, value, now=None):
         return reply(say('backup.chat_save_key', 'Доступ до приватного репозиторію перевірено. Збережи цей файл ключа на своєму комп’ютері або в менеджері паролів. Він потрібен для відновлення після втрати сервера. Коли збережеш — напиши мені.'), recoveryKey=True)
     if operation not in ACTIONS:
         raise backend.BackupError('unknown-operation')
+    if operation == 'status':
+        return progress(state, backup.status(), say)
     if operation == 'cancel':
         backup.save(state_path, {})
         return reply(say('backup.chat_closed', 'Діалог налаштування закрито. Уже ввімкнений автоматичний бекап продовжує працювати.'))
@@ -126,18 +167,13 @@ def handle(backup, value, now=None):
             return reply(token_guide(state['repository'], say))
         if state.get('phase') == 'repository':
             return reply(manual_guide(say))
-        status = backup.status()
+        status = backup.status(owns_lock=True)
         if status.get('configured') and not status.get('enabled'):
             return reply(say('backup.chat_starting', 'Запускаю копію та автоматичний бекап. Повідомлю результат після перевірки завантаження.'), enable=True)
         if status.get('configured'):
             if operation == 'run':
                 return reply(say('backup.chat_repeating', 'Повторюю створення й перевірку копії.'), enable=True)
-            when = status.get('lastSuccessAt')
-            if not when:
-                return reply(say('backup.chat_enabled_unconfirmed', 'Автобекап увімкнений, але успішну першу копію ще не підтверджено. Попроси мене повторити копію, щоб перевірити ще раз.'))
-            date = time.strftime('%d.%m.%Y %H:%M UTC', time.gmtime(when))
-            tail = say('backup.chat_last_failed', ' Остання спроба завершилася помилкою; попередню копію збережено.') if status.get('lastError') else ''
-            return reply(say('backup.chat_enabled_last', 'Автобекап увімкнений. Остання успішна копія: {date}.{tail}', date=date, tail=tail))
+            return progress(state, status, say)
         if operation == 'key-saved':
             return reply(say('backup.chat_no_key_yet', 'Бекап ще не підключено, тож ключа відновлення поки немає. Скажи, коли підключаємо.'))
     # Nothing set up yet, or the owner asks to sign in to GitHub again (a renewed access keeps the same repository).
@@ -166,7 +202,9 @@ def main():
             raise backend.BackupError('input-too-large')
         value = json.loads(raw)
         backup = backend.Backup(args.home)
-        descriptor = backup.lock()
+        # Atomic state files can be read during a long capture. Every mutation still holds the lock.
+        if value.get('operation') != 'status':
+            descriptor = backup.lock()
         result = handle(backup, value)
     except Exception as exc:
         code = str(exc) if isinstance(exc, backend.BackupError) else str(getattr(exc, 'code', ''))

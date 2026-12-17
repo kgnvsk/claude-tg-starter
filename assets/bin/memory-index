@@ -12,10 +12,12 @@ import json
 import os
 import re
 import shlex
+import signal
 import sqlite3
 import stat
 import sys
-from contextlib import contextmanager
+import time
+from contextlib import closing, contextmanager
 
 
 HOME = Path.home()
@@ -61,13 +63,20 @@ def exclusive_lock():
         yield
 
 
-def connect(thorough: bool = False) -> sqlite3.Connection:
-    MEMORY_DIR.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(INDEX_DB, timeout=10)
+def connect(thorough: bool = False, *, read_only: bool = False) -> sqlite3.Connection:
+    if read_only:
+        connection = sqlite3.connect(INDEX_DB.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.25)
+    else:
+        MEMORY_DIR.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(INDEX_DB, timeout=10)
     connection.row_factory = sqlite3.Row
     connection.create_function(
         "is_verified_frontmatter", 1, is_verified_frontmatter, deterministic=True
     )
+    if read_only:
+        # Pin the same committed WAL snapshot for scope, ranking, excerpts and coverage.
+        connection.execute("BEGIN")
+        return connection
     connection.executescript("PRAGMA journal_mode=WAL;\nPRAGMA synchronous=NORMAL;")
     ensure_schema(connection, thorough)
     try:
@@ -75,6 +84,29 @@ def connect(thorough: bool = False) -> sqlite3.Connection:
     except OSError:
         pass
     return connection
+
+
+@contextmanager
+def command_connection(args):
+    # The per-turn search has only a few seconds. A cron refresh can hold the
+    # writer's lock for a minute while waiting for embeddings.
+    if args.command == "search" and args.no_refresh and INDEX_DB.is_file():
+        with closing(connect(read_only=True)) as snapshot:
+            tables = {row[0] for row in snapshot.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            required = {"metadata", "documents", "docs_fts", "docs_fts_content", "chunks", "partial_sources", "embeddings"}
+            columns = {row[1] for row in snapshot.execute("PRAGMA table_info(documents)")}
+            if required <= tables and {"digest", "telegram_ms"} <= columns and passages_ready(snapshot):
+                yield snapshot
+                return
+    # Only the writer creates, migrates or repairs the index.
+    with exclusive_lock(), closing(connect(thorough=args.command == "index")) as connection:
+        yield connection
+
+
+def passages_ready(connection: sqlite3.Connection, thorough: bool = False) -> bool:
+    return bool(connection.execute(
+        "SELECT 1 FROM metadata WHERE key='index_format' AND value='passages'"
+    ).fetchone()) and passages_intact(connection, thorough)
 
 
 def ensure_schema(connection: sqlite3.Connection, thorough: bool = False) -> None:
@@ -88,7 +120,8 @@ def ensure_schema(connection: sqlite3.Connection, thorough: bool = False) -> Non
             title TEXT NOT NULL,
             body TEXT NOT NULL,
             fingerprint TEXT NOT NULL,
-            digest TEXT
+            digest TEXT,
+            telegram_ms INTEGER
         );
         CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(
             doc_id UNINDEXED,
@@ -128,10 +161,19 @@ def ensure_schema(connection: sqlite3.Connection, thorough: bool = False) -> Non
     )
     # The whole indexed text's digest: `body` keeps only a source's start, and a verified solution is recalled only
     # while its whole current text is the one indexed (root's review of f50854f3).
-    if "digest" not in {row[1] for row in connection.execute("PRAGMA table_info(documents)")}:
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(documents)")}
+    if "digest" not in columns:
         connection.execute("ALTER TABLE documents ADD COLUMN digest TEXT")
-    if connection.execute("SELECT 1 FROM metadata WHERE key='index_format' AND value='passages'").fetchone() \
-            and passages_intact(connection, thorough):
+    if "telegram_ms" not in columns:
+        connection.execute("ALTER TABLE documents ADD COLUMN telegram_ms INTEGER")
+        # Older fingerprints start with a UTC minute. Keep that ordering until
+        # the next archive scan fills in the original times without re-embedding.
+        connection.execute(
+            "UPDATE documents SET telegram_ms = CAST(strftime('%s', substr(fingerprint, 1, 16)) AS INTEGER) * 1000 "
+            "WHERE source='telegram'"
+        )
+        connection.commit()
+    if passages_ready(connection, thorough):
         return
     # One FTS row per document becomes one per passage. A legacy vector of a whole short document is exactly its first
     # passage's and stays; one that saw only a prefix is dropped, and the passages get their own. A later passage keeps
@@ -271,29 +313,30 @@ def upsert_document(
     body: str,
     fingerprint: str,
     size: int | None = None,
+    telegram_ms: int | None = None,
 ) -> bool:
     """body is the source up to INDEX_CHARS; size, given only when the source is longer, marks it partial."""
     existing = connection.execute(
-        "SELECT fingerprint, path, scope FROM documents WHERE doc_id=?", (doc_id,)
+        "SELECT fingerprint, path, scope, telegram_ms FROM documents WHERE doc_id=?", (doc_id,)
     ).fetchone()
     if (
         existing
         and existing["fingerprint"] == fingerprint
         and existing["path"] == path
     ):
-        if existing["scope"] == scope:
+        if existing["scope"] == scope and existing["telegram_ms"] == telegram_ms:
             return False
         connection.execute(
-            "UPDATE documents SET scope=? WHERE doc_id=?",
-            (scope, doc_id),
+            "UPDATE documents SET scope=?, telegram_ms=? WHERE doc_id=?",
+            (scope, telegram_ms, doc_id),
         )
         return True
     # The body is about to change: a vector stays only with a passage whose text did not.
     vectors = drop_passages(connection, doc_id)
     connection.execute(
         """
-        INSERT INTO documents(doc_id, source, scope, path, title, body, fingerprint, digest)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO documents(doc_id, source, scope, path, title, body, fingerprint, digest, telegram_ms)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(doc_id) DO UPDATE SET
             source=excluded.source,
             scope=excluded.scope,
@@ -301,9 +344,11 @@ def upsert_document(
             title=excluded.title,
             body=excluded.body,
             fingerprint=excluded.fingerprint,
-            digest=excluded.digest
+            digest=excluded.digest,
+            telegram_ms=excluded.telegram_ms
         """,
-        (doc_id, source, scope, path, title, body[:MAX_NOTE_CHARS], fingerprint, hashlib.sha256(body.encode()).hexdigest()),
+        (doc_id, source, scope, path, title, body[:MAX_NOTE_CHARS], fingerprint,
+         hashlib.sha256(body.encode()).hexdigest(), telegram_ms),
     )
     store_passages(connection, doc_id, title, body, vectors)
     if size is not None:
@@ -858,6 +903,7 @@ def index_telegram(connection: sqlite3.Connection) -> dict[str, int]:
             body=body[:INDEX_CHARS],
             # The whole text's hash: a same-length edit past the first 80 characters left a stale indexed body.
             fingerprint=f"{timestamp}:{hashlib.sha256(text.encode()).hexdigest()}",
+            telegram_ms=telegram_millis(row["ts"]) if timestamp else None,
             size=len(body) if len(body) > INDEX_CHARS else None,
         ):
             changed += 1
@@ -876,6 +922,8 @@ def index_all(
     # Bounded per run: the first pass over an existing history is thousands of
     # documents, and a search should not wait for all of them.
     if embed_budget:
+        # Cron can stop the run while the first embedding request is still in flight.
+        connection.commit()
         result["embedded"] = embed_missing(connection, embed_budget)
     connection.execute(
         "INSERT OR REPLACE INTO metadata(key, value) VALUES ('last_index', datetime('now'))"
@@ -884,21 +932,21 @@ def index_all(
     return result
 
 
+def telegram_millis(value: object) -> int:
+    # The Telegram log stores milliseconds; older rows may hold seconds.
+    number = int(value)
+    return number if number > 10**11 else number * 1000
+
+
 # The agent reads this string in every search result. A raw epoch is not a date
 # to it, and an agent that cannot read the date guesses one — that is how a
 # 2 August conversation got reported to the owner as "late June".
 def readable_timestamp(value: object) -> str:
     try:
-        number = int(value)
-    except (TypeError, ValueError):
-        return ""
-    # The Telegram log stores milliseconds; older rows may hold seconds.
-    seconds = number / 1000 if number > 10**11 else number
-    try:
-        return datetime.fromtimestamp(seconds, tz=timezone.utc).strftime(
+        return datetime.fromtimestamp(telegram_millis(value) / 1000, tz=timezone.utc).strftime(
             "%Y-%m-%d %H:%M"
         )
-    except (OverflowError, OSError, ValueError):
+    except (OverflowError, OSError, TypeError, ValueError):
         return ""
 
 
@@ -1023,6 +1071,31 @@ def is_direct_admin_chat(chat_id: str | None) -> bool:
     return chat_id in admins
 
 
+class VectorBudgetExpired(Exception):
+    pass
+
+
+@contextmanager
+def optional_vectors(deadline: float | None):
+    """Only the cached-search CLI has a deadline. Leave time to render the keyword hits."""
+    if deadline is None:
+        yield
+        return
+
+    def expired(signum, frame):
+        raise VectorBudgetExpired
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, max(0.001, deadline - time.monotonic()))
+        yield
+    except VectorBudgetExpired:
+        pass
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 def search(
     connection: sqlite3.Connection,
     query: str,
@@ -1035,6 +1108,7 @@ def search(
     selected_doc_ids: list[str] | None = None,
     evidence: dict | None = None,
     source_current=None,
+    vector_deadline: float | None = None,
 ) -> str:
     exact_expression, widened_expression = fts_queries(query)
     # A missing chat identity cannot prove an owner context. Shared groups and
@@ -1139,7 +1213,9 @@ def search(
         JOIN chunks c ON c.chunk_id = m.chunk_id
         LEFT JOIN partial_sources p ON p.doc_id = m.doc_id
         WHERE m.nth = 1
-        ORDER BY m.score * trust_weight, m.score, d.path
+        ORDER BY m.score * trust_weight, m.score, d.telegram_ms DESC,
+                 CASE WHEN d.source='telegram' THEN CAST(substr(d.path, instr(d.path, '/rowid/') + 7) AS INTEGER) END DESC,
+                 d.path
         LIMIT ?
         """,
         [*parameters, expression, *scope_args, limit_rows],
@@ -1155,8 +1231,10 @@ def search(
     for row in rows:
         by_id.setdefault(row["doc_id"], row)
     nearest: dict[str, int | None] = {}
-    closest = vector_ranking(connection, query, scope_sql, scope_args, top=400, passages=nearest,
-                             **({"evidence": evidence} if evidence is not None else {}))
+    closest = []
+    with optional_vectors(vector_deadline):
+        closest = vector_ranking(connection, query, scope_sql, scope_args, top=400, passages=nearest,
+                                 **({"evidence": evidence} if evidence is not None else {}))
     sources = {}
     for start in range(0, len(closest), 200):
         part = closest[start:start + 200]
@@ -1630,55 +1708,54 @@ def parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = parser().parse_args()
-    with exclusive_lock():
-        connection = connect(thorough=args.command == "index")
-        try:
-            if args.command == "index":
-                print(
-                    json.dumps(
-                        index_all(connection, args.vault_only, args.embed_budget),
-                        sort_keys=True,
-                    )
+    # tg-context-inject stops waiting after four seconds, including process startup and rendering.
+    deadline = time.monotonic() + 2.0 if args.command == "search" and args.no_refresh else None
+    with command_connection(args) as connection:
+        if args.command == "index":
+            print(
+                json.dumps(
+                    index_all(connection, args.vault_only, args.embed_budget),
+                    sort_keys=True,
                 )
-            elif args.command == "private-search":
-                raw = sys.stdin.read(SOURCE_READ_LIMIT + 1)
-                if len(raw) > SOURCE_READ_LIMIT:
-                    raise ValueError("private memory selection is too large")
-                print(json.dumps(search_private(connection, json.loads(raw)), sort_keys=True))
-            elif args.command == "search":
-                if not args.no_refresh:
-                    index_all(connection)
+            )
+        elif args.command == "private-search":
+            raw = sys.stdin.read(SOURCE_READ_LIMIT + 1)
+            if len(raw) > SOURCE_READ_LIMIT:
+                raise ValueError("private memory selection is too large")
+            print(json.dumps(search_private(connection, json.loads(raw)), sort_keys=True))
+        elif args.command == "search":
+            if not args.no_refresh:
+                index_all(connection)
+            print(
+                search(
+                    connection,
+                    args.query,
+                    args.chat_id,
+                    args.limit,
+                    min(args.max_chars, 12_000),
+                    args.corporate_key,
+                    args.before_message_id,
+                    vector_deadline=deadline,
+                ),
+                end="",
+            )
+        elif args.command == "get":
+            try:
                 print(
-                    search(
+                    get_document(
                         connection,
-                        args.query,
+                        args.path,
                         args.chat_id,
-                        args.limit,
                         min(args.max_chars, 12_000),
-                        args.corporate_key,
-                        args.before_message_id,
+                        args.offset,
                     ),
                     end="",
                 )
-            elif args.command == "get":
-                try:
-                    print(
-                        get_document(
-                            connection,
-                            args.path,
-                            args.chat_id,
-                            min(args.max_chars, 12_000),
-                            args.offset,
-                        ),
-                        end="",
-                    )
-                except (PermissionError, ValueError) as error:
-                    print(f"memory-index: {error}", file=sys.stderr)
-                    raise SystemExit(2) from None
-            else:
-                print(json.dumps(doctor(connection), sort_keys=True))
-        finally:
-            connection.close()
+            except (PermissionError, ValueError) as error:
+                print(f"memory-index: {error}", file=sys.stderr)
+                raise SystemExit(2) from None
+        else:
+            print(json.dumps(doctor(connection), sort_keys=True))
 
 
 if __name__ == "__main__":

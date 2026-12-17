@@ -168,6 +168,10 @@ def refresh(name: str, staged: Path) -> int:
     return 3
 
 
+DIGEST_MODULES = {"ig-dm-digest": "instagram-dm", "ig-comment-digest": "instagram-dm",
+                  "yt-comment-digest": "youtube-comments"}
+
+
 def crontab(own: str) -> int:
     pattern = re.compile(own)
     wanted = [line for line in sys.stdin.read().splitlines() if line.strip()]
@@ -187,9 +191,20 @@ def crontab(own: str) -> int:
                   + (read.stderr.strip() or f"код {read.returncode}"), file=sys.stderr)
             return 4
         lines = current.splitlines()
-        if [line for line in lines if pattern.search(line)] == wanted:
+        # Only a first, explicit setup may seed a digest. An update (even the first setup on an old agent)
+        # or a repeat must leave the owner's times, disabled lines and deletions alone.
+        updating = os.environ.get("KIT_MODULE_AFTER_UPDATE") == "1"
+        keep = {name for name, module in DIGEST_MODULES.items() if pattern.search(name) and (
+            updating or (STATE / module).is_file()
+            or any(line.lstrip().startswith("#") and name in line for line in lines))}
+
+        def managed(line: str) -> bool:
+            return bool(pattern.search(line)) and not any(name in line for name in keep)
+
+        wanted = [line for line in wanted if managed(line)]
+        if [line for line in lines if managed(line)] == wanted:
             return 0  # already there: a rerun writes nothing
-        new = "".join(line + "\n" for line in [line for line in lines if not pattern.search(line)] + wanted)
+        new = "".join(line + "\n" for line in [line for line in lines if not managed(line)] + wanted)
         written = subprocess.run(["crontab", "-"], input=new, capture_output=True, text=True, env=environment)
         if written.returncode != 0:
             print("Розклад агента (crontab) не записано: " + (written.stderr.strip() or f"код {written.returncode}"),

@@ -393,9 +393,14 @@ def ensure_destination(chat_id: str, thread_id: int | None, general_topic: bool,
                         "or choose General explicitly. Do not bypass this rejection using another tool")
 
 
+def goes_as_photo(filename: str, data: bytes, as_file: bool) -> bool:
+    """A photo has a preview, but Telegram compresses it, fills its transparency and takes 10 MB at most."""
+    return not as_file and Path(filename).suffix.lower() in PHOTO_SUFFIXES and len(data) <= 10 * 1024 * 1024
+
+
 def send(chat_id: str, filename: str, data: bytes, caption: str, thread_id: int | None = None,
-         general_topic: bool = False) -> int:
-    photo = Path(filename).suffix.lower() in PHOTO_SUFFIXES and (telegram_api_base() == 'https://api.telegram.org' or len(data) <= 10 * 1024 * 1024)
+         general_topic: bool = False, as_file: bool = False) -> int:
+    photo = goes_as_photo(filename, data, as_file)
     method = "sendPhoto" if photo else "sendDocument"
     field = "photo" if photo else "document"
     body, boundary = multipart(
@@ -530,8 +535,8 @@ def record_outbound(chat_id: str, text: str, message_id: int, thread_id: int | N
     return True
 
 
-def parse_arguments(argv: list[str]) -> tuple[str, str, str, int | None, bool]:
-    thread_id, general_topic = None, False
+def parse_arguments(argv: list[str]) -> tuple[str, str, str, int | None, bool, bool]:
+    thread_id, general_topic, as_file = None, False, False
     positional = []
     index = 1
     while index < len(argv):
@@ -544,18 +549,20 @@ def parse_arguments(argv: list[str]) -> tuple[str, str, str, int | None, bool]:
             thread_id = int(argv[index])
         elif argument == "--general-topic" and not general_topic:
             general_topic = True
+        elif argument == "--as-file":
+            as_file = True
         elif argument.startswith("--"):
             fail("tg-send-file: invalid routing option")
         else:
             positional.append(argument)
         index += 1
     if len(positional) not in (2, 3):
-        fail("usage: tg-send-file <chat_id> <outbox-file> [caption] [--thread-id ID | --general-topic]")
+        fail("usage: tg-send-file <chat_id> <outbox-file> [caption] [--thread-id ID | --general-topic] [--as-file]")
     chat_id, path = positional[:2]
     caption = positional[2] if len(positional) == 3 else ""
     if len(caption) > 1024:
         fail("tg-send-file: caption exceeds 1024 characters")
-    return chat_id, path, caption, thread_id, general_topic
+    return chat_id, path, caption, thread_id, general_topic, as_file
 
 
 def quiet_file_root(helpers: dict) -> Path:
@@ -659,7 +666,7 @@ def quiet_file_send(root: Path, path: Path, record: dict, helpers: dict) -> str:
         record["retry_at"] = 0 if destination is False else int(time.time()) + 1
         write(path, record)
         return record["state"]
-    photo = Path(record["filename"]).suffix.lower() in PHOTO_SUFFIXES and (telegram_api_base() == "https://api.telegram.org" or len(data) <= 10 * 1024 * 1024)
+    photo = goes_as_photo(record["filename"], data, record.get("as_file", False))
     body, boundary = multipart(record["chat"], record["filename"], data,
                                record["caption"], file_field="photo" if photo else "document",
                                thread_id=record["thread"])
@@ -738,7 +745,7 @@ def quiet_file_main(argv: list[str]) -> None:
                     counts["uncertain"] += 1
             print("quiet file delivery: " + " ".join(f"{key}={value}" for key, value in counts.items()))
             return
-        chat_id, source, caption, thread_id, general_topic = parse_arguments(argv)
+        chat_id, source, caption, thread_id, general_topic, as_file = parse_arguments(argv)
         ensure_allowed_chat(chat_id)
         task = os.environ.get("ATARAX_TASK_ID", "")
         occurrence = os.environ.get("ATARAX_TASK_OCCURRENCE", "")
@@ -753,6 +760,8 @@ def quiet_file_main(argv: list[str]) -> None:
             identity = (run_key,) + identity
         if general_topic:
             identity += ("general-topic",)
+        if as_file:
+            identity += ("as-file",)
         digest = hashlib.sha256("\0".join(identity).encode()).hexdigest()
         path = root / f"{digest}.json"
         if path.exists():
@@ -769,7 +778,7 @@ def quiet_file_main(argv: list[str]) -> None:
             quiet_copy_blob(root, blob_name, data)
             record = {"version": 1, "kind": "file", "run_key": run_key, "task": task,
                       "occurrence": occurrence, "chat": chat_id, "thread": thread_id,
-                      "general_topic": general_topic,
+                      "general_topic": general_topic, "as_file": as_file,
                       "source": source, "filename": filename, "caption": caption,
                       "size": len(data), "sha256": data_sha256(data),
                       "blob": blob_name, "state": "ready", "retry_at": 0, "receipt": None}
@@ -799,7 +808,7 @@ def main(argv: list[str]) -> None:
             "Nothing was sent, and no other channel should be tried."
         )
         return
-    chat_id, path, caption, thread_id, general_topic = parse_arguments(argv)
+    chat_id, path, caption, thread_id, general_topic, as_file = parse_arguments(argv)
     try:
         validate_destination(chat_id, thread_id, general_topic)
         ensure_allowed_chat(chat_id)
@@ -810,7 +819,7 @@ def main(argv: list[str]) -> None:
         context = delivery['capture_delivery'](chat_id, thread_id)
         delivery['settle_on_signals'](context, [])
         try:
-            message_id = send(chat_id, filename, data, caption, thread_id, general_topic)
+            message_id = send(chat_id, filename, data, caption, thread_id, general_topic, as_file)
         except SystemExit:  # code 2: the outcome is unknown
             delivery['abandon_attempt'](context, [], False)
             raise
