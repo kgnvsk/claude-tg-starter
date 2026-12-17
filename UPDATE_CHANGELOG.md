@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-17.00f68c205af0`
+- Реліз: `2026-12-17.45ca25a37978`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `00f68c205af01bc76b371d4047befc3aa10e76fb`
+- Ревізія вихідного комплекту: `45ca25a37978a1a61aed9ad2503bd7803cfff1fa`
 - Дата релізу: `2026-12-17`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,10 +19,7 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Cut-out: bound the change of tone in the frame check, so a plain wall cannot pass for one
-    Cut-out: hold flat things in place, recognise another frame by what shows inside the outline; settle a refusal in company mode
-    Fit GPT's outline to the photo, refuse a repainted face, give employees the same cut-out, name an ended login
-    Cut photos out through GPT in one command, keep the photo's own pixels, refuse local models
+    Cut-out: refuse the next heavy models too, and point the HyperFrames examples for photos at the GPT command
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

@@ -109,6 +109,11 @@ def claude_managed_skill(name: str, relative: str, payload: bytes) -> bytes:
     text = payload.decode("utf-8")
     if name == "hyperframes" and relative == "references/skill-lifecycle.md":
         return HYPERFRAMES_KIT_LIFECYCLE.encode()
+    # A photo is cut out by GPT, never by a local model (owner, 17.12.2026); matting of video stays with HyperFrames.
+    text = re.sub(r"(?:(?:npx )?hyperframes )?remove-background (\S+) -o ([^\s`)]+\.png)",
+        r'~/bin/codex-image-cutout \1 "$PWD/\2"', text)
+    text = text.replace("`hyperframes remove-background in.png` (u2net)",
+        "video: `hyperframes remove-background in.mp4`; photo: `~/bin/codex-image-cutout`")
     if name == "hyperframes" and relative == "SKILL.md":
         text = text.replace("selects and installs", "selects and reads")
         text = text.replace("available before lazy-installed workflow skills are present", "included with the bundled workflow skills")

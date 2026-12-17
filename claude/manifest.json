@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "00f68c205af01bc76b371d4047befc3aa10e76fb",
+  "sourceRevision": "45ca25a37978a1a61aed9ad2503bd7803cfff1fa",
   "sourceDirty": false,
   "features": [
     "browser"
@@ -50,7 +50,7 @@
     "codex/setup.py": "d950735dde0ed1cdd9a96edd5e52b2573ce4691c938c47b4b56a39176af39e8b",
     "native/local_claude.py": "ebdba3706e15a1f1843e66150493a3f51a6866a6c92390b491ec0ecdb06a9ce6",
     "assets/lib/agent-license.py": "927a543a0cdc125d862f2a22fd9918f10f58948b5221fe3361fe3fad8c8216aa",
-    "assets/lib/reconcile-managed-skills.py": "bd6f74fce9046c115d8b1d3a17adde2f839e218aa0d9229dba74e50059e095f4",
+    "assets/lib/reconcile-managed-skills.py": "5b75c09beca817bbb651602aa1827f0ac4e944e7b94b1deec131e8ca90c5cf35",
     "assets/skills/research/SKILL.md": "9f6607fcb2029d90d5b40d98918c2d3aa2da2058edec5907b647e784b02d569e",
     "assets/skills/backup-recovery/SKILL.md": "e86c4cc282c48e85f44a3be7649a9b0e092898f76d832f4c9effadcd715ea0af",
     "assets/skills/backup-recovery/github-copy.md": "369093bbf2106f3e9ae6fabcca7c59146d55b5e308bfcd5192abffbda75e4366",

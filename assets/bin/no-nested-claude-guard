@@ -857,10 +857,12 @@ def cwd_wide_cleanup(cmd: str, state: dict, depth: int = 0) -> bool:
 
 
 CUTOUT = os.path.expanduser("~/bin/codex-image-cutout")
-CUTOUT_HINT = re.compile(r"python|\.py\b|\.sh\b|rembg|remove-background|\buvx?\b|\bpipx?\b")
-CUTOUT_CODE = re.compile(r"""(?:from|import)[ \t]+rembg\b|["']rembg["'][ \t]*,|\brembg[ \t]+[ipsb][ \t]"""
-                         r"""|["'][\w./-]*birefnet[\w./-]*["']|\bbirefnet\w*\(""", re.I)
-CUTOUT_PACKAGE = re.compile(r"rembg(?:$|[\[=<>~!@])", re.I)
+CUTOUT_HINT = re.compile(r"python|\.py\b|\.sh\b|rembg|remove-background|\buvx?\b|\bpip")
+# rembg and BiRefNet are the ones that stopped servers; the rest is what a refused helper would take next.
+CUTOUT_CODE = re.compile(r"""(?:from|import)[ \t]+(?:rembg|carvekit|backgroundremover|transparent_background|segment_anything|sam2)\b"""
+                         r"""|["']rembg["'][ \t]*,|\brembg[ \t]+[ipsb][ \t]|\bbirefnet\w*\("""
+                         r"""|["'][\w./~-]*(?:birefnet|rmbg|u2net|isnet-general|inspyrenet)[\w./-]*["']""", re.I)
+CUTOUT_PACKAGE = re.compile(r"(?:rembg|carvekit|backgroundremover|transparent[-_]background|segment[-_]anything|sam-?2)(?:$|[\[=<>~!@])", re.I)
 PACKAGE_TOOLS = re.compile(r"pip[\d.]*|pipx|uvx?")
 PYTHON = re.compile(r"python[\d.]*")
 PHOTO = re.compile(r"\.(?:jpe?g|png|webp|heic)$", re.I)
@@ -943,7 +945,7 @@ def main() -> None:
         cutout = False
     if cutout:
         deny(
-            "🚫 ФОН ВИРІЗАЄ GPT: rembg і BiRefNet з’їдають усю пам’ять сервера й зупиняють тебе разом із роботою.\n\n"
+            "🚫 ФОН ВИРІЗАЄ GPT: rembg, BiRefNet та інші локальні моделі з’їдають усю пам’ять сервера й зупиняють тебе разом із роботою.\n\n"
             "Замість них одна команда: `~/bin/codex-image-cutout \"<фото>\" \"<повний шлях>.png\"`. Вона дає прозорий "
             "PNG із пікселями й розміром самого фото. Кілька людей чи предметів на фото: додай `--keep \"<що лишити>\"`. "
             "Кілька фото: та сама команда для кожного. Старий скрипт із rembg перепиши на неї.\n"
