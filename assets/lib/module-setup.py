@@ -11,8 +11,7 @@
 A module's helpers are not managed files: their owner may have edited them. `install` keeps, beside the
 module's release record, the hash of every file it put in place, and replaces only a file that is missing,
 already the same, or still the bytes it installed or an earlier release did (the module's known-sha256.json).
-Anything else stops the whole setup before one file is written; the kit's own version is left beside the record
-for the operator to compare.
+A manual setup checks the group first. A background update advances independent files and reports conflicts.
 """
 from __future__ import annotations
 
@@ -28,6 +27,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 STATE = Path.home() / ".claude/product/modules"
@@ -58,10 +58,14 @@ def digest(path: Path) -> str:
 
 def write(path: Path, data: bytes, mode: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.kit-module")
-    temporary.write_bytes(data)
-    temporary.chmod(mode)
-    os.replace(temporary, path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        try:
+            tmp.write(data)
+            tmp.close()
+            os.chmod(tmp.name, mode)
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
 
 
 def released(name: str) -> dict[str, set[str]]:
@@ -80,6 +84,12 @@ def released(name: str) -> dict[str, set[str]]:
 
 
 def install(name: str, staged: Path, check: bool = False) -> int:
+    if os.getenv("KIT_MODULE_RUN_ID"):
+        if check:
+            return 0  # an unbuilt bridge is only a placeholder
+        from module_update_report import applying
+        with applying(name) as row:
+            return refresh(name, staged, row)
     home = Path.home()
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     record = STATE / f"{name}.files.json"
@@ -123,49 +133,99 @@ def install(name: str, staged: Path, check: bool = False) -> int:
     return 0
 
 
-def refresh(name: str, staged: Path) -> int:
-    """A kit update of files a module set up here placed, by install's own rule: a file missing, already the same or
-    still the bytes the kit put there takes the kit's current bytes. A file the owner changed stays as he left it and
-    is named, its kit version kept beside the record. Without a record nothing is touched: an update never sets a
-    module up. 0: every staged file current; 3: an owner's file stayed, or the module was never set up here."""
+def linked(path: Path) -> bool:
+    """Never install through a directory link, including the comparison copy."""
+    return path.resolve(strict=False) != path.absolute() or path.is_symlink()
+
+
+def refresh(name: str, staged: Path, row=None) -> int:
+    """Reconcile each file independently. Only stock bytes advance the trusted baseline."""
     home = Path.home()
     record = STATE / f"{name}.files.json"
     try:
-        accepted = json.loads(record.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        accepted = json.loads(record.read_text(encoding="utf-8")) if not linked(record) else None
+    except (OSError, ValueError, RecursionError, RuntimeError):
         accepted = None
     if not isinstance(accepted, dict) or not accepted:
-        print(f"Модуль «{name}» тут не ставили (немає запису його файлів), тому оновлення його не чіпає.", file=sys.stderr)
-        return 3
+        if row is None:  # early refresh of a few inbox helpers, before starting the background job
+            print(f"Модуль «{name}» тут не ставили (немає запису його файлів), тому оновлення його не чіпає.", file=sys.stderr)
+            return 3
+        accepted = {}
+    if row is None:
+        row = dict(updated=[], conflicts=[], preserved=[], failed=[])
     known = released(name)
-    planned, kept = STATE / f"{name}.planned", []
-    for source in sorted(path for path in staged.rglob("*") if path.is_file() and not path.is_symlink()):
+    planned = STATE / f"{name}.planned"
+    sources = sorted(path for path in staged.rglob("*") if path.is_file() and not path.is_symlink())
+    if not sources or linked(record):
+        return 4
+    failures, conflicts = len(row["failed"]), len(row["conflicts"])
+    for source in sources:
         relative = source.relative_to(staged).as_posix()
-        target = home / relative
-        new = digest(source)
-        if target.is_symlink() or (target.exists() and not target.is_file()):
-            kept.append(relative)
-            continue
-        if target.exists():
-            current = digest(target)
-            if current != new and current != accepted.get(relative) and current not in known.get(relative, ()):
-                kept.append(relative)  # the owner's own version
+        target, proposal = home / relative, planned / relative
+        try:
+            new = digest(source)
+            old = accepted.get(relative)
+            unsafe = linked(target) or (target.exists() and not target.is_file())
+            current = digest(target) if not unsafe and target.exists() else None
+            if unsafe or (current is not None and current not in (new, old, *known.get(relative, ()))):
+                # One-sided edits are safe to keep. Unknown provenance is never consent to replace.
+                if not unsafe and old == new:
+                    row["preserved"].append(relative)
+                    if not linked(proposal):
+                        proposal.unlink(missing_ok=True)
+                    print(f"Збережено ~/{relative}", file=sys.stderr)
+                else:
+                    row["conflicts"].append(relative)
+                    if linked(proposal):
+                        raise PermissionError("unsafe proposal")
+                    write(proposal, source.read_bytes(), 0o600)
+                    row.setdefault("proposals", {})[relative] = new
+                    print(f"Конфлікт ~/{relative}. Версія комплекту для порівняння у {proposal}", file=sys.stderr)
                 continue
             if current != new:
                 write(target, source.read_bytes(), stat.S_IMODE(source.stat().st_mode))
-        else:
-            write(target, source.read_bytes(), stat.S_IMODE(source.stat().st_mode))
-        accepted[relative] = new
-        (planned / relative).unlink(missing_ok=True)
+                if digest(target) != new:
+                    raise OSError("verification failed")
+                row["updated"].append(relative)
+            if source.stat().st_mode & 0o111 and not os.access(target, os.X_OK):
+                raise PermissionError("missing execute permission")
+            accepted[relative] = new
+            if not linked(proposal):
+                proposal.unlink(missing_ok=True)
+        except (OSError, RuntimeError) as error:
+            row["failed"].append(relative)
+            row["reason"] = "permissions" if isinstance(error, PermissionError) else "verify"
+            print(f"Не оновлено ~/{relative} ({row['reason']})", file=sys.stderr)
     write(record, (json.dumps(accepted, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode(), 0o600)
-    if not kept:
-        return 0
-    for relative in kept:
-        write(planned / relative, (staged / relative).read_bytes(), 0o600)
-    print(f"Модуль «{name}» оновлено, крім файлів, які змінив власник, — вони лишилися як є:", file=sys.stderr)
-    for relative in kept:
-        print(f"  ~/{relative}  — версія комплекту для порівняння: {planned / relative}", file=sys.stderr)
-    return 3
+    if len(row["failed"]) > failures:
+        return 4
+    return 3 if len(row["conflicts"]) > conflicts else 0
+
+
+def resolve(name: str, relative: str) -> int:
+    """An operator has reviewed a merge. Accept only the proposed STOCK hash as its base."""
+    from module_update_report import REPORT, edit
+    if not re.fullmatch(r"(?:bin|ig|meta-ads)(?:/[A-Za-z0-9_][A-Za-z0-9._-]*)+", relative):
+        return 2
+    record = STATE / f"{name}.files.json"
+    proposal = STATE / f"{name}.planned" / relative
+    target = Path.home() / relative
+    try:
+        last = json.loads(REPORT.read_bytes())
+        if last["state"] not in ("partial", "failed"):
+            return 3
+        with edit(last["runId"]) as rows:
+            row = next(item for item in rows if item["name"] == name)
+            if (relative not in row["conflicts"] or any(linked(p) or not p.is_file() for p in (proposal, record, target))
+                    or row["proposals"][relative] != digest(proposal)):
+                return 3
+            accepted = json.loads(record.read_bytes())
+            accepted[relative] = row["proposals"][relative]
+            write(record, (json.dumps(accepted, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode(), 0o600)
+    except (OSError, KeyError, ValueError, TypeError, StopIteration, RuntimeError):
+        return 3
+    print("Базову версію комплекту підтверджено. Повтори оновлення для перевірки.")
+    return 0
 
 
 DIGEST_MODULES = {"ig-dm-digest": "instagram-dm", "ig-comment-digest": "instagram-dm",
@@ -287,8 +347,12 @@ def stop(name: str) -> int:
 
 def main() -> int:
     arguments = sys.argv[1:]
+    if len(arguments) == 3 and arguments[0] == "resolve" and re.fullmatch(r"[a-z][a-z0-9-]{0,40}", arguments[1]):
+        return resolve(arguments[1], arguments[2])
     if len(arguments) == 2 and arguments[0] == "stop":
         return stop(arguments[1])
+    if len(arguments) == 3 and arguments[0:2] == ["stage", "personal-inbox"] and os.getenv("KIT_MODULE_RUN_ID"):
+        return install(arguments[1], Path(arguments[2]))
     if len(arguments) == 3 and arguments[0] in ("install", "check") and re.fullmatch(r"[a-z][a-z0-9-]{0,40}", arguments[1]):
         return install(arguments[1], Path(arguments[2]), check=arguments[0] == "check")
     if len(arguments) == 3 and arguments[0] == "refresh" and re.fullmatch(r"[a-z][a-z0-9-]{0,40}", arguments[1]):

@@ -28,10 +28,12 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "0e415e0af843db4533266eb5515830e4ca13912ba22f64fd99c4fe63757ce842"
+    "042a347f9ffd6e6fdc413297fc8cee499ecf41626d01ffb76ba678efcf80f08b"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # The golden before new sessions for refused talks and tries of far limits, released as 2026-12-19.299cedf373db.
+        "0e415e0af843db4533266eb5515830e4ca13912ba22f64fd99c4fe63757ce842",
         # The golden before images could go as files (as_files), released as 2026-12-17.8e7dac33aa37.
         "e534f09eef154477dbe10a24b620a053fec681c5e197b4e851a5224fe6e09796",
         # The golden before private GitHub backup status and sign-in receipts.

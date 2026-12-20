@@ -1606,7 +1606,8 @@ def successful_delivery(
 
 
 def latest_delivery_unconfirmed(events: list[object], chat_id: str,
-                                result_events: list[object], delivery_id: str | None = None) -> bool:
+                                result_events: list[object], delivery_id: str | None = None,
+                                thread_id: int | None = None) -> bool:
     """Never turn a rejected, partial or still-running send into an automatic retry."""
     latest_id = None
     latest_shell_origin = None
@@ -1616,17 +1617,11 @@ def latest_delivery_unconfirmed(events: list[object], chat_id: str,
         for block in content_blocks(event):
             if not isinstance(block, dict) or block.get("type") != "tool_use":
                 continue
-            name = str(block.get("name", ""))
-            if "telegram" in name and name.endswith(OUTBOUND_SUFFIXES):
-                tool_input = block.get("input")
-            elif name == "Bash":
-                tool_input = bash_delivery_arguments(block)
-            else:
-                continue
             origin = delivery_attempt_origin(block)
-            if origin is not None and origin[0] == chat_id:
+            if (origin is not None and origin[0] == chat_id and origin[2] == thread_id
+                    and (delivery_id is None or origin[1] is None or origin[1] == delivery_id)):
                 latest_id = str(block.get("id", ""))
-                latest_shell_origin = origin if name == 'Bash' else None
+                latest_shell_origin = origin if block.get("name") == 'Bash' else None
     if latest_id is None:
         return False
     receipts = [block for event in result_events for block in content_blocks(event)
@@ -1635,6 +1630,21 @@ def latest_delivery_unconfirmed(events: list[object], chat_id: str,
     return (not receipts or any(block.get("is_error") is True for block in receipts)
             or (latest_shell_origin is not None and not shell_delivery_complete(
                 chat_id, latest_shell_origin[1] or delivery_id, latest_shell_origin[2])))
+
+
+def main_transcript_events(events: list[object]):
+    """Order inputs and replies by their first appearance on the main branch."""
+    seen: set[str] = set()
+    for event in events:
+        if not isinstance(event, dict) or event.get("isSidechain") is True:
+            continue
+        event_uuid = event.get("uuid")
+        if isinstance(event_uuid, str) and event_uuid:
+            # Runtime copies can repeat an old UUID with a cosmetic slug.
+            if event_uuid in seen:
+                continue
+            seen.add(event_uuid)
+        yield event
 
 
 def delivery_is_newer_than_last_incoming(events: list[object], chat_id: str,
@@ -1650,9 +1660,13 @@ def delivery_is_newer_than_last_incoming(events: list[object], chat_id: str,
     Це порівняння не залежить від того, чи долетів останній запис: якщо після
     останнього вхідного немає успішної доставки, хід завершувати рано.
     """
-    last_in = 0.0
-    for event in events:
-        if not isinstance(event, dict):
+    last_in = None
+    newer_events = []
+    for event in main_transcript_events(events):
+        if event.get("type") == "assistant":
+            sent_at = event_timestamp(event)
+            if last_in is not None and (sent_at is None or sent_at >= last_in):
+                newer_events.append(event)
             continue
         disposition, prompt, origin = event_disposition(event)
         if disposition != "carrier":
@@ -1660,15 +1674,13 @@ def delivery_is_newer_than_last_incoming(events: list[object], chat_id: str,
         scope = telegram_scope(prompt, origin)
         if scope is None or scope[:2] != (chat_id, thread_id):
             continue
-        if (channel_attributes(prompt) or {}).get('thread_id') != thread_id:
-            continue
-        stamp = event_timestamp(event)
-        if stamp is not None and stamp > last_in:
-            last_in = stamp
-    if not last_in:
+        # telegram_scope already validated and converted the topic to an integer.
+        # A later input invalidates earlier calls even within the same millisecond.
+        last_in = event_timestamp(event) or 0
+        newer_events.clear()
+    if last_in is None:
         return True
 
-    newer_events = [event for event in events if (event_timestamp(event) or 0) >= last_in]
     return successful_delivery(newer_events, chat_id, events, delivery_id, thread_id)
 
 
@@ -1829,26 +1841,18 @@ def successful_no_reply(
 
 
 def silence_covers_latest_incoming(
-    events: list[dict], chat_id: str, delivery_id: str | None,
+    events: list[dict], chat_id: str, delivery_id: str | None, thread_id: int | None = None,
 ) -> bool:
     """A previous NO_REPLY receipt cannot cover an unflushed newer turn."""
     if delivery_id is None:
         return False
-    seen: set[str] = set()
     latest = None
-    for event in events:
-        if event.get("isSidechain") is True:
-            continue
-        event_uuid = event.get("uuid")
-        valid_uuid = isinstance(event_uuid, str) and bool(event_uuid)
-        if valid_uuid:
-            if event_uuid in seen:
-                continue
-            seen.add(event_uuid)
+    for event in main_transcript_events(events):
         disposition, prompt, origin = event_disposition(event)
-        if disposition == "carrier" and telegram_chat_id(prompt, origin) == chat_id:
-            # Transcript copies can repeat an old UUID with a cosmetic slug.
-            # Its first position, not the repeated physical row, orders input.
+        scope = telegram_scope(prompt, origin) if disposition == "carrier" else None
+        if scope is not None and scope[:2] == (chat_id, thread_id):
+            event_uuid = event.get("uuid")
+            valid_uuid = isinstance(event_uuid, str) and bool(event_uuid)
             latest = telegram_delivery_id(prompt, origin) if valid_uuid else None
     return latest == delivery_id
 
@@ -2990,12 +2994,14 @@ def evaluate_stop(hook: dict) -> None:
             return
 
     remove_stale_cleanup_proof()
-    unconfirmed_attempt = latest_delivery_unconfirmed(turn_events, chat_id, events, delivery_id)
-    native_delivery = (
-        not unconfirmed_attempt
-        and successful_delivery(turn_events, chat_id, events, delivery_id, thread_id)
-        and delivery_is_newer_than_last_incoming(events, chat_id, delivery_id, thread_id)
-    )
+    unconfirmed_attempt = latest_delivery_unconfirmed(turn_events, chat_id, events, delivery_id, thread_id)
+    native_delivery = not unconfirmed_attempt and successful_delivery(
+        turn_events, chat_id, events, delivery_id, thread_id)
+    if native_delivery and not delivery_is_newer_than_last_incoming(events, chat_id, delivery_id, thread_id):
+        # The previous reply reached Telegram. Its closing text is never a fallback for the new input.
+        block_delegation('A newer Telegram input is visible in this conversation. Do not resend the previous '
+                         'reply. Handle the new input separately and retry Stop after its turn is recorded.')
+        return
     proof_status = cleanup_proof_status(delivery_id, chat_id, thread_id)
     fallback_delivery = stop_hook_active and proof_status == "delivered"
     if native_delivery or fallback_delivery:
@@ -3012,7 +3018,7 @@ def evaluate_stop(hook: dict) -> None:
         return
 
     current_silence = (chat_id.startswith("-") and successful_no_reply(turn_events, events, chat_id, thread_id)
-                       and silence_covers_latest_incoming(events, chat_id, delivery_id))
+                       and silence_covers_latest_incoming(events, chat_id, delivery_id, thread_id))
     if not current_silence and any(
             possible_delivery_attempt(block) and delivery_attempt_origin(block) is None
             for event in turn_events for block in content_blocks(event)):
@@ -3062,7 +3068,7 @@ def evaluate_stop(hook: dict) -> None:
         # explain why it should stay silent; forwarding it reverses that intent.
         silent_tool = successful_no_reply(turn_events, events, chat_id, thread_id)
         silent_text = explicit_no_reply(turn_events)
-        if (silent_tool or silent_text) and not silence_covers_latest_incoming(events, chat_id, delivery_id):
+        if (silent_tool or silent_text) and not silence_covers_latest_incoming(events, chat_id, delivery_id, thread_id):
             block_delegation('A newer Telegram input has no current disposition in the transcript yet. Retry Stop after its current turn is recorded; do not reuse an older silence or send a silence explanation.')
             return
         if silent_text and not silent_tool and not stop_hook_active:
@@ -3191,9 +3197,10 @@ def main() -> None:
     # A block is a continuation of the same native turn. Its parallel Stop
     # action must never close that turn and schedule recovery under the model.
     # Only this accepted path commits Stop; sweep invocations are not Stop.
+    # Allow the same time as the standalone Stop hook for launch repair and turn closure.
     try:
         subprocess.run([str(Path(__file__).resolve().with_name("tg-turn-end")), "--guard-accepted"],
-                       input=json.dumps(hook), text=True, capture_output=True, timeout=5, check=False)
+                       input=json.dumps(hook), text=True, capture_output=True, timeout=20, check=False)
     except (OSError, subprocess.SubprocessError):
         pass  # The end helper has always been best-effort ledger observation.
 

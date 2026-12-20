@@ -1,52 +1,83 @@
 #!/bin/bash
-# The full kit's modules for an agent that was updated (install-core «product modules preinstall», owner 10.12.2026:
-# «все это должно ставиться сразу, а не где-то там в запасе»). systemd starts it as the agent once install-core has
-# run; it waits for the bot to be back, then sets up, the agent's own way (kit-module setup), each module named that
-# is not set up yet or was set up from an older release. A repeat setup keeps sign-ins and state and stops on a helper
-# the owner changed. What does not set up is said in the log and left for the agent: kit-module setup <module>.
-# It works only for the release it was planned with: an update that was rolled back, or replaced by another one, puts
-# a different kit in place, and then nothing is set up (Codex review, 10.12.2026).
-# Usage: modules-after-update KIT SERVICE RELEASE MODULE...
-set -u
+# Runs as the agent after the bot comes back. Every attempt has its own report, including same-release retries.
+set -eu
 kit="$1"
 service="$2"
 expected="$3"
 shift 3
-mkdir -p "$HOME/logs"
-exec >> "$HOME/logs/modules-after-update.log" 2>&1
-echo "== $(date -u +%Y-%m-%dT%H:%MZ) після оновлення кита до $expected: $*"
+helper="$(dirname "$0")/module_update_report.py"
 release_now() {
   python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("releaseId", ""))' \
     "$kit/RELEASE.json" 2>/dev/null || true
 }
+if [ -z "${KIT_MODULE_RUN_ID:-}" ]; then
+  KIT_MODULE_RUN_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+  python3 "$helper" start "$KIT_MODULE_RUN_ID" "$expected" "$@"
+fi
+export KIT_MODULE_RUN_ID KIT_MODULE_KIT="$kit" KIT_MODULE_AFTER_UPDATE=1
+report() {
+  local action="$1"; shift
+  python3 "$helper" "$action" "$KIT_MODULE_RUN_ID" "$@"
+}
+trap 'if [ "$?" != 0 ]; then report abort setup || true; fi' EXIT
+mkdir -p "$HOME/logs"
+exec >> "$HOME/logs/modules-after-update.log" 2>&1
+echo "== $(date -u +%Y-%m-%dT%H:%MZ) після оновлення кита до $expected: $*"
 free_enough() {
   local free_kb
   free_kb="$(df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 {print $4}')"
   [[ "$free_kb" =~ ^[0-9]+$ ]] && [ "$free_kb" -ge 3145728 ]
 }
+ready() {
+  local hold="$HOME/logs/restart-hold.until" until
+  if [ -e "$hold" ] || [ -L "$hold" ]; then
+    [ -f "$hold" ] && [ ! -L "$hold" ] || return 1
+    until="$(head -c 16 "$hold")" || return 1
+    [[ "$until" =~ ^[0-9]{10,12}$ ]] && [ "$until" -le "$(date +%s)" ] || return 1
+  fi
+  systemctl is-active --quiet "$service"
+}
 for _ in $(seq 120); do
-  systemctl is-active --quiet "$service" && break
+  ready && break
   sleep "${MODULES_AFTER_UPDATE_POLL:-30}"
 done
-if ! systemctl is-active --quiet "$service"; then
-  echo "бот не запустився за годину: модулі поставить наступне оновлення або сам агент"
+if ! ready; then
+  echo "бот не запустився за годину"
+  report abort service
   exit 0
 fi
+issues=0
 for module in "$@"; do
   if [ "$(release_now)" != "$expected" ]; then
     echo "на місці вже інший комплект, ніж $expected (оновлення повернуто або замінено): модулі не ставлю"
     exit 0
   fi
-  record="$HOME/.claude/product/modules/$module"
-  if [ -f "$record" ] && [ "$(sed -n '1s/ · .*//p' "$record")" = "$expected" ]; then
-    continue
-  fi
   if ! free_enough; then
-    echo "на диску менше 3 ГБ: решту модулів не ставлю, агент поставить їх сам, коли звільниться місце"
+    echo "на диску менше 3 ГБ: решту модулів не ставлю"
+    report abort disk
     exit 0
   fi
-  echo "модуль $module: ставлю"
-  timeout -k 30 1800 env KIT_MODULE_AFTER_UPDATE=1 KIT_MODULE_KIT="$kit" "$kit/assets/bin/kit-module" setup "$module" </dev/null \
-    || echo "⚠ модуль $module зараз не поставився; агент поставить його сам: kit-module setup $module"
+  echo "модуль $module: перевіряю файли"
+  report begin "$module"
+  files_only=0
+  case "$module" in
+    instagram-dm|youtube-comments)
+      files_only="${KIT_MODULE_LEGACY_SOCIAL:-0}"
+      # A completed installation already has its own schedule and connection.
+      if [ -f "$HOME/.claude/product/modules/$module" ]; then files_only=1; fi
+      ;;
+    channel-publishing) files_only=1 ;;
+  esac
+  rc=0
+  if [ ! -f "$kit/modules/$module/setup.sh" ] || [ ! -x "$kit/assets/bin/kit-module" ]; then
+    rc=missing
+  else
+    timeout -k 30 1800 env KIT_MODULE_FILES_ONLY="$files_only" "$kit/assets/bin/kit-module" setup "$module" </dev/null || rc=$?
+  fi
+  result="$(report finish "$module" "$rc")"
+  case "$result" in
+    updated|preserved) echo "$module — $result" ;;
+    *) echo "⚠ модуль $module — $result. Перевір звіт перед повтором: kit-module setup $module"; issues=1 ;;
+  esac
 done
-echo "== готово"
+if [ "$issues" = 0 ]; then echo "== готово"; else echo "== потрібна увага (update-report.json)"; fi

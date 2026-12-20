@@ -172,14 +172,13 @@ write_env_value() {
 ALERT_COPY_CHAT_IDS="${ALERT_COPY_CHAT_IDS:-}"
 PRESERVE_NAMES=(
   ADDITIONAL_ADMIN_CHAT_IDS ALERT_COPY_CHAT_IDS OWNER_EMAIL CALENDAR_EMAIL OWNER_NOTICE_LOCALE
-  TELEGRAM_BOT_TOKEN NOVSKY_LICENSE_KEY OPENAI_API_KEY MEMORY_EMBEDDINGS_OPENAI
+  TELEGRAM_BOT_TOKEN OPENAI_API_KEY MEMORY_EMBEDDINGS_OPENAI
   RECALL_API_KEY RECALL_REGION TG_DROP_PENDING_ON_BOOT
   MODULE_DESIGN_PACK MODULE_CHANNEL_PUBLISH MODULE_SOCIAL_BROWSER
   MODULE_TRANSPORT_DAEMON MODULE_VAULT_WEB MODULE_INSTAGRAM_DM
   MODULE_YOUTUBE_COMMENTS CHANNEL_ID SITE_PASSWORD ACTIVE_ROLES
 )
 if [ -r "$ENV_OUT" ]; then
-  _requested_license_key="${NOVSKY_LICENSE_KEY:-}"
   PRESERVED_EXPORTS="$(mktemp)"
   trap 'rm -f "${PRESERVED_EXPORTS:-}"' EXIT
   python3 "$KIT/assets/bin/saved-env-export" \
@@ -190,8 +189,6 @@ if [ -r "$ENV_OUT" ]; then
   while IFS= read -r -d '' name && IFS= read -r -d '' value; do
     printf -v "$name" '%s' "$value"
   done < "$PRESERVED_EXPORTS"
-  [ -z "$_requested_license_key" ] || NOVSKY_LICENSE_KEY="$_requested_license_key"
-  unset _requested_license_key
   rm -f "$PRESERVED_EXPORTS"
   PRESERVED_EXPORTS=""
 fi
@@ -500,7 +497,7 @@ case "${confirmed:-}" in y|Y|yes|YES|да|Да|так|Так|т|Т) ;; *) echo "
 
 NOVSKY_LICENSE_KEY="${NOVSKY_LICENSE_KEY:-}"
 if [ "$(python3 "$PRODUCT_CONFIG" get productId)" != starter ] && [ -z "$NOVSKY_LICENSE_KEY" ]; then
-  echo "Один придбаний ключ — один Telegram-бот. Ключ потрібен лише для першого встановлення бота і ніде не зберігається: повторне встановлення й оновлення цей бот проходить сам."
+  echo "Ключ покупки потрібен під час першого встановлення або переходу зі старої версії. Для оновлень на сервері зберігається окрема ліцензія агента. Сервіс ліцензування не отримує даних Telegram."
   # A key copied with a line break inside reaches a terminal as several lines at once, the last maybe without its Enter.
   # The prompt takes the first line; the rest is the key's too, and left unread it would run in the shell after the
   # installer. At a terminal, echo is off from before the prompt until that rest is read without waiting for an Enter
@@ -513,7 +510,7 @@ if [ "$(python3 "$PRODUCT_CONFIG" get productId)" != starter ] && [ -z "$NOVSKY_
     trap 'exit 130' INT TERM HUP
     stty -echo 2>/dev/null || true
   fi
-  ask_secret NOVSKY_LICENSE_KEY "Ключ придбаного комплекту (введення приховано; Enter — якщо цей бот уже встановлювався)" 0 validate_license_key
+  ask_secret NOVSKY_LICENSE_KEY "Ключ придбаного комплекту (введення приховано; Enter — якщо ліцензія агента вже на цьому сервері)" 0 validate_license_key
   if [ -n "$key_tty" ]; then
     key_rest=""
     if stty -icanon min 0 time 2 2>/dev/null; then key_rest="$(head -c 65536 2>/dev/null)" || key_rest=""; fi
@@ -523,8 +520,10 @@ if [ "$(python3 "$PRODUCT_CONFIG" get productId)" != starter ] && [ -z "$NOVSKY_
   fi
 fi
 NOVSKY_LICENSE_KEY="$(clean_license_key "$NOVSKY_LICENSE_KEY")"
-export NOVSKY_LICENSE_KEY TELEGRAM_BOT_TOKEN
-python3 "$KIT/assets/lib/agent-license.py" --saved-env "$ENV_OUT"
+export -n TELEGRAM_BOT_TOKEN BOT_USERNAME OWNER_CHAT_ID
+export NOVSKY_LICENSE_KEY
+python3 "$KIT/assets/lib/claude-license.py" --saved-env "$ENV_OUT"
+unset NOVSKY_LICENSE_KEY
 
 install -d -m 700 "$CONFIG_DIR"
 if [ -f "$ENV_OUT" ]; then

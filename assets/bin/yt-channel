@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Operate one owned YouTube channel through the YouTube Data API with the Google sign-in gog already keeps.
 
-Арти, 10.10.2026: the marketing group needed uploads, descriptions and comment replies on the company channel. gog
-reads YouTube but cannot write or upload, so this helper takes the account's stored sign-in from gog for one call,
+The gog client reads YouTube but cannot write or upload, so this helper takes the account's stored sign-in from gog for one call,
 turns it into a short-lived access token and talks to the API itself. The account must have been connected with the
-YouTube scopes (gog auth add <email> --services youtube --extra-scopes …youtube.force-ssl,…youtube.upload). Every
+YouTube scopes for the requested action. Use --client to select an existing sign-in by name. Every
 call first proves the token serves the pinned channel. Nothing secret is printed.
 """
 
@@ -12,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from http.client import HTTPException
 import os
 from pathlib import Path
 import re
@@ -32,6 +32,8 @@ CHANNEL = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
 VIDEO = re.compile(r"^[A-Za-z0-9_-]{11}$")
 COMMENT = re.compile(r"^[A-Za-z0-9_.-]{10,100}$")
 EMAIL = re.compile(r"^[^@\s/]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$")
+CLIENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+PRIVACY = ("private", "unlisted", "public")
 MAX_ROWS = 50
 MAX_VIDEO_BYTES = 2 * 1024 ** 3  # ponytail: 2 GB per upload; raise it when a channel needs longer videos
 CHUNK = 8 * 1024 * 1024
@@ -61,37 +63,71 @@ def oauth_client(path: Path) -> tuple[str, str]:
     return (client_id if isinstance(client_id, str) else "", secret if isinstance(secret, str) else "")
 
 
+def gog_directory(kind: str) -> Path:
+    override = os.environ.get("GOG_DATA_DIR" if kind == "data" else "GOG_CONFIG_DIR")
+    if override:
+        return Path(override)
+    if os.environ.get("GOG_HOME"):
+        return Path(os.environ["GOG_HOME"]) / kind
+    if kind == "data":
+        return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "gogcli"
+    config = os.environ.get("GOG_XDG_CONFIG_HOME") or os.environ.get("XDG_CONFIG_HOME")
+    return Path(config or Path.home() / ".config") / "gogcli"
+
+
 def client_credentials(client: str) -> tuple[str, str]:
     name = "credentials.json" if client in ("", "default") else f"credentials-{client}.json"
-    roots = (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"),
-             Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"))
     # As gog reads it: the data folder's file, the older config folder's only when the first does not exist.
-    path = next((root / "gogcli" / name for root in roots if (root / "gogcli" / name).exists()), None)
+    roots = (gog_directory("data"), gog_directory("config"))
+    path = next((root / name for root in roots if (root / name).exists()), None)
     stored, secret = oauth_client(path) if path else ("", "")
     if stored and secret:
         return stored, secret
     if not stored:
         raise CliError("Google OAuth client credentials are not configured for gog")
-    # gog 0.34 keeps a client's secret in its keyring and writes only the id to this file (Clone, 30.11.2026: every write
-    # failed). The install stores the kit's shared client in gog, and the kit carries that client with its secret. Only
-    # an exact id match is taken, so reading the main agent's kit folder as well is safe.
+    # gog 0.34 may store only the ID in the selected profile. The refresh token
+    # belongs to that exact client, including after a kit switches its default.
     for kit in (Path(f"{KIT}@{Path.home().name}"), KIT):
-        client_id, secret = oauth_client(kit / "assets/product/google-oauth-client.json")
-        if client_id == stored and secret:
-            return client_id, secret
+        for filename in ("nooman-oauth-client.json", "google-oauth-client.json"):
+            client_id, secret = oauth_client(kit / "assets/product" / filename)
+            if client_id == stored and secret:
+                return client_id, secret
     named = "" if client in ("", "default") else f" --client {client}"
     raise CliError("gog keeps this Google client's secret in its keyring, where yt-channel cannot read it; store the same "
                    f"client's JSON again with the secret in its file: gog auth credentials set <client.json>{named} --insecure")
 
 
-def access_token(account: str, scopes: set[str]) -> str:
+def only_client(account: str) -> str:
+    """Resolve an unambiguous login locally, without changing gog's account binding."""
+    # An inherited GOG_CLIENT (including the wrapper environment) would hide other logins.
+    result = subprocess.run([GOG, "--no-input", "--enable-commands-exact=auth.list", "--client=", "auth", "list", "--json"],
+                            capture_output=True, timeout=30)
+    try:
+        rows = json.loads(result.stdout).get("accounts") if not result.returncode else None
+    except (ValueError, AttributeError):
+        rows = None
+    if not isinstance(rows, list):
+        raise CliError("cannot check Google sign-ins; specify the existing --client")
+    clients = {str(row.get("client") or "default").lower() for row in rows
+               if isinstance(row, dict) and str(row.get("email", "")).casefold() == account.casefold()}
+    if not clients:
+        raise CliError("the Google sign-in for this account is not available on this server")
+    if len(clients) != 1:
+        raise CliError("multiple Google sign-ins for this account; choose the intended --client")
+    return clients.pop()
+
+
+def access_token(account: str, scopes: set[str], client: str | None = None) -> str:
     """A short-lived access token for the account, from the sign-in gog stores. The exported refresh token lives in
     a private temporary folder for the length of one exchange."""
+    client = only_client(account) if client is None else client.lower()
+    if not CLIENT.fullmatch(client):
+        raise CliError("invalid Google client name")
     with tempfile.TemporaryDirectory(prefix="yt-channel-") as folder:
         os.chmod(folder, 0o700)
         out = Path(folder) / "token.json"
         result = subprocess.run([GOG, "--no-input", "--enable-commands-exact=auth.tokens.export",
-                                 "auth", "tokens", "export", account, "--out", str(out)],
+                                 "--client", client, "auth", "tokens", "export", account, "--out", str(out)],
                                 capture_output=True, text=True, timeout=60)
         if result.returncode != 0 or not out.exists():
             raise CliError("the Google sign-in for this account is not available on this server")
@@ -99,10 +135,13 @@ def access_token(account: str, scopes: set[str]) -> str:
             stored = json.loads(out.read_text(encoding="utf-8"))
         except ValueError as exc:
             raise CliError("the stored Google sign-in is unreadable") from exc
+    if (not isinstance(stored, dict) or str(stored.get("email", "")).casefold() != account.casefold()
+            or str(stored.get("client") or "default").lower() != client):
+        raise CliError("the stored Google sign-in does not match the requested account and client")
     granted = set(stored.get("scopes") or [])
     if granted and not scopes & granted:
         raise CliError("this Google sign-in has no YouTube permission; reconnect it with the YouTube scopes")
-    client_id, secret = client_credentials(str(stored.get("client") or ""))
+    client_id, secret = client_credentials(client)
     form = parse.urlencode({"client_id": client_id, "client_secret": secret,
                             "refresh_token": stored.get("refresh_token") or "", "grant_type": "refresh_token"}).encode()
     try:
@@ -138,7 +177,7 @@ def youtube_reason(exc: error.HTTPError) -> str:
     is missing; never more than one short line."""
     try:
         found = json.loads(exc.read() or b"{}").get("error") or {}
-    except (OSError, ValueError, AttributeError):
+    except (OSError, HTTPException, ValueError, AttributeError):
         return ""
     reason = next((item.get("reason") for item in found.get("errors") or [] if isinstance(item, dict) and item.get("reason")), "")
     text = " ".join(str(found.get("message") or "").split())[:300]
@@ -156,10 +195,45 @@ def api_json(token: str, method: str, path: str, **kwargs) -> dict:
     return value
 
 
-def own_channel(token: str, channel: str) -> None:
+def own_channel(token: str, channel: str, *, sole: bool = False) -> None:
     mine = api_json(token, "GET", "channels", query={"part": "id", "mine": "true", "maxResults": 50})
-    if channel not in {item.get("id") for item in mine.get("items") or []}:
+    items = mine.get("items") or []
+    if channel not in {item.get("id") for item in items if isinstance(item, dict)}:
         raise CliError("this Google sign-in does not manage the pinned channel")
+    # Replies and uploads have no channel argument: the authenticated identity is the author.
+    if sole and (len(items) != 1 or mine.get("nextPageToken")
+                 or (mine.get("pageInfo") or {}).get("totalResults", 1) != 1):
+        raise CliError("the author channel is ambiguous; use a sign-in for just the pinned channel")
+
+
+def upload_receipt(token: str, raw: bytes, channel: str, privacy: str) -> dict:
+    """Keep the original video ID even when the channel or visibility cannot be confirmed."""
+    try:
+        saved = json.loads(raw)
+    except ValueError:
+        saved = None
+    video_id = saved.get("id") if isinstance(saved, dict) else None
+    if not isinstance(video_id, str) or not VIDEO.fullmatch(video_id):
+        raise CliError("YouTube did not confirm the uploaded video ID; check the channel before retrying")
+
+    def fields(video):
+        snippet, status = video.get("snippet"), video.get("status")
+        return (snippet.get("channelId") if isinstance(snippet, dict) else None,
+                status.get("privacyStatus") if isinstance(status, dict) else None)
+
+    owner, actual = fields(saved)
+    # A partial insert response permits a read by ID, never a second upload.
+    if (owner is None or actual is None) and owner in (None, channel) and actual in (None, privacy):
+        try:
+            rows = api_json(token, "GET", "videos", query={"part": "snippet,status", "id": video_id}).get("items")
+            if (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+                    and rows[0].get("id") == video_id):
+                owner, actual = fields(rows[0])
+        except (CliError, OSError, HTTPException):
+            pass
+    verified = owner == channel and actual == privacy
+    return {"ok": verified, "id": video_id, "url": f"https://youtu.be/{video_id}",
+            "privacy": actual if actual in PRIVACY else None, "channelVerified": owner == channel}
 
 
 def video_on_channel(token: str, video_id: str, channel: str) -> None:
@@ -235,6 +309,7 @@ def bounded_limit(value: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--account", type=pattern(EMAIL, "account"), required=True)
+    parser.add_argument("--client", type=pattern(CLIENT, "client name"), help="existing gog OAuth client name")
     parser.add_argument("--channel", type=pattern(CHANNEL, "channel ID"), required=True)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="prove the sign-in serves the channel")
@@ -259,7 +334,7 @@ def build_parser() -> argparse.ArgumentParser:
     upload.add_argument("--file", type=Path, required=True)
     upload.add_argument("--title-file", type=Path, required=True)
     upload.add_argument("--description-file", type=Path)
-    upload.add_argument("--privacy", choices=("private", "unlisted", "public"), default="private")
+    upload.add_argument("--privacy", choices=PRIVACY, default="private")
     upload.add_argument("--tag", action="append", default=[], help="give it as --tag=VALUE")
     upload.add_argument("--thumbnail", type=thumbnail_file)
     upload.add_argument("--confirm", action="store_true")
@@ -273,8 +348,10 @@ def main() -> int:
         if write and not args.confirm:
             raise CliError("YouTube writes require --confirm after owner approval")
         scopes = {FORCE_SSL, FULL} | ({UPLOAD_SCOPE} if args.command == "upload" else set())
-        token = access_token(args.account, scopes if write else scopes | {"https://www.googleapis.com/auth/youtube.readonly"})
-        own_channel(token, args.channel)
+        if not write:
+            scopes.add("https://www.googleapis.com/auth/youtube.readonly")
+        token = access_token(args.account, scopes, args.client)
+        own_channel(token, args.channel, sole=args.command in ("upload", "reply"))
         if args.command == "doctor":
             print(json.dumps({"ok": True, "channel": args.channel}))
             return 0
@@ -368,7 +445,9 @@ def main() -> int:
                             "Content-Length": str(len(part)), "Content-Range": f"bytes {sent}-{last}/{size}"}),
                             timeout=300) as response:
                         raw, done = response.read(), True
-                except error.HTTPError as exc:
+                except (HTTPException, OSError) as exc:
+                    if not isinstance(exc, error.HTTPError):
+                        raise CliError("Upload outcome unknown. Check the channel before retrying.") from exc
                     if exc.code != 308:
                         raise CliError(f"YouTube upload returned HTTP {exc.code}" + youtube_reason(exc)) from exc
                     # Resume from what YouTube acknowledged; no Range means it kept nothing of this request.
@@ -376,20 +455,20 @@ def main() -> int:
                     sent = int(acknowledged.group(1)) + 1 if acknowledged else 0
                     if sent >= size:
                         raise CliError("YouTube acknowledged the whole file without confirming the video")
-        try:
-            video_id = json.loads(raw).get("id")
-        except ValueError:
-            video_id = None
-        if not isinstance(video_id, str) or not VIDEO.fullmatch(video_id):
-            raise CliError("YouTube did not confirm the uploaded video ID")
-        result = {"ok": True, "id": video_id, "url": f"https://youtu.be/{video_id}", "privacy": args.privacy}
+        result = upload_receipt(token, raw, args.channel, args.privacy)
+        video_id = result["id"]
+        if not result["ok"]:
+            print(json.dumps(result))
+            reason = "channel not confirmed" if not result["channelVerified"] else "visibility not as requested"
+            raise CliError(f"YouTube returned video {video_id}; {reason}, privacy {result['privacy'] or 'unknown'}. "
+                           "Do not upload again. Check the existing video.")
         if args.thumbnail is not None:
             # The video is on the channel already: a refused thumbnail is reported, never turned into a failure that
             # would make the agent upload the video a second time.
             try:
                 set_thumbnail(token, video_id, args.thumbnail)
                 result["thumbnail"] = "set"
-            except (CliError, OSError) as exc:
+            except (CliError, OSError, HTTPException) as exc:
                 # A refusal (4xx) left nothing; a timeout or a server error may have set it after all.
                 refused = isinstance(exc, CliError) and exc.status is not None and 400 <= exc.status < 500
                 result["thumbnail"] = (f"not set: {exc}; set it later with update --thumbnail" if refused

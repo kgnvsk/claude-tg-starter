@@ -140,15 +140,17 @@ CHANNEL_ID="${CHANNEL_ID:-}"
 SITE_PASSWORD="${SITE_PASSWORD:-}"
 DEPLOY_DATE="$(date +%F)"
 
-if [ "$MODULE_INSTAGRAM_DM" = 1 ] && ! product_has_feature instagram-dm; then
+# On maintenance the saved flags describe existing installations. Keep them
+# even if this product omits a feature. The background list checks eligibility.
+if [ "$CLAUDE_UPDATE_MAINTENANCE" != 1 ] && [ "$MODULE_INSTAGRAM_DM" = 1 ] && ! product_has_feature instagram-dm; then
   echo "INFO: модуль Instagram DM недоступний у цьому продукті; вимикаю його"
   MODULE_INSTAGRAM_DM=0
 fi
-if [ "$MODULE_CHANNEL_PUBLISH" = 1 ] && ! product_has_feature channel-publishing; then
+if [ "$CLAUDE_UPDATE_MAINTENANCE" != 1 ] && [ "$MODULE_CHANNEL_PUBLISH" = 1 ] && ! product_has_feature channel-publishing; then
   echo "INFO: публікація в канал недоступна в цьому продукті; вимикаю її"
   MODULE_CHANNEL_PUBLISH=0
 fi
-if [ "$MODULE_YOUTUBE_COMMENTS" = 1 ] && ! product_has_feature youtube-comments; then
+if [ "$CLAUDE_UPDATE_MAINTENANCE" != 1 ] && [ "$MODULE_YOUTUBE_COMMENTS" = 1 ] && ! product_has_feature youtube-comments; then
   echo "INFO: модуль коментарів YouTube недоступний у цьому продукті; вимикаю його"
   MODULE_YOUTUBE_COMMENTS=0
 fi
@@ -213,15 +215,13 @@ if [ -n "$PRINCIPAL_CHAT_ID$PRINCIPAL_NAME$PRINCIPAL_TG_USERNAME$PRINCIPAL_ROLE$
 fi
 # END principal input
 # BEGIN optional module maintenance guard
-# These installers write outside managed-runtime.json and have no recorded
-# previous-kit baseline. Replaying them would silently replace owner edits.
-# Individual module migration needs its own reviewed comparison first.
+# Novsky can call install-core directly for a secondary instance.
 if [ "$CLAUDE_UPDATE_MAINTENANCE" = 1 ]; then
   for optional_name in MODULE_CHANNEL_PUBLISH MODULE_INSTAGRAM_DM MODULE_YOUTUBE_COMMENTS; do
-    if [ "${!optional_name:-0}" = 1 ]; then
-      echo "FATAL: $optional_name увімкнено; оновлення комплекту потребує окремої перевірки змін модуля" >&2
-      exit 1
-    fi
+    case "${!optional_name:-0}" in
+      0|1) ;;
+      *) echo "FATAL: $optional_name має некоректне значення у збережених налаштуваннях" >&2; exit 1 ;;
+    esac
   done
 fi
 # END optional module maintenance guard
@@ -405,20 +405,24 @@ agent_file() {
 # END agent file reader
 # Check the installed runtime identity before writing templates, credentials or
 # cron entries. A wizard may already have replaced the root input agent.env.
+if [[ ! "$TELEGRAM_BOT_TOKEN" =~ ^[1-9][0-9]{4,15}:[A-Za-z0-9_-]{20,100}$ ]]; then
+  echo "FATAL: перевір формат токена Telegram-бота" >&2
+  exit 1
+fi
 _installed_token="$(agent_file "$H/.claude/channels/telegram/.env" | python3 "$KIT/assets/lib/merge-env.py" --value /dev/stdin TELEGRAM_BOT_TOKEN)"
 if [ -n "$_installed_token" ] && [ "${_installed_token%%:*}" != "${TELEGRAM_BOT_TOKEN%%:*}" ]; then
   echo "FATAL: каталог $H належить іншому Telegram-боту; для нового агента задай окремий AGENT_USER" >&2
   exit 1
 fi
 unset _installed_token
-# Every paid install and retry verifies this bot before package or runtime writes: with the purchase key at its first
-# installation (or the copy an older kit saved, used one last time), afterwards by the bot alone. The key is never
-# written back (owner, 04.10.2026).
-NOVSKY_LICENSE_KEY="${NOVSKY_LICENSE_KEY:-$(python3 "$KIT/assets/lib/merge-env.py" --value "$CONFIG_FILE" NOVSKY_LICENSE_KEY)}"
+# Verify before package or runtime writes. Only the helper may read a legacy purchase key from root's file.
+NOVSKY_LICENSE_KEY="${NOVSKY_LICENSE_KEY:-}"
 # The license check is the only process that reads the key from its environment. Nothing else this installer
 # starts inherits it: package installs run third-party scripts, and the key is reusable.
-export -n NOVSKY_LICENSE_KEY
-NOVSKY_LICENSE_KEY="$NOVSKY_LICENSE_KEY" python3 "$KIT/assets/lib/agent-license.py" --saved-env "$CONFIG_FILE"
+export -n NOVSKY_LICENSE_KEY TELEGRAM_BOT_TOKEN BOT_USERNAME OWNER_CHAT_ID
+NOVSKY_LICENSE_KEY="$NOVSKY_LICENSE_KEY" python3 "$KIT/assets/lib/claude-license.py" --saved-env "$CONFIG_FILE"
+unset NOVSKY_LICENSE_KEY
+export TELEGRAM_BOT_TOKEN BOT_USERNAME OWNER_CHAT_ID
 # Main's line (until 28.10.2026) keeps four owner settings only in the profile; saved settings do not carry them.
 # V2 does not read them yet, and an update must not drop them (Codex, cross-line review 29.10.2026): each keeps the
 # profile's own value, an explicit empty value clears it, anything invalid is dropped, as main's installer does.
@@ -529,9 +533,6 @@ verify_maintenance_dependencies() {
       echo "FATAL: yt-dlp або Deno відсутній; оновлення комплекту зупинено" >&2
       return 1
     }
-  fi
-  if [ "$MODULE_INSTAGRAM_DM" = 1 ]; then
-    maintenance_require_python instagram-dm 'import fastapi, uvicorn' || return 1
   fi
   if product_has_feature video-edit; then
     AGENT_USER="$AGENT_USER" CLAUDE_UPDATE_MAINTENANCE=1 \
@@ -1430,7 +1431,7 @@ for backup in "$CONFIG_FILE".backup.*; do
   if [ -f "$backup" ] && [ ! -L "$backup" ]; then sed -i '/^NOVSKY_LICENSE_KEY=/d' "$backup"; fi
 done
 # … and the archives older kits and Novsky made for this agent (an instance's record from its first own kit folder).
-python3 "$KIT/assets/lib/agent-license.py" --scrub-backups "$AGENT_USER" >/dev/null \
+env -u TELEGRAM_BOT_TOKEN -u BOT_USERNAME -u OWNER_CHAT_ID python3 "$KIT/assets/lib/claude-license.py" --scrub-backups "$AGENT_USER" >/dev/null \
   || echo "WARN: старі архіви агента ще містять ключ покупки; наступне оновлення спробує знову" >&2
 
 PROFILE_FILE="$H/.agent-profile.env"
@@ -1768,16 +1769,67 @@ if product_has_feature google-workspace; then
   runuser -u "$AGENT_USER" -- env HOME="$H" bash "$KIT/scripts/install-gog.sh" --agent
 fi
 
-# The kit ships the shared Novsky OAuth client, so "підключи Google" needs only the
-# owner's consent click — no per-client Google Cloud project. An agent that already
-# configured its own client keeps it: seeding only fills an empty config.
-GOOGLE_OAUTH_CLIENT="$KIT/assets/product/google-oauth-client.json"
-if product_has_feature google-workspace && [ -x "$H/bin/gog" ] && \
-   [ -s "$GOOGLE_OAUTH_CLIENT" ] && [ ! -s "$H/.local/share/gogcli/credentials.json" ]; then
-  runuser -u "$AGENT_USER" -- env HOME="$H" \
-    "$H/bin/gog" auth credentials set "$GOOGLE_OAUTH_CLIENT" >/dev/null || \
-    echo "      WARN: не вдалося записати спільний OAuth-клієнт Google (повтор: ~/bin/gog auth credentials set $KIT/assets/product/google-oauth-client.json)"
+# The kit ships the shared Novsky OAuth client for compatibility. Prefer Nooman
+# for a new profile. A broken Nooman file must never select the old app.
+# BEGIN Google OAuth seed
+if product_has_feature google-workspace && [ -x "$H/bin/gog" ]; then
+  GOOGLE_OAUTH_CLIENT="$KIT/assets/product/nooman-oauth-client.json"
+  if [ ! -e "$GOOGLE_OAUTH_CLIENT" ] && [ ! -L "$GOOGLE_OAUTH_CLIENT" ]; then
+    GOOGLE_OAUTH_CLIENT="$KIT/assets/product/google-oauth-client.json"
+  fi
+  # Inspect and populate the selected agent's profile with its own permissions.
+  # The wrapper loads channel settings after establishing the XDG defaults.
+  if ! runuser -u "$AGENT_USER" -- env HOME="$H" AGENT_ROOT="$H" TELEGRAM_STATE_DIR="$H/.claude/channels/telegram" \
+      python3 -I - "$KIT" "$GOOGLE_OAUTH_CLIENT" >/dev/null 2>&1 <<'PY'
+import os
+from pathlib import Path
+import runpy
+import sys
+
+kit, client = map(Path, sys.argv[1:])
+home = Path.home()
+channel = Path(os.environ["TELEGRAM_STATE_DIR"]) / ".env"
+settings = runpy.run_path(str(kit / "assets/lib/merge-env.py"))["parse"](channel)
+env = {**os.environ, **settings}
+if env.get("GOG_CLIENT") not in (None, "", "default"):
+    sys.exit(0)  # A named client is never the target of an automatic seed.
+
+# gog 0.34 resolves data and config separately. Only XDG paths append gogcli.
+folders = set()
+for kind, override, default in (("data", "GOG_DATA_DIR", ".local/share"), ("config", "GOG_CONFIG_DIR", ".config")):
+    if env.get(override):
+        folders.add(Path(env[override]))
+    elif env.get("GOG_HOME"):
+        folders.add(Path(env["GOG_HOME"]) / kind)
+    else:
+        folders.add(home / default / "gogcli")
+        # Also protect the legacy profile before the wrapper applies its XDG defaults.
+        keys = ("XDG_DATA_HOME",) if kind == "data" else ("XDG_CONFIG_HOME", "GOG_XDG_CONFIG_HOME")
+        for key in keys:
+            for value in (settings.get(key), os.environ.get(key)):
+                if value:
+                    folders.add(Path(value) / "gogcli")
+for folder in folders:
+    if not folder.is_absolute() or folder.resolve() != folder:
+        sys.exit(0)
+    # Both credentials-<name>.json and an orphaned keyring are existing state.
+    # An empty keyring with just the lock file is not a configured profile.
+    if folder.exists():
+        for entry in folder.iterdir():
+            if entry.name != "keyring" or entry.is_symlink() or not entry.is_dir():
+                sys.exit(0)
+            if any(item.name != ".lock" or item.is_symlink() for item in entry.iterdir()):
+                sys.exit(0)
+if client.is_symlink() or not client.is_file() or not client.stat().st_size:
+    sys.exit(1)
+gog = str(home / "bin/gog")
+os.execv(gog, [gog, "auth", "credentials", "set", str(client), "--no-input"])
+PY
+  then
+    echo "      WARN: не вдалося налаштувати OAuth-клієнт Google. Перевір ~/bin/gog auth credentials list перед входом." >&2
+  fi
 fi
+# END Google OAuth seed
 
 EXTERNAL_SKILLS="$KIT/assets/external-skills"
 # Missing packaged sources already fail the common preflight. The final doctor
@@ -1909,25 +1961,31 @@ if product_has_feature telegram-corporate-sessions && [ "$MODULE_TELEGRAM_CORPOR
   }
 fi
 
-if [ "$MODULE_CHANNEL_PUBLISH" = 1 ]; then
-  AGENT_USER="$AGENT_USER" CHANNEL_ID="$CHANNEL_ID" \
-    CLAUDE_UPDATE_MAINTENANCE="$CLAUDE_UPDATE_MAINTENANCE" \
-    bash "$KIT/modules/channel-publishing/install.sh"
+# BEGIN optional module root installers
+# Maintenance updates files as the agent after startup. Replaying these root
+# installers could replace private scripts, webhook settings and schedules.
+if [ "$CLAUDE_UPDATE_MAINTENANCE" != 1 ]; then
+  if [ "$MODULE_CHANNEL_PUBLISH" = 1 ]; then
+    AGENT_USER="$AGENT_USER" CHANNEL_ID="$CHANNEL_ID" \
+      CLAUDE_UPDATE_MAINTENANCE="$CLAUDE_UPDATE_MAINTENANCE" \
+      bash "$KIT/modules/channel-publishing/install.sh"
+  fi
+  if [ "$AGENT_USER" != claude ] && { [ "$MODULE_INSTAGRAM_DM" = 1 ] || [ "$MODULE_YOUTUBE_COMMENTS" = 1 ]; }; then
+    echo "FATAL: необов’язкові модулі встановлюються лише для основного агента (AGENT_USER=claude)" >&2
+    exit 1
+  fi
+  if [ "$MODULE_INSTAGRAM_DM" = 1 ]; then
+    OWNER_CHAT_ID="$OWNER_CHAT_ID" OWNER_NAME="$OWNER_NAME" TIMEZONE="$TIMEZONE" \
+      CLAUDE_UPDATE_MAINTENANCE="$CLAUDE_UPDATE_MAINTENANCE" \
+      bash "$KIT/modules/instagram-dm/install.sh"
+  fi
+  if [ "$MODULE_YOUTUBE_COMMENTS" = 1 ]; then
+    OWNER_CHAT_ID="$OWNER_CHAT_ID" OWNER_NAME="$OWNER_NAME" TIMEZONE="$TIMEZONE" \
+      CLAUDE_UPDATE_MAINTENANCE="$CLAUDE_UPDATE_MAINTENANCE" \
+      bash "$KIT/modules/youtube-comments/install.sh"
+  fi
 fi
-if [ "$AGENT_USER" != claude ] && { [ "$MODULE_INSTAGRAM_DM" = 1 ] || [ "$MODULE_YOUTUBE_COMMENTS" = 1 ]; }; then
-  echo "FATAL: необов’язкові модулі встановлюються лише для основного агента (AGENT_USER=claude)" >&2
-  exit 1
-fi
-if [ "$MODULE_INSTAGRAM_DM" = 1 ]; then
-  OWNER_CHAT_ID="$OWNER_CHAT_ID" OWNER_NAME="$OWNER_NAME" TIMEZONE="$TIMEZONE" \
-    CLAUDE_UPDATE_MAINTENANCE="$CLAUDE_UPDATE_MAINTENANCE" \
-    bash "$KIT/modules/instagram-dm/install.sh"
-fi
-if [ "$MODULE_YOUTUBE_COMMENTS" = 1 ]; then
-  OWNER_CHAT_ID="$OWNER_CHAT_ID" OWNER_NAME="$OWNER_NAME" TIMEZONE="$TIMEZONE" \
-    CLAUDE_UPDATE_MAINTENANCE="$CLAUDE_UPDATE_MAINTENANCE" \
-    bash "$KIT/modules/youtube-comments/install.sh"
-fi
+# END optional module root installers
 
 # BEGIN product modules preinstall
 # Owner, 07.12.2026: every module of the full kit is in place from the install, not on request («все модули, которые
@@ -1943,7 +2001,7 @@ fi
 # so the modules get what is left of its first 25. timeout runs inside the agent's own session (runuser starts a new
 # one): on expiry it ends the whole setup, downloads and builds included, killing what is still there 30 s later.
 # A repeat of a first install that stopped on the way (MODULES_PENDING) sets them up as the first run would have.
-if [ "$NEW_AGENT" = 1 ] || [ -e "$MODULES_PENDING" ]; then
+if [ "${CLAUDE_UPDATE_MAINTENANCE:-0}" != 1 ] && { [ "$NEW_AGENT" = 1 ] || [ -e "$MODULES_PENDING" ]; }; then
   for preinstall_module in instagram-dm youtube-comments meta-ads personal-inbox; do
     product_has_feature "$preinstall_module" || continue
     [ -f "$KIT/modules/$preinstall_module/setup.sh" ] || continue
@@ -1969,27 +2027,55 @@ else
   # same modules, and the ones it has follow the kit. Its bot is stopped while this script runs, so the setups go to a
   # job of their own: systemd starts it (nothing of this run is inherited, the installer's lock included), it waits for
   # the bot to be back and runs modules-after-update as the agent. Root-installed modules stay with their installers.
+  rm -f "$MODULES_PENDING"
   after_update_modules=()
+  legacy_social=0
+  if [ "${CLAUDE_UPDATE_MAINTENANCE:-0}" = 1 ] && { [ "$MODULE_INSTAGRAM_DM" = 1 ] || [ "$MODULE_YOUTUBE_COMMENTS" = 1 ]; }; then
+    legacy_social=1
+  fi
   for preinstall_module in instagram-dm youtube-comments meta-ads personal-inbox; do
     product_has_feature "$preinstall_module" || continue
-    [ -f "$KIT/modules/$preinstall_module/setup.sh" ] || continue
-    case "$preinstall_module" in
-      instagram-dm) [ "$MODULE_INSTAGRAM_DM" != 1 ] || continue ;;
-      youtube-comments) [ "$MODULE_YOUTUBE_COMMENTS" != 1 ] || continue ;;
-    esac
+    if [ "$legacy_social" != 1 ]; then
+      case "$preinstall_module" in
+        instagram-dm) [ "$MODULE_INSTAGRAM_DM" != 1 ] || continue ;;
+        youtube-comments) [ "$MODULE_YOUTUBE_COMMENTS" != 1 ] || continue ;;
+      esac
+    fi
     after_update_modules+=("$preinstall_module")
   done
+  if product_has_feature channel-publishing && { [ -f "$H/.claude/product/modules/channel-publishing" ] \
+    || [ -f "$H/.claude/product/modules/channel-publishing.files.json" ] \
+    || { [ "${CLAUDE_UPDATE_MAINTENANCE:-0}" = 1 ] && [ "${MODULE_CHANNEL_PUBLISH:-0}" = 1 ]; }; }; then
+    after_update_modules+=(channel-publishing)
+  fi
   if [ "${#after_update_modules[@]}" -gt 0 ]; then
-    # The job sets up nothing once another kit is in place (this update rolled back or replaced); a repeat of this
-    # update stops the job an earlier attempt left waiting; Type=exec reports a job that did not start (Codex, 10.12).
     after_update_release="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("releaseId", ""))' \
       "$KIT/RELEASE.json" 2>/dev/null || true)"
-    echo "  модулі ${after_update_modules[*]}: агент поставить або оновить їх сам після запуску (журнал ~/logs/modules-after-update.log)"
+    module_run="${NOVSKY_MODULE_UPDATE_RUN_ID:-}"
+    [[ "$module_run" =~ ^[a-zA-Z0-9._-]{1,100}$ ]] || module_run="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+    module_report() {
+      local action="$1"; shift
+      (cd / && runuser -u "$AGENT_USER" -- "$KIT/assets/lib/install-env" "$H" /usr/bin/python3 \
+        "$KIT/assets/lib/module_update_report.py" "$action" "$module_run" "$@" </dev/null)
+    }
+    echo "  модулі ${after_update_modules[*]}: перевірка після запуску, звіт ~/.claude/product/modules/update-report.json"
     systemctl stop "kit-modules-$AGENT_USER.service" >/dev/null 2>&1 || true
-    systemd-run --quiet --collect --service-type=exec --unit "kit-modules-$AGENT_USER" --uid "$AGENT_USER" \
-      "$KIT/assets/lib/install-env" "$H" "$KIT/assets/lib/modules-after-update" "$KIT" "$AGENT_SERVICE" \
-      "${after_update_release:-unknown}" "${after_update_modules[@]}" </dev/null \
-      || echo "  ⚠ модулі після оновлення не заплановано; агент поставить їх сам: kit-module setup <модуль>" >&2
+    # On modern hosts a linked bridge may outlive its setup. Keep its cgroup
+    # until the bridge exits. A new job must not stop that healthy daemon.
+    module_unit=(--unit "kit-modules-$AGENT_USER")
+    manager_version="$(systemd --version 2>/dev/null | awk 'NR==1 {print $2}' || true)"
+    if [[ "$manager_version" =~ ^[0-9]+$ ]] && [ "$manager_version" -ge 250 ]; then
+      module_unit=(--property=ExitType=cgroup --unit "kit-modules-$AGENT_USER-$module_run")
+    fi
+    if ! module_report start "${after_update_release:-unknown}" "${after_update_modules[@]}"; then
+      echo "  ⚠ не вдалося записати звіт про модулі, перевір права на каталог стану" >&2
+    elif ! systemd-run --quiet --collect --service-type=exec "${module_unit[@]}" --uid "$AGENT_USER" \
+      "$KIT/assets/lib/install-env" "$H" /usr/bin/env KIT_MODULE_RUN_ID="$module_run" KIT_MODULE_LEGACY_SOCIAL="$legacy_social" \
+      "$KIT/assets/lib/modules-after-update" "$KIT" "$AGENT_SERVICE" \
+      "${after_update_release:-unknown}" "${after_update_modules[@]}" </dev/null; then
+      module_report abort launch || true
+      echo "  ⚠ не вдалося запустити перевірку модулів" >&2
+    fi
   fi
 fi
 # END product modules preinstall

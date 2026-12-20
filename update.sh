@@ -345,32 +345,32 @@ require_instance_config() {
 require_instance_config
 # END instance config preflight
 # BEGIN optional module maintenance preflight
-# Check persisted flags before the first systemd or runtime write, and before
-# the licence check: the licence preflight refuses here while the bot still runs
-# and before the store sees a key, not later inside the window. These three
-# optional installers still have no managed baseline for owner-edited scripts.
-# Updating such an agent requires a separate reviewed module migration.
+# Check the saved values before the licence request and the first write. The
+# full export below uses the same NUL pairs, including any embedded newlines.
 [ -r "$ENV_SAVED" ] || {
   echo "FATAL: не вдалося прочитати збережені налаштування агента: $ENV_SAVED" >&2
   exit 1
 }
-for optional_name in MODULE_CHANNEL_PUBLISH MODULE_INSTAGRAM_DM MODULE_YOUTUBE_COMMENTS; do
-  optional_value="$(python3 "$KIT/assets/bin/saved-env-export" --value "$ENV_SAVED" "$optional_name")" || {
-    echo "FATAL: не вдалося перевірити $optional_name у збережених налаштуваннях" >&2
-    exit 1
-  }
-  case "$optional_value" in
-    ""|0) ;;
-    1)
-      echo "FATAL: $optional_name увімкнено; потрібна окрема перевірка змін модуля перед оновленням" >&2
-      exit 1
-      ;;
-    *)
-      echo "FATAL: $optional_name має некоректне значення у збережених налаштуваннях" >&2
-      exit 1
-      ;;
-  esac
-done
+check_optional_settings() {
+  local name value channel_enabled=0 channel_id=""
+  while IFS= read -r -d '' name && IFS= read -r -d '' value; do
+    if [ "$name" = CHANNEL_ID ]; then
+      channel_id="$value"
+      continue
+    fi
+    case "$value" in
+      ""|0|1) ;;
+      *) echo "FATAL: $name має некоректне значення у збережених налаштуваннях" >&2; return 1 ;;
+    esac
+    if [ "$name" = MODULE_CHANNEL_PUBLISH ]; then channel_enabled="$value"; fi
+  done
+  if [ "$channel_enabled" = 1 ] && ! [[ "$channel_id" =~ ^-100[0-9]{6,}$ ]]; then
+    echo "FATAL: для публікації CHANNEL_ID має виглядати як -100..." >&2
+    return 1
+  fi
+}
+python3 "$KIT/assets/bin/saved-env-export" "$ENV_SAVED" \
+  MODULE_CHANNEL_PUBLISH MODULE_INSTAGRAM_DM MODULE_YOUTUBE_COMMENTS CHANNEL_ID | check_optional_settings
 # END optional module maintenance preflight
 # BEGIN early plugin policy preflight
 # A changed managed-plugin policy is refused below, on the stopped agent. Read
@@ -405,10 +405,26 @@ require_instance_service_target() {
 }
 require_instance_service_target
 # END instance service target preflight
+# Validate the actual local channel before stopping the service. Missing files (exit 4)
+# can use the saved configuration. Unsafe files and malformed tokens must stop the update.
+require_local_channel() {
+  local current effective pattern='^[1-9][0-9]{4,15}:[A-Za-z0-9_-]{20,100}$'
+  current="$({ python3 "$KIT/assets/lib/agent-home.py" "$H" "$AGENT_USER" read "$H/.claude/channels/telegram/.env" || [ "$?" = 4 ]; } |
+    python3 "$KIT/assets/lib/merge-env.py" --value /dev/stdin TELEGRAM_BOT_TOKEN)" || return 1
+  if [ -z "$current" ]; then
+    current="$(python3 "$KIT/assets/bin/saved-env-export" --value "$ENV_SAVED" TELEGRAM_BOT_TOKEN)" || return 1
+  fi
+  effective="${TELEGRAM_BOT_TOKEN:-$current}"
+  if [[ ! "$current" =~ $pattern || ! "$effective" =~ $pattern || "${current%%:*}" != "${effective%%:*}" ]]; then
+    echo "FATAL: перевір налаштування Telegram-бота цього агента" >&2
+    return 1
+  fi
+}
+require_local_channel
 # Wrappers call --license-preflight while the agent is still running. Applying
 # an update always verifies again, including retries on existing installations.
-python3 "$KIT/assets/lib/agent-license.py" --saved-env "$ENV_SAVED" \
-  --bot-env "$H/.claude/channels/telegram/.env"
+env -u TELEGRAM_BOT_TOKEN -u BOT_USERNAME -u OWNER_CHAT_ID python3 "$KIT/assets/lib/claude-license.py" --saved-env "$ENV_SAVED"
+unset NOVSKY_LICENSE_KEY
 # BEGIN pre-stop persona preflight
 # The outer updater runs --license-preflight while the service is still alive.
 # Check the same rendered personas install-core will check after the stop, using
@@ -812,16 +828,17 @@ cleanup_exports() {
 }
 trap 'cleanup_exports; remove_maintenance_dropin' EXIT
 python3 "$KIT/assets/bin/saved-env-export" "$ENV_SAVED" > "$SAVED_EXPORTS"
-# Novsky can supply a new key privately when migrating an older saved config.
-_requested_license_key="${NOVSKY_LICENSE_KEY:-}"
+# The preflight confirmed the installation license. Do not re-export a legacy purchase key.
 _requested_bot_token="${TELEGRAM_BOT_TOKEN:-$(python3 "$KIT/assets/lib/merge-env.py" --value "$H/.claude/channels/telegram/.env" TELEGRAM_BOT_TOKEN)}"
+# Missing legacy settings mean disabled, even if the caller's environment differs.
+unset MODULE_CHANNEL_PUBLISH MODULE_INSTAGRAM_DM MODULE_YOUTUBE_COMMENTS CHANNEL_ID
 while IFS= read -r -d '' name && IFS= read -r -d '' value; do
   printf -v "$name" '%s' "$value"
   export "$name"
 done < "$SAVED_EXPORTS"
-[ -z "$_requested_license_key" ] || export NOVSKY_LICENSE_KEY="$_requested_license_key"
+unset NOVSKY_LICENSE_KEY
 [ -z "$_requested_bot_token" ] || export TELEGRAM_BOT_TOKEN="$_requested_bot_token"
-unset _requested_license_key _requested_bot_token
+unset _requested_bot_token
 rm -f "$SAVED_EXPORTS"
 SAVED_EXPORTS=""
 
@@ -870,8 +887,6 @@ if [ -z "${AGENT_NAME:-}" ]; then
 fi
 
 env CLAUDE_UPDATE_MAINTENANCE="$CLAUDE_UPDATE_MAINTENANCE" bash "$KIT/assets/install-core.sh"
-# Nothing after the install needs the license key; the tools started below do not inherit it.
-unset NOVSKY_LICENSE_KEY
 
 # MODULE_TELEGRAM_CORPORATE=0 (never-activated installation on a host without
 # user namespaces for the agent) installs no module; install-core has already

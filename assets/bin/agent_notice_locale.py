@@ -493,6 +493,24 @@ ENGLISH_NOTICES["rules.overflow"] = ("⚠️ The rules of one of the agent's con
 # health alerts, the /unstick and /relogin answers, the GitHub backup dialog and the scheduler's
 # topic notices. Each entry is (ru, pl, en); the Ukrainian copy stays at its call site.
 _LATER_NOTICES = {
+    "calendar.today": ("Доброе утро! Вот план на сегодня.", "Dzień dobry! Oto plan na dziś.",
+                       "Good morning! Here’s today’s schedule."),
+    "calendar.empty": ("Доброе утро! Сегодня в календаре нет событий.", "Dzień dobry! Na dziś nie ma wydarzeń.",
+                       "Good morning! There are no events on your calendar today."),
+    "calendar.all_day": ("весь день", "cały dzień", "all day"),
+    "calendar.reminder": ("Через 15 минут", "Za 15 minut", "In 15 minutes"),
+    "calendar.upcoming": ("Напомню за 15 минут до начала.", "Przypomnę 15 minut przed rozpoczęciem.",
+                          "I’ll remind you 15 minutes before the start."),
+    "calendar.missing": ("Не удалось прочитать календарь. На сервере нет gcalcli.",
+                         "Nie można odczytać kalendarza. Na serwerze brakuje gcalcli.",
+                         "I couldn’t read the calendar because gcalcli isn’t installed on the server."),
+    "calendar.failed": ("Не удалось прочитать календарь. Проверь доступ через gcalcli list.",
+                        "Nie można odczytać kalendarza. Sprawdź dostęp poleceniem gcalcli list.",
+                        "I couldn’t read the calendar. Check access with gcalcli list."),
+    "calendar.fallback": (
+        "ℹ️ Руководитель ещё не нажал /start в этом боте, поэтому план дня и напоминания приходят тебе.",
+        "ℹ️ Przełożony nie wybrał jeszcze /start w tym bocie, więc plan dnia i przypomnienia trafiają do Ciebie.",
+        "ℹ️ The manager hasn’t pressed /start in this bot yet, so you’ll receive the schedule and reminders."),
     "health.prefix": ("🚨 {agent}, проверка состояния: ", "🚨 {agent}, kontrola stanu: ", "🚨 {agent}, health check: "),
     "health.subscription": (
         "Claude Code недоступен для аккаунта Claude, под которым я работаю. Владельцу аккаунта: проверь подписку на "
@@ -1045,23 +1063,19 @@ _LATER_NOTICES = {
         "the server and tell me once it's saved."),
     # Product owner, 13.11.2026: tg-answer-check hands a reply back to the agent in the owner's language.
     "answer.source": (
-        "Ответ не отправлен. Проверь первоисточник ({source}, строка {line}) в этом запросе. Открой последнее решение "
-        "в доступной переписке (tg-chat, wa-chat или memory-open для входящего telegram/ этого чата), "
-        "оригинал письма, событие или саму страницу отдельной командой. Для каждого пункта сверь адресата, предмет, "
-        "срок, сумму и последующие изменения. Оставь только подтверждённые детали. "
-        "Память, поиск и собственные отчёты не подтверждают факт. Если проверить не удалось, "
-        "убери утверждение и прямо назови пробел. Не повторяй действие. Не открывай чужие личные данные. "
-        "Повтор без проверки снова не пройдёт.",
-        "Odpowiedź wstrzymana. W tym żądaniu sprawdź źródło ({source}, wiersz {line}). Otwórz ostatnie ustalenie w dozwolonej "
-        "rozmowie (tg-chat, wa-chat lub memory-open dla przychodzącej wiadomości telegram/ z tego czatu), oryginał "
-        "listu, wydarzenie lub stronę. Sprawdź osobę, przedmiot i termin. Dodaj konkretny szczegół ze źródła. "
-        "Pamięć, wyniki wyszukiwania i własne raporty nie wystarczą. Jeśli brak potwierdzenia, usuń stwierdzenie "
-        "i wskaż brak. Nie powtarzaj czynności ani nie otwieraj cudzych prywatnych danych. Ponowienie nie wystarczy.",
-        "Reply held. Check the original source ({source}, line {line}) in this request. Open the latest decision in the permitted "
-        "chat (tg-chat, wa-chat or memory-open for an incoming telegram/ message in this chat), the actual email, "
-        "event or page. Match the person, subject and deadline. Include a verified detail. Memory, search hits and "
-        "your own reports are insufficient. If verification fails, remove the claim and state the gap. Do not repeat "
-        "an action or access anyone else's private data. Retrying without verification will not work."),
+        "Ответ не отправлен. Открой разрешённый первоисточник ({source}, строка {line}) в этом запросе. "
+        "Сверь детали или убери утверждение и скажи, что не удалось проверить. Не повторяй действие.",
+        "Odpowiedź wstrzymana. Wiersz {line} — otwórz dozwolone źródło ({source}) w tym żądaniu. "
+        "Sprawdź szczegóły lub usuń stwierdzenie i wskaż, czego nie udało się potwierdzić. Nie powtarzaj czynności.",
+        "Reply held. For line {line}, open the authorized original source ({source}) in this request. "
+        "Check the details or remove the claim and state what you couldn't verify. Don't repeat the action."),
+    "answer.source_seen": (
+        "Ответ не отправлен. Полученный результат ({source}) не подтверждает утверждение (строка {line}). "
+        "Уточни или убери его либо сверь с другим подходящим источником. Не повторяй то же действие.",
+        "Odpowiedź wstrzymana. Wynik ({source}) nie potwierdza stwierdzenia w wierszu {line}. "
+        "Popraw je, usuń lub sprawdź w innym odpowiednim źródle. Nie powtarzaj tej samej czynności.",
+        "Reply held. The available result ({source}) does not support a claim on line {line}. "
+        "Correct or remove it, or check another relevant source. Do not repeat the same action."),
     "answer.done": (
         "Проверка ответа, один раз на запрос. Ответ задержан. Нет подтверждения ({found}). "
         "Сначала проверь результат, чтобы не повторить действие. "
@@ -1109,25 +1123,21 @@ _LATER_NOTICES = {
         "browser, your skills. Then say what exactly did not work (what the site or the program showed) and what is "
         "needed from the person. If a rule or a guard requires the refusal, send the reply again as it is."),
     "answer.giveup": (
-        "Проверка ответа, один раз на запрос: ответ ещё не отправлен. Ты пишешь: «{sentence}». Одна неудачная попытка — "
-        "это ещё не «не могу». Посмотри, почему не вышло (что именно вернул инструмент), и попробуй починить сам: "
-        "переподключить, настроить, взять другую свою программу или другой путь (браузер, навык, помощника). Потом сделай "
-        "то, что просили, и коротко напиши, что было не так и что теперь работает. Если без человека правда никак — "
-        "назови один шаг, который нужен от него, и что ты уже проверил сам. Запрос от: {who}. Если отказа требует "
-        "правило или охранник — отправь ответ ещё раз как есть.",
-        "Kontrola odpowiedzi, raz na prośbę: odpowiedź nie została jeszcze wysłana. Piszesz: «{sentence}». Jedna "
-        "nieudana próba to jeszcze nie «nie mogę». Zobacz, dlaczego nie wyszło (co dokładnie zwróciło narzędzie), i "
-        "spróbuj naprawić to sam: podłączyć ponownie, skonfigurować, użyć innego swojego programu albo innej drogi "
-        "(przeglądarki, umiejętności, pomocnika). Potem zrób to, o co proszono, i krótko napisz, co było nie tak i co "
-        "teraz działa. Jeśli bez człowieka naprawdę się nie da, nazwij jeden krok, którego od niego potrzeba, i co już "
-        "sam sprawdziłeś. Prośba od: {who}. Jeśli odmowy wymaga reguła albo strażnik, wyślij odpowiedź ponownie bez "
-        "zmian.",
-        "Answer check, once per request: the reply has not been sent yet. It says: «{sentence}». One failed try is not "
-        "yet «I can't». Look at why it failed (what exactly the tool returned) and try to fix it yourself: reconnect, "
-        "configure, take another program of yours or another way (the browser, a skill, a helper). Then do what was "
-        "asked and say briefly what was wrong and what works now. If it truly cannot be done without the person, name "
-        "the one step needed from them and what you have already checked yourself. Request from: {who}. If a rule or a "
-        "guard requires the refusal, send the reply again as it is."),
+        "Проверка ответа, один раз на запрос. Ответ ещё не отправлен. Ты пишешь «{sentence}». Запрос от: {who}. "
+        "Разберись в ошибке и проверь, что уже произошло. Не дублируй отправку или публикацию. "
+        "Устрани причину или попробуй другой разрешённый способ. Проверь результат. Не обходи ограничения "
+        "и не подключай другой сервис без разрешения. Если без человека дальше нельзя, укажи препятствие, "
+        "что проверил и один нужный шаг. Обязательный отказ отправь без изменений.",
+        "Kontrola odpowiedzi, raz na prośbę. Odpowiedź nie została jeszcze wysłana. Piszesz «{sentence}». "
+        "Prośba od: {who}. Sprawdź błąd i ustal, co już się udało. Nie powtarzaj wysyłki ani publikacji. "
+        "Usuń przyczynę albo użyj innej dozwolonej metody. Sprawdź wynik. Nie omijaj ograniczeń i nie zmieniaj "
+        "usługi bez pozwolenia. Jeśli potrzebna jest pomoc człowieka, podaj przeszkodę, co sprawdziłeś i jeden "
+        "potrzebny krok. Wymaganą odmowę wyślij bez zmian.",
+        "Answer check, once per request. The reply has not been sent yet. It says «{sentence}». Request from: {who}. "
+        "Inspect the error and check what already happened. Do not duplicate a send or publication. "
+        "Fix the cause or try another authorized method. Verify the result. Respect access limits and do not "
+        "switch services without permission. If only a person can proceed, state the blocker, what you checked "
+        "and the one step needed. Send a mandatory refusal unchanged."),
     "answer.pushback": (
         "Проверка ответа, один раз на запрос: ответ ещё не отправлен. Ты возвращаешь работу человеку: «{sentence}» — и "
         "ничего не проверил и не дал точного шага. Запрос от: {who}. Отказ, которого требует правило, оставь как есть. А "

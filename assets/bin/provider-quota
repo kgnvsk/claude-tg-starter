@@ -62,7 +62,9 @@ def claude_available(body):
     # window. Only the reported windows and limits can justify a model probe.
     # The live endpoint also returns dashboard metadata, not quota windows.
     # Explicit limits are quota evidence too; malformed/new windows stay unknown.
-    metadata = {'extra_usage', 'limits', 'spend', 'member_dashboard_available', 'seven_day_breakdown', 'weekly_scoped_shares'}
+    # meter holds the dashboard's warning thresholds; unknown, it made every read unknown (Ікспі, 19.12.2026).
+    metadata = {'extra_usage', 'limits', 'spend', 'member_dashboard_available', 'seven_day_breakdown', 'weekly_scoped_shares',
+                'meter'}
     windows = [value for key, value in body.items() if key not in metadata and value is not None]
     if not windows or any(type(window) is not dict or not percent(window.get('utilization')) for window in windows):
         return None

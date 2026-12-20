@@ -1,27 +1,43 @@
 #!/usr/bin/env python3
-"""Activate a paid kit for its verified Telegram bot. Credentials are never output."""
+"""Activate a Claude installation with a product-specific, private credential."""
 from __future__ import annotations
 
 import argparse
-import base64
 import copy
-import hashlib
+import fcntl
 import io
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
 import stat
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 ENDPOINT = "https://kgnvsk.dev/api/novsky/redeem"
-BACKUPS = Path("/root/backups")
-SSH_HOST_KEYS = tuple(Path("/etc/ssh") / ("ssh_host_" + kind + "_key.pub") for kind in ("ed25519", "ecdsa", "rsa"))
+PROTOCOL = "installation-v1"
+ETC = Path("/etc")
+ROOT_UID = 0
+ORDER = r"[A-Z0-9]{2,5}-[A-Za-z0-9_-]{8,58}"
+PRODUCT = r"[a-z0-9][a-z0-9-]{0,50}"
+ACCOUNT = r"[a-z][a-z0-9_-]{0,31}"
+MISSING = ("Missing installation license. For a first installation or an older agent, "
+           "provide the purchase key privately once and retry before stopping the service.")
+
+
+class MissingLicense(ValueError):
+    """The owner must supply the purchase key once."""
+
+
+class _Forbidden(ValueError):
+    """The service explicitly rejected the current credential with HTTP 403."""
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -29,232 +45,271 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def validate_key(key):
-    if not isinstance(key, str) or not re.fullmatch(r"[^\s\x00-\x1f\x7f]{1,1024}", key.strip()):
-        raise ValueError("A purchased license key is required for this paid kit; provide the key privately and retry.")
-    return key.strip()
-
-
-def machine_fingerprint():
-    """Match the SHA256 SSH host-key fingerprint used by legacy Novsky orders."""
-    for path in SSH_HOST_KEYS:
-        try:
-            key = base64.b64decode(path.read_text().split()[1], validate=True)
-            return "SHA256:" + base64.b64encode(hashlib.sha256(key).digest()).decode().rstrip("=")
-        except (OSError, ValueError, IndexError):
-            continue
-    return None
-
-
-REFUSALS = {
-    400: "Check the Telegram token and activation inputs privately, then retry.",
-    402: "Payment for this license has not been confirmed.",
-    409: "The license has an existing binding. Use its Telegram bot; a legacy server-bound key must first activate on its original server.",
-    428: "Update the installer to a version that submits the Telegram token and product for activation.",
-    404: "The license key was not found. Check the private key and retry.",
-    403: "The license is not authorized for this product or its order is not paid.",
-    422: "Telegram could not verify this bot token. Check it privately and retry.",
-    429: "The activation service is busy. Retry shortly.",
-    503: "The activation service is unavailable. Check connectivity and retry with the same key and bot.",
-}
-
-
 def _post(payload):
     request = urllib.request.Request(ENDPOINT, data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
-    with urllib.request.build_opener(NoRedirect()).open(request, timeout=25) as response:
-        raw = response.read(16385)
-    if len(raw) > 16384:
-        raise ValueError("oversized response")
-    return json.loads(raw)
-
-
-def owner_key_covers(key, product):
-    """The developer's reusable Premium key (store scope "owner") opens every product for any bot and binds none, so it
-    is checked alone: the bot token and the server fingerprint stay on the server, and the store writes nothing (owner,
-    07.12.2026). False for a purchased key, which still activates with its bot."""
     try:
-        # The key alone asks the store only to check it (kgnvsk.dev api/novsky/redeem.js).
-        result = _post({"key": key})
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=25) as response:
+            raw = response.read(16385)
+        if len(raw) > 16384:
+            raise ValueError
+        return json.loads(raw)
     except urllib.error.HTTPError as error:
-        if error.code == 402:
-            return False  # an unconfirmed payment is settled by the activation itself
-        if error.code >= 500:
-            raise ValueError("License activation could not be verified. The activation service is unavailable; retry shortly with the same key.") from None
-        # This request carries no token or product, so a 400 can only say what the key is.
-        message = "This key is not for an agent kit." if error.code == 400 else REFUSALS.get(error.code, "Check the purchased product and key, then retry.")
-        raise ValueError("License activation refused. " + message) from None
-    except (OSError, ValueError, urllib.error.URLError):
-        raise ValueError("License activation could not be verified. Check connectivity and retry with the same key.") from None
-    if not isinstance(result, dict) or result.get("ok") is not True:
-        raise ValueError("License activation returned an invalid key confirmation; installation was stopped.")
-    if result.get("scope") != "owner":
-        return False
-    if not isinstance(result.get("products"), list) or product not in result["products"]:
-        raise ValueError("License activation refused. " + REFUSALS[403])
-    return True
+        reason = {
+            402: "Payment has not been confirmed.",
+            403: "Check the purchase or contact support about a revoked installation.",
+            404: "Check the private purchase key or contact support.",
+            409: "This installation conflicts with the purchase. Contact support.",
+            429: "The service is busy. Retry shortly.",
+        }.get(error.code, "Check the purchase and retry later.")
+        refusal = _Forbidden if error.code == 403 else ValueError
+        raise refusal("License activation refused. " + reason) from None
+    except Exception:
+        # Never surface response bodies or transport diagnostics with private inputs.
+        raise ValueError("License activation could not be verified. Check connectivity and retry.") from None
 
 
-def activate(*, key, bot_token, product, machine=None):
-    if product == "starter":
-        return {"ok": True, "slug": "starter", "bound": False}
-    # The purchase key is used once, at the bot's first installation, and kept nowhere (owner, 04.10.2026). Later
-    # installs and updates of the same bot go without it: the store confirms the bot with Telegram and finds its purchase.
-    key = validate_key(key) if isinstance(key, str) and key.strip() else None
-    if not isinstance(bot_token, str) or not re.fullmatch(r"[1-9][0-9]{4,15}:[A-Za-z0-9_-]{20,100}", bot_token):
-        raise ValueError("License activation needs a valid Telegram bot token supplied privately.")
-    if not isinstance(product, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,50}", product):
-        raise ValueError("License activation needs a valid product.")
-    payload = {**({"key": key} if key else {}), "botToken": bot_token, "product": product, "download": False}
-    machine = machine if machine is not None else machine_fingerprint()
-    if machine:
-        if not isinstance(machine, str) or not re.fullmatch(r"SHA256:[A-Za-z0-9+/=_-]{1,100}", machine):
-            raise ValueError("License activation needs a valid SSH fingerprint.")
-        payload["machine"] = machine
-    try:
-        result = _post(payload)
-    except urllib.error.HTTPError as error:
-        if error.code == 404 and not key:
-            raise ValueError("License activation refused. This bot is not activated yet: its first installation needs the purchase key, provided privately.") from None
-        raise ValueError("License activation refused. " + REFUSALS.get(error.code, "Check the purchased product and key, then retry.")) from None
-    except (OSError, ValueError, urllib.error.URLError):
-        raise ValueError("License activation could not be verified. Check connectivity and retry with the same key and bot.") from None
-    if (not isinstance(result, dict) or result.get("ok") is not True
-            or result.get("botId") != bot_token.split(":", 1)[0]
-            or result.get("slug") != product or type(result.get("bound")) is not bool):
-        raise ValueError("License activation returned an invalid bot or product confirmation; installation was stopped.")
-    return {name: result[name] for name in ("ok", "botId", "slug", "bound")}
+def _license_directory(create):
+    if os.geteuid() != ROOT_UID:
+        raise ValueError("Installation license checks must run as root.")
+    directory = ETC / "novsky/licenses"
+    for path in (ETC, directory.parent, directory):
+        if create and path != ETC:
+            path.mkdir(mode=0o700 if path == directory else 0o755, exist_ok=True)
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            raise MissingLicense(MISSING) from None
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != ROOT_UID or info.st_mode & 0o022
+                or (path == directory and stat.S_IMODE(info.st_mode) != 0o700)):
+            raise ValueError("Unsafe installation license directory.")
+    return directory
 
 
-def private_path(path):
-    path = Path(path)
-    if any(parent.is_symlink() for parent in (path, *path.parents)):
-        raise ValueError("Unsafe license key path.")
-    return path
-
-
-def read_key(path):
-    path = private_path(path)
+def _read_license(path):
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
-        return ""
+        return None
     except OSError:
-        raise ValueError("Cannot read the private license key; provide it privately again.") from None
-    with os.fdopen(descriptor) as stream:
-        metadata = os.fstat(stream.fileno())
-        if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.geteuid()
-                or stat.S_IMODE(metadata.st_mode) != 0o600 or metadata.st_size > 1025):
-            raise ValueError("The saved license key must be a private, installer-owned file with mode 0600.")
-        try:
-            return validate_key(stream.read())
-        except UnicodeError:
-            raise ValueError("The saved license key is invalid; provide it privately again.") from None
+        raise ValueError("Cannot safely open installation license.") from None
+    with os.fdopen(descriptor, "rb") as stream:
+        info = os.fstat(descriptor)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != ROOT_UID or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 160):
+            raise ValueError("Unsafe installation license. Expected a private root file with mode 0600.")
+        raw = stream.read(161)
+    if not re.fullmatch((r"NVI1\." + ORDER + r"\.[0-9a-f]{64}\n?").encode(), raw):
+        raise ValueError("Invalid installation license file.")
+    return raw.decode("ascii").rstrip("\n")
 
 
-def _without_key(payload):
-    return b"".join(line for line in payload.splitlines(keepends=True) if not line.startswith(b"NOVSKY_LICENSE_KEY="))
+def _stage(path, credential, directory_fd):
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".license-")
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            os.fchmod(descriptor, 0o600)
+            stream.write((credential + "\n").encode("ascii"))
+            stream.flush()
+            os.fsync(descriptor)
+        os.replace(temporary, path)
+        os.fsync(directory_fd)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
-def _scrub_archive(archive, key_member, env_member):
-    """Rewrite one archive without the key, every other member kept as it was. False when it holds none."""
+def _confirm(payload):
+    result = _post(payload)
+    if (not isinstance(result, dict) or result.get("ok") is not True or result.get("protocol") != PROTOCOL
+            or result.get("slug") != payload["product"]
+            or type(result.get("bound")) is not bool):
+        raise ValueError("License activation returned an invalid installation confirmation.")
+    safe = {name: result[name] for name in ("ok", "protocol", "slug", "bound")}
+    if payload["download"]:
+        url = result.get("url")
+        expected = payload.get("kit", payload["product"]) + "-kit.zip"
+        if (result.get("archiveName") != expected or not isinstance(result.get("title"), str)
+                or not result["title"].strip() or not isinstance(result.get("sha256"), str)
+                or not re.fullmatch(r"[a-f0-9]{64}", result["sha256"])
+                or type(result.get("expiresAt")) is not int or result["expiresAt"] <= time.time()
+                or not isinstance(url, str) or not url.startswith("https://kgnvsk.dev/api/novsky/download?")
+                or not urlsplit(url).query or urlsplit(url).fragment):
+            raise ValueError("License activation returned an invalid download grant.")
+        safe.update({name: result[name] for name in ("url", "sha256", "archiveName", "title", "expiresAt")})
+        if any(secret and secret in json.dumps(safe) for secret in (payload["installLicense"], payload.get("key"))):
+            raise ValueError("License activation returned an unsafe download grant.")
+    return safe
+
+
+def activate_installation(*, key, product, user, download=False, kit=None):
+    """One stable random credential per product and agent account."""
+    if product == "starter" and download is False:
+        return {"ok": True, "slug": "starter", "bound": False}
+    if (not isinstance(user, str) or not re.fullmatch(ACCOUNT, user)
+            or not isinstance(product, str) or not re.fullmatch(PRODUCT, product)
+            or type(download) is not bool
+            or (kit is not None and (not isinstance(kit, str) or not re.fullmatch(PRODUCT, kit)))):
+        raise ValueError("Invalid installation license inputs.")
+    if key is not None and (not isinstance(key, str) or (key and not re.fullmatch(ORDER + r"_[0-9a-f]{32}", key))):
+        raise ValueError("Invalid purchase key. Check it privately and retry.")
+    order = key.rsplit("_", 1)[0] if key else None
+    directory = _license_directory(create=bool(key))
+    path = directory / (product + "." + user + ".license")
+    payload = {"protocol": PROTOCOL, "engine": "claude", "product": product, "download": download}
+    if kit is not None:
+        payload["kit"] = kit
+    # Serialize read, request and promotion. Never replace a working credential on a failed order change.
+    directory_fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        fcntl.flock(directory_fd, fcntl.LOCK_EX)
+        active = _read_license(path)
+        if active and (not order or active.split(".")[1] == order):
+            try:
+                return _confirm({**payload, "installLicense": active})
+            except _Forbidden:
+                # A released binding can be reauthorized explicitly with its own purchase key.
+                # Never look up a fallback key after a refusal or rotate the installation credential.
+                if not key:
+                    raise
+                return _confirm({**payload, "installLicense": active, "key": key})
+        if not order:
+            raise MissingLicense(MISSING)
+        # A lost response must retry with exactly the credential the store may already have accepted.
+        pending = path.with_name(path.name + "." + order + ".pending")
+        credential = _read_license(pending)
+        if credential is None:
+            credential = "NVI1." + order + "." + secrets.token_hex(32)
+            _stage(pending, credential, directory_fd)
+        elif credential.split(".")[1] != order:
+            raise ValueError("Pending installation license does not match the purchase.")
+        result = _confirm({**payload, "key": key, "installLicense": credential})
+        os.replace(pending, path)
+        os.fsync(directory_fd)
+        return result
+    finally:
+        os.close(directory_fd)
+
+
+def private_path(path):
+    path = Path(path).absolute()
+    if ".." in path.parts or any(parent.is_symlink() for parent in (path, *path.parents)):
+        raise ValueError("Unsafe installation input path.")
+    return path
+
+
+def _open_env(path):
+    # The Telegram channel lives below a user-writable home. Pin each directory while opening its child.
+    path = private_path(path)
+    parent = os.open(path.anchor, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        for part in path.parts[1:-1]:
+            child = os.open(part, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        return os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    finally:
+        os.close(parent)
+
+
+def saved_values(path, *, trusted=False):
+    """Desktop-only reader for local identity checks. Activation never calls this function."""
+    names = {"TELEGRAM_BOT_TOKEN"}
+    if trusted:
+        names.add("NOVSKY_LICENSE_KEY")
+    return _read_values(path, names, trusted=trusted)
+
+
+def _read_values(path, names, *, trusted):
+    if path is None:
+        return {}
+    result = {}
+    try:
+        descriptor = _open_env(path)
+        with os.fdopen(descriptor, encoding="utf-8") as stream:
+            info = os.fstat(descriptor)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 1024 * 1024
+                    or (trusted and (info.st_uid != ROOT_UID or stat.S_IMODE(info.st_mode) != 0o600))):
+                raise ValueError
+            for line in stream:
+                name, separator, raw = line.partition("=")
+                if not separator or name not in names:
+                    continue
+                if name in result or raw.startswith("$'"):
+                    raise ValueError
+                values = shlex.split(raw, comments=True)
+                if len(values) > 1:
+                    raise ValueError
+                result[name] = values[0] if values else ""
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        raise ValueError("License activation could not read private installation inputs.") from None
+    return result
+
+
+def activate_saved_installation(*, key, product, user, download=False, kit=None, saved_env=None):
+    """Use a pre-migration key only if the caller and this installation have no credential."""
+    options = dict(product=product, user=user, download=download, kit=kit)
+    try:
+        return activate_installation(key=key, **options)
+    except MissingLicense:
+        legacy = _read_values(saved_env, {"NOVSKY_LICENSE_KEY"}, trusted=True).get("NOVSKY_LICENSE_KEY")
+        if not legacy:
+            raise
+    return activate_installation(key=legacy, **options)
+
+
+def _scrub_archive(archive, env_member):
     with tarfile.open(archive, "r:gz") as source:
         members = source.getmembers()
-        def holds_key(member):
-            if member.name == key_member:
-                return True
-            return member.name == env_member and member.isreg() and b"\nNOVSKY_LICENSE_KEY=" in b"\n" + source.extractfile(member).read()
-        if not any(holds_key(member) for member in members):
+        if not any(member.name == env_member and member.isreg()
+                   and b"\nNOVSKY_LICENSE_KEY=" in b"\n" + source.extractfile(member).read()
+                   for member in members):
             return False
-        before = os.stat(archive, follow_symlinks=False)
+        before = archive.lstat()
         descriptor, temporary = tempfile.mkstemp(prefix=archive.name + ".", dir=archive.parent)
         try:
-            raw = os.fdopen(descriptor, "wb")
-            try:
+            with os.fdopen(descriptor, "wb") as raw:
                 with tarfile.open(fileobj=raw, mode="w:gz") as target:
                     for member in members:
-                        if member.name == key_member:
-                            continue
-                        if member.isreg() and member.name in (env_member, "novsky-rollback.json"):
-                            payload = source.extractfile(member).read()
-                            if member.name == env_member:
-                                payload = _without_key(payload)
-                            else:
-                                # A rollback image records the key as absent: a restore removes it, never brings it back.
-                                manifest = json.loads(payload)
-                                if key_member in manifest.get("paths", {}):
-                                    manifest["paths"][key_member] = None
-                                payload = json.dumps(manifest, sort_keys=True).encode()
+                        if member.isreg() and member.name == env_member:
+                            content = b"".join(line for line in source.extractfile(member)
+                                               if not line.startswith(b"NOVSKY_LICENSE_KEY="))
                             member = copy.copy(member)
-                            member.size = len(payload)
-                            target.addfile(member, io.BytesIO(payload))
+                            member.size = len(content)
+                            target.addfile(member, io.BytesIO(content))
                         else:
                             target.addfile(member, source.extractfile(member) if member.isreg() else None)
                 raw.flush()
                 os.fsync(raw.fileno())
-            finally:
-                raw.close()
             os.chown(temporary, before.st_uid, before.st_gid)
             os.chmod(temporary, stat.S_IMODE(before.st_mode))
             os.replace(temporary, archive)
         finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+            Path(temporary).unlink(missing_ok=True)
     return True
 
 
-def scrub_backups(user, backups=BACKUPS):
-    """The key is kept nowhere (owner, 04.10.2026): drop it from the archives older kits and installers made for this
-    agent — its Codex backup and rollback images and an instance's record from its first own kit folder. Only those
-    names are read; an archive is rewritten only when it holds a key. A marker skips later passes: once the live
-    copies are gone, no new archive can hold one. Returns the number of archives rewritten."""
-    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", user):
-        raise ValueError("Invalid agent account")
-    backups = Path(backups)
-    if not backups.is_dir() or backups.is_symlink():
+def scrub_backups(user, backups=Path("/root/backups")):
+    """Remove obsolete purchase keys from this Claude agent's own-kit backups only."""
+    if not re.fullmatch(ACCOUNT, user):
+        raise ValueError("Invalid agent account.")
+    backups = private_path(backups)
+    marker = backups / (".novsky-claude-license-scrubbed-" + user)
+    if not backups.is_dir() or marker.exists() or marker.is_symlink():
         return 0
-    marker = backups / (".novsky-license-scrubbed-" + user)
-    if marker.exists() or marker.is_symlink():
-        return 0
-    names = re.compile("novsky-codex-" + re.escape(user) + r"-[0-9TZ]+(?:\.rollback)?\.tar\.gz"
-                       + "|novsky-before-own-kit-" + re.escape(user) + r"-[0-9TZ]+\.tar\.gz")
-    key_member = "etc/novsky/codex/" + user + ".license-key"
-    env_member = "etc/claude-tg-starter/agent-" + user + ".env"
-    rewritten = 0
-    for archive in sorted(backups.iterdir()):
-        if names.fullmatch(archive.name) and not archive.is_symlink() and archive.is_file():
-            rewritten += _scrub_archive(archive, key_member, env_member)
+    names = re.compile("novsky-before-own-kit-" + re.escape(user) + r"-[0-9TZ]+\.tar\.gz")
+    env_member = "etc/claude-tg-starter/" + ("agent.env" if user == "claude" else "agent-" + user + ".env")
+    rewritten = sum(_scrub_archive(archive, env_member) for archive in sorted(backups.iterdir())
+                    if names.fullmatch(archive.name) and not archive.is_symlink() and archive.is_file())
     os.close(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
     return rewritten
-
-
-def saved_values(path):
-    """Read only credential fields as shell-quoted data, never execute a file."""
-    if path is None or not path.exists():
-        return {}
-    private_path(path)
-    result = {}
-    try:
-        for line in path.read_text().splitlines():
-            name, separator, raw = line.partition("=")
-            if not separator or name not in ("TELEGRAM_BOT_TOKEN", "NOVSKY_LICENSE_KEY"):
-                continue
-            if name in result or raw.startswith("$'"):
-                raise ValueError("invalid credential input")
-            values = shlex.split(raw, comments=True)
-            if len(values) > 1:
-                raise ValueError("invalid credential input")
-            result[name] = values[0] if values else ""
-    except (OSError, UnicodeError, ValueError):
-        raise ValueError("License activation could not read private installation credentials.") from None
-    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--product")
     parser.add_argument("--saved-env", type=Path)
-    parser.add_argument("--bot-env", type=Path)
     parser.add_argument("--scrub-backups", metavar="USER")
     args = parser.parse_args()
     if args.scrub_backups:
@@ -268,16 +323,9 @@ def main():
             raise ValueError("License activation could not read the kit product.") from None
     if product == "starter":
         return
-    saved = saved_values(args.saved_env)
-    key = os.environ.get("NOVSKY_LICENSE_KEY") or saved.get("NOVSKY_LICENSE_KEY", "")
-    # Only the bash installers come here; the Codex installers call activate() themselves.
-    if key.strip() and owner_key_covers(validate_key(key), product):
-        print(json.dumps({"ok": True, "slug": product, "bound": False, "scope": "owner"}))
-        return
-    current = saved_values(args.bot_env)
-    result = activate(key=key,
-                      bot_token=os.environ.get("TELEGRAM_BOT_TOKEN") or current.get("TELEGRAM_BOT_TOKEN") or saved.get("TELEGRAM_BOT_TOKEN", ""),
-                      product=product)
+    result = activate_saved_installation(key=os.environ.get("NOVSKY_LICENSE_KEY"),
+                                         product=product, user=os.environ.get("AGENT_USER", "claude"),
+                                         saved_env=args.saved_env)
     print(json.dumps(result))
 
 
@@ -288,5 +336,5 @@ if __name__ == "__main__":
         print(str(error), file=sys.stderr)
         sys.exit(1)
     except Exception:
-        print("License activation failed; retry with the same private key and bot.", file=sys.stderr)
+        print("License activation failed. Check the private installation files and retry.", file=sys.stderr)
         sys.exit(1)

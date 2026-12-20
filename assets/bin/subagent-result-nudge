@@ -53,6 +53,21 @@ def inspect(path: pathlib.Path) -> tuple[int, bool]:
     return tools, marked
 
 
+def expects_marker(transcript: pathlib.Path) -> bool:
+    """Only apply the worker convention if the selected helper uses it.
+    Keep the historical check when the helper cannot be identified."""
+    try:
+        meta = json.loads(transcript.with_suffix(".meta.json").read_text(encoding="utf-8"))
+        role = meta.get("agentType") if isinstance(meta, dict) else None
+        if isinstance(role, str) and role != "worker" and re.fullmatch(r"[a-zA-Z0-9_-]+", role):
+            profile = pathlib.Path.home() / ".claude/agents" / f"{role}.md"
+            if profile.is_file() and not profile.is_symlink():
+                return bool(MARKER.search(profile.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+    return True
+
+
 def main() -> int:
     raw = sys.stdin.read()
     match = TASK.search(raw)
@@ -67,12 +82,11 @@ def main() -> int:
         return 0
 
     if tools == 0:
-        note = ("Субагент не викликав жодного інструмента — його «зроблено» "
-                "нічим не підтверджене. Перевір результат сам, перш ніж "
-                "переказувати власнику або писати у памʼять.")
-    elif not marked:
-        note = ("У відповіді субагента немає маркера базових правил — вони могли "
-                "не дійти. Звір ключове число або факт самостійно.")
+        note = ("Субагент не викликав жодного інструмента. Готовий текст можна оцінити одразу. "
+                "Для зовнішньої дії чи прочитаного джерела потрібне підтвердження.")
+    elif not marked and expects_marker(path):
+        note = ("У відповіді субагента немає маркера його правил. Звір істотний результат "
+                "з дорученням. Використай наявні докази, повторювати виконане не потрібно.")
     else:
         return 0
     print(json.dumps({"hookSpecificOutput": {

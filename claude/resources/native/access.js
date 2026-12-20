@@ -955,6 +955,9 @@ var BUSINESS_CAPABILITIES = {
 function exactFields(input, fields2) {
   return Object.keys(input).length === fields2.length && Object.keys(input).every((key) => fields2.includes(key));
 }
+function youtubeClientName(value) {
+  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value);
+}
 function cloudPath(value) {
   return typeof value === "string" && value.length > 0 && value.length <= 1024 && !/[\x00-\x1f\x7f\\]/.test(value) && value.split("/").every((part) => part.length > 0 && part !== "." && part !== ".." && part === part.trim());
 }
@@ -1053,14 +1056,24 @@ function scopedResource(input, current) {
         capabilityIds: input.access === "read_write" ? [...FACEBOOK_RIGHTS] : ["facebook.page.read"],
         config: { [labelKey]: label }
       };
-    } else if (input.connector === "youtube" && input.kind === "channel" && exactFields(input, ["action", "id", "label", "connector", "kind", "account", "channelId", "access"]) && typeof input.account === "string" && ACCOUNT.test(input.account) && typeof input.channelId === "string" && /^UC[A-Za-z0-9_-]{22}$/.test(input.channelId) && ["read", "read_write"].includes(input.access)) {
+    } else if (input.connector === "youtube" && input.kind === "channel" && exactFields(input, [
+      "action",
+      "id",
+      "label",
+      "connector",
+      "kind",
+      "account",
+      "channelId",
+      "access",
+      ...input.client === undefined ? [] : ["client"]
+    ]) && (input.client === undefined || youtubeClientName(input.client)) && typeof input.account === "string" && ACCOUNT.test(input.account) && typeof input.channelId === "string" && /^UC[A-Za-z0-9_-]{22}$/.test(input.channelId) && ["read", "read_write"].includes(input.access)) {
       labelKey = `channel.${input.channelId}`;
       resource2 = {
         id: input.id,
         label,
         connector: "youtube",
         capabilityIds: input.access === "read_write" ? [...YOUTUBE_RIGHTS] : ["youtube.read"],
-        config: { account: input.account, [labelKey]: label }
+        config: { account: input.account, [labelKey]: label, ...input.client ? { client: input.client } : {} }
       };
     } else if (input.connector === "yahoo" && input.kind === "mailbox" && input.access === "read" && exactFields(input, ["action", "id", "label", "connector", "kind", "account", "access"]) && typeof input.account === "string" && input.account.length <= 254 && ACCOUNT.test(input.account)) {
       resource2 = { id: input.id, label, connector: "yahoo", capabilityIds: ["yahoo.mail.read"], config: { account: input.account } };
@@ -5078,7 +5091,7 @@ var ARGUMENT_HINTS = {
   "google.gmail.send:send": `\u041F\u043E\u0442\u0440\u0456\u0431\u043D\u0456 to, subject \u0456 body; \u043D\u0435\u043E\u0431\u043E\u0432'\u044F\u0437\u043A\u043E\u0432\u043E cc, bcc \u0456 attachments \u2014 \u043C\u0430\u0441\u0438\u0432 \u0432\u0456\u0434 1 \u0434\u043E ${MAX_MAIL_ATTACHMENTS} \u0448\u043B\u044F\u0445\u0456\u0432 \u0434\u043E \u0444\u0430\u0439\u043B\u0456\u0432 \u0432\u0456\u0434 \u043A\u043E\u0440\u0435\u043D\u044F \u0440\u043E\u0431\u043E\u0447\u043E\u0457 \u043F\u0430\u043F\u043A\u0438 \u0446\u0456\u0454\u0457 \u0440\u043E\u0437\u043C\u043E\u0432\u0438.`,
   "google.calendar.read:list": "\u0423\u0441\u0456 \u0430\u0440\u0433\u0443\u043C\u0435\u043D\u0442\u0438 \u043D\u0435\u043E\u0431\u043E\u0432'\u044F\u0437\u043A\u043E\u0432\u0456: from \u0456 to \u2014 \u043C\u0435\u0436\u0456 \u0447\u0430\u0441\u0443 (ISO 8601 \u0437\u0456 \u0437\u043C\u0456\u0449\u0435\u043D\u043D\u044F\u043C, \u043D\u0430\u043F\u0440\u0438\u043A\u043B\u0430\u0434 2026-11-17T00:00:00+02:00), max \u2014 \u0446\u0456\u043B\u0435 \u0432\u0456\u0434 1 \u0434\u043E 100 (\u0442\u0438\u043F\u043E\u0432\u043E 20).",
   "google.calendar.write:create": "\u041F\u043E\u0442\u0440\u0456\u0431\u043D\u0456 summary (\u043D\u0430\u0437\u0432\u0430 \u043F\u043E\u0434\u0456\u0457), from \u0456 to (\u043F\u043E\u0447\u0430\u0442\u043E\u043A \u0456 \u043A\u0456\u043D\u0435\u0446\u044C, ISO 8601 \u0437\u0456 \u0437\u043C\u0456\u0449\u0435\u043D\u043D\u044F\u043C, \u043D\u0430\u043F\u0440\u0438\u043A\u043B\u0430\u0434 2026-11-17T13:00:00+02:00); \u043D\u0435\u043E\u0431\u043E\u0432'\u044F\u0437\u043A\u043E\u0432\u043E attendee (email \u0443\u0447\u0430\u0441\u043D\u0438\u043A\u0430), description \u0456 withMeet: true (\u0434\u043E\u0434\u0430\u0442\u0438 \u043F\u043E\u0441\u0438\u043B\u0430\u043D\u043D\u044F Google Meet). \u0406\u043D\u0448\u0438\u0445 \u043D\u0430\u0437\u0432 \u043D\u0435\u043C\u0430\u0454: \u0437\u0430\u043C\u0456\u0441\u0442\u044C title \u2014 summary, start \u2014 from, end \u2014 to, meet \u2014 withMeet.",
-  "google.calendar.write:update": "\u041F\u043E\u0442\u0440\u0456\u0431\u0435\u043D eventId (\u0437 \u0432\u0456\u0434\u043F\u043E\u0432\u0456\u0434\u0456 create \u0430\u0431\u043E list) \u0456 \u0445\u043E\u0447\u0430 \u0431 \u043E\u0434\u043D\u0435 \u0437 summary, from, to, attendee, description \u0430\u0431\u043E withMeet: true.",
+  "google.calendar.write:update": "\u041F\u043E\u0442\u0440\u0456\u0431\u0435\u043D eventId (\u0437 \u0432\u0456\u0434\u043F\u043E\u0432\u0456\u0434\u0456 create \u0430\u0431\u043E list) \u0456 \u0445\u043E\u0447\u0430 \u0431 \u043E\u0434\u043D\u0435 \u0437 summary, from, to, attendee (\u0434\u043E\u0434\u0430\u0442\u0438 \u043E\u0434\u043D\u043E\u0433\u043E \u0443\u0447\u0430\u0441\u043D\u0438\u043A\u0430 \u0437\u0430 email), description \u0430\u0431\u043E withMeet: true.",
   "google.drive.read:search": `\u041F\u043E\u0442\u0440\u0456\u0431\u0435\u043D query (\u0442\u0435\u043A\u0441\u0442 \u043F\u043E\u0448\u0443\u043A\u0443; "*" \u2014 \u0443\u0441\u0456 \u0434\u043E\u0437\u0432\u043E\u043B\u0435\u043D\u0456 \u0444\u0430\u0439\u043B\u0438); \u043D\u0435\u043E\u0431\u043E\u0432'\u044F\u0437\u043A\u043E\u0432\u043E max \u2014 \u0446\u0456\u043B\u0435 \u0432\u0456\u0434 1 \u0434\u043E 100 (\u0442\u0438\u043F\u043E\u0432\u043E 20).`,
   "google.contacts.read:search": "\u041F\u043E\u0442\u0440\u0456\u0431\u0435\u043D query (\u0456\u043C'\u044F, email \u0447\u0438 \u0442\u0435\u043B\u0435\u0444\u043E\u043D); \u043D\u0435\u043E\u0431\u043E\u0432'\u044F\u0437\u043A\u043E\u0432\u043E max \u2014 \u0446\u0456\u043B\u0435 \u0432\u0456\u0434 1 \u0434\u043E 50 (\u0442\u0438\u043F\u043E\u0432\u043E 10).",
   "google.contacts.write:create": "\u0425\u043E\u0447\u0430 \u0431 \u043E\u0434\u043D\u0435 \u0437 given (\u0456\u043C'\u044F), family (\u043F\u0440\u0456\u0437\u0432\u0438\u0449\u0435), email \u0430\u0431\u043E phone; resourceName \u043F\u0456\u0434 \u0447\u0430\u0441 \u0441\u0442\u0432\u043E\u0440\u0435\u043D\u043D\u044F \u043D\u0435 \u043F\u0435\u0440\u0435\u0434\u0430\u0432\u0430\u0439.",
@@ -5912,6 +5925,8 @@ class GoogleAdapter {
       const calendarId = text2(request.resource.config.calendarId ?? "primary", 254);
       if (calendarId == null)
         return null;
+      if (args.attendee != null && !/^[^\s,;@]+@[^\s,;@]+$/.test(text2(args.attendee, 254) ?? ""))
+        return null;
       if (request.operation === "create") {
         const allowed = ["summary", "from", "to", "attendee", "description", "withMeet"];
         if (Object.keys(args).some((key) => !allowed.includes(key)))
@@ -5922,7 +5937,7 @@ class GoogleAdapter {
         if (summary == null || from == null || to == null)
           return null;
         const result = ["create", calendarId, "--summary", summary, "--from", from, "--to", to];
-        if (!optionalFlag(result, "--attendee", args.attendee, 2000) || !optionalFlag(result, "--description", args.description, 4000))
+        if (!optionalFlag(result, "--attendees", args.attendee, 254) || !optionalFlag(result, "--description", args.description, 4000))
           return null;
         if (args.withMeet === true)
           result.push("--with-meet");
@@ -5938,7 +5953,7 @@ class GoogleAdapter {
         if (eventId == null)
           return null;
         const result = ["update", calendarId, eventId];
-        if (!optionalFlag(result, "--summary", args.summary, 998) || !optionalFlag(result, "--from", args.from, 64) || !optionalFlag(result, "--to", args.to, 64) || !optionalFlag(result, "--attendee", args.attendee, 2000) || !optionalFlag(result, "--description", args.description, 4000))
+        if (!optionalFlag(result, "--summary", args.summary, 998) || !optionalFlag(result, "--from", args.from, 64) || !optionalFlag(result, "--to", args.to, 64) || !optionalFlag(result, "--add-attendee", args.attendee, 254) || !optionalFlag(result, "--description", args.description, 4000))
           return null;
         if (args.withMeet === true)
           result.push("--with-meet");

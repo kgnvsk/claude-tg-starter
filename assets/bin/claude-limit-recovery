@@ -1835,6 +1835,22 @@ def _duplicate_comparable(record: dict) -> dict:
     attachment = comparable.get("attachment")
     if isinstance(attachment, dict):
         comparable["attachment"] = {key: attachment[key] for key in ATTACHMENT_READ_KEYS if key in attachment}
+    # Replayed worker tool results may acquire an explicit "unclassified" marker.
+    # A real channel origin and any user-authored text still participate in the comparison.
+    if record.get("isSidechain") is True:
+        if (record.get("type") == "user" and isinstance(message, dict)
+                and message.get("role") == "user" and comparable.get("origin") == {"kind": "unclassified"}):
+            content = message.get("content")
+            if isinstance(content, list) and content and all(
+                isinstance(block, dict) and block.get("type") == "tool_result" for block in content
+            ):
+                comparable.pop("origin")
+        # A queued worker command loses its display copies when replayed. Keep its actual prompt and origin.
+        if (record.get("type") == "attachment" and isinstance(attachment, dict)
+                and attachment.get("type") == "queued_command"):
+            for key in ("rendered", "renderedInHumanTurn"):
+                if isinstance(comparable.get(key), list):
+                    comparable.pop(key)
     return comparable
 
 
@@ -2763,10 +2779,12 @@ def _release_available_quota(agent_root: Path, state: dict, checked_since: int) 
                       AND r.resume_after>? AND t.close_kind='stop_failure' ORDER BY r.delivery_id""",
                     (checked_since,)).fetchall()
                 pause = db.execute("SELECT value,updated_at FROM delivery_runtime WHERE key='provider_pause_until'").fetchone()
-                return rows, pause
+                # A refusal the receiver has not settled yet (its hourly try of a far limit) is newer than the read.
+                refused = db.execute("SELECT count(*),max(turn_id) FROM delivery_turns WHERE close_kind='stop_failure'").fetchone()
+                return rows, pause, refused
             before = snapshot()
             if reset is None:
-                paused, pause = before
+                paused, pause, _refused = before
                 # Only what the release below would change is worth a read.
                 if not any(updated <= checked_since and PROVIDER_LIMIT_CLASS.search(detail or '')
                            for _delivery, _generation, _after, updated, detail, _reason in paused) \
@@ -2782,7 +2800,7 @@ def _release_available_quota(agent_root: Path, state: dict, checked_since: int) 
             # Compare the actual pre-read rows, including generations. Equal
             # deadline/millisecond values do not identify a new refusal.
             if snapshot() != before: return state
-            paused, pause = before
+            paused, pause, _refused = before
             released_rows = 0
             for delivery_id, generation, after, updated, detail, reason in paused:
                 if updated > checked_since or not PROVIDER_LIMIT_CLASS.search(detail or ''): continue

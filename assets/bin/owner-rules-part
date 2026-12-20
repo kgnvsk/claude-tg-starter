@@ -1,13 +1,8 @@
 #!/usr/bin/env python3
 """The rules in front of the model whole, however long they are.
 
-Арти, 05.12.2026 (owner: «Откуда опять 3500 знаков? … сделай уже просто так, чтобы все четко работало»): until then
-tg-context-inject repeated the owner's section of ~/CLAUDE.md only up to 3 500 characters and past that printed one
-line saying where it was; from 11.11 Arti's 12 000 never reached a turn. One hook's text passes the CLI whole only up
-to 10 000 characters, so settings.json runs `owner-rules-part N` for N = 1..PARTS, and each run prints its own part or
-nothing: with every message, after a compaction and at every helper's start (owner, 04.12.2026: «если где-то работают
-помощники, они тоже должны работать по правилам Артура»). A scheduled task of the agent (ATARAX_TASK_DELIVERY) and its
-helpers get them too; other suppressed sessions nothing.
+Each hook has an output limit. Split long instructions across the configured parts for
+new messages, resumed conversations, scheduled tasks and helpers.
 An agent moved to rules by scope (agent-rules' MIGRATED marker) gets the rules of the conversation at hand the same way,
 from `agent-rules render`: a person's own, a group's and its topic's, and a line about the company rules its
 instructions hold (owner, 05.12.2026, «Да, сними»: until then tg-context-inject carried them inside its own context,
@@ -160,9 +155,7 @@ def rules_migrated() -> bool:
 
 
 def owner_section(path: Path | None = None) -> str:
-    """The owner's own section of ~/CLAUDE.md, without managed imports and Novsky's installation contacts (as
-    tg-context-inject read it from 09.10.2026). Арти, 09.10.2026: 24 rules at the end of ~100 KB of instructions were
-    followed only after the owner reminded."""
+    """Read the owner's section without managed imports and installation contacts."""
     try:
         lines = (path or Path.home() / "CLAUDE.md").read_text(encoding="utf-8").splitlines()
         start = next(i for i, line in enumerate(lines) if line.strip() == "# Правила власника")
@@ -170,8 +163,7 @@ def owner_section(path: Path | None = None) -> str:
         return ""
     body, block = [], None
     for line in lines[start + 1:]:
-        # Novsky's installation contacts are not rules, but the owner's rules go on below them (Арти, 10.10.2026: every
-        # rule since 07.10 sat under the block and none reached a turn). The next top-level part ends the section.
+        # Rules may continue below an installation block until the next section.
         if line.startswith("<!-- /novsky-"):
             block = None
             continue

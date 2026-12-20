@@ -1772,7 +1772,7 @@ function retryableInboundDeliveryError(error: unknown): RetryableInboundDelivery
   return wrapped instanceof RetryableInboundDeliveryError ? wrapped : undefined
 }
 
-function requestTransportRestart(reason: string): void {
+function requestTransportRestart(reason: string): boolean {
   const directory = join(homedir(), 'logs')
   const temporary = `${MCP_INBOUND_RESTART_MARKER}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`
   try {
@@ -1784,9 +1784,11 @@ function requestTransportRestart(reason: string): void {
     )
     chmodSync(temporary, 0o600)
     renameSync(temporary, MCP_INBOUND_RESTART_MARKER)
+    return true
   } catch (err) {
     try { rmSync(temporary, { force: true }) } catch {}
     process.stderr.write(`telegram channel: cannot request transport restart: ${err}\n`)
+    return false
   }
 }
 
@@ -4309,20 +4311,26 @@ function limitIncident(): any {
   } catch { return null }
 }
 
-// The CLI continues by itself once a limit resets («Usage limit reset · Continuing automatically»). A turn that
-// ended normally after the latest sign of the limit, in the session the limit refused, proves the model answers
-// again, so from then on no limit wait holds anything: not the saved pause, not the watcher's reset, not a paused
-// request's own deadline (owner, 11.11.2026: «не надо никаких пауз»; Volchenko continued at 14:41 CT while a
-// 30-minute backoff held the queue to 14:58). The signs are the failures themselves (the refused turn's close, the
-// watcher's event), not the pause row's write time, which settlement and startup repairs move (Codex r1).
-function providerServedAfterLimit(): boolean {
+// The signs of a limit: the latest turn it refused and the watcher's event.
+function limitSigns(): { refused?: { session_id: string; closed_at: number }; seenAt: number } {
   const refused = (MSG_DB.query(`SELECT session_id, closed_at, close_detail FROM delivery_turns
     WHERE close_kind = 'stop_failure' AND closed_at IS NOT NULL
       AND (lower(coalesce(close_detail, '')) LIKE '%limit%' OR lower(coalesce(close_detail, '')) LIKE '%credit%')
     ORDER BY closed_at DESC LIMIT 20`).all() as Array<{ session_id: string; closed_at: number; close_detail: string | null }>)
     .find(turn => LIMIT_ERROR_CLASS.test(turn.close_detail ?? ''))
   const seen = limitIncident()?.event_epoch_ms
-  const seenAt = Number.isSafeInteger(seen) ? seen : 0
+  return { refused, seenAt: Number.isSafeInteger(seen) ? seen : 0 }
+}
+
+// The CLI continues by itself once a limit resets («Usage limit reset · Continuing automatically»). A turn that
+// ended normally after the latest sign of the limit, in the session the limit refused, proves the model answers
+// again, so from then on no limit wait holds anything: not the saved pause, not the watcher's reset, not a paused
+// request's own deadline (owner, 11.11.2026: «не надо никаких пауз»; Volchenko continued at 14:41 CT while a
+// 30-minute backoff held the queue to 14:58). The signs are the failures themselves (the refused turn's close, the
+// watcher's event), not the pause row's write time, which settlement and startup repairs move (Codex r1). The request
+// a far limit was tried with (limitProbe) answers for the account in whatever session took it.
+function providerServedAfterLimit(): boolean {
+  const { refused, seenAt } = limitSigns()
   let since = Math.max(refused?.closed_at ?? 0, seenAt)
   if (!since) {
     // A pause with no failure on record (an older receiver's): only a turn after its write counts.
@@ -4331,8 +4339,11 @@ function providerServedAfterLimit(): boolean {
   }
   // The refused session decides only while its failure is the latest sign; a newer watcher event is anyone's (Codex r2).
   const session = refused && refused.closed_at >= seenAt ? refused.session_id : null
+  const probe = (MSG_DB.query(`SELECT value FROM delivery_runtime WHERE key = 'limit_probe'`)
+    .get() as { value: string } | null)?.value ?? null
   return MSG_DB.query(`SELECT 1 FROM delivery_turns WHERE close_kind = 'stop' AND closed_at > ?
-    AND (? IS NULL OR session_id = ?) LIMIT 1`).get(since, session, session) != null
+    AND (? IS NULL OR session_id = ? OR turn_id IN (SELECT turn_id FROM delivery_turn_messages WHERE delivery_id = ?))
+    LIMIT 1`).get(since, session, session, probe) != null
 }
 
 // A refused login (AUTH_ERROR_CLASS) holds the queue from its failure until
@@ -4378,6 +4389,36 @@ function providerHoldsDrain(now = Date.now()): boolean {
     .get() as { value: string } | null
   const limited = (Number(stored?.value) || 0) > now || providerResetAt(now) > now
   return (limited && !providerServedAfterLimit()) || authHoldsDrain(now)
+}
+
+// A weekly limit holds for days, and the account may serve again long before its printed reset: a raised cap, bought
+// credits, a reset inside the window (Ікспі, 18.12.2026: refused at 14:16 with a reset on the 22nd; the next day the
+// week stood at 24% and the queue still waited). The watcher's quota read releases that early only while it can read
+// the quota: an idle host's login expires within hours, and an answer with a field the reader does not know reads as
+// unknown. So while the printed reset is more than five hours away, an hour after the latest sign of the limit and
+// after the previous try, the head of the queue alone passes the hold, reserved here until it settles: an answer ends
+// the wait (providerServedAfterLimit), a refusal is the next sign. Returns the delivery that may pass, or null.
+const LIMIT_PROBE_MS = envNumber('TG_LIMIT_PROBE_MS', 60 * 60_000)
+const LIMIT_PROBE_FAR_MS = 5 * 3_600_000
+function limitProbe(now = Date.now()): string | null {
+  const head = pendingInboundHead()
+  if (!head) return null
+  const reserved = MSG_DB.query(`SELECT value, updated_at FROM delivery_runtime WHERE key = 'limit_probe'`)
+    .get() as { value: string; updated_at: number } | null
+  // The reserved request passes while it is on its way: queued, offered or taken.
+  if (reserved?.value === head.delivery_id && ['queued', 'offered', 'started'].includes(head.state)) return head.delivery_id
+  if (providerResetAt(now) - 120_000 - now <= LIMIT_PROBE_FAR_MS || !['queued', 'recovering'].includes(head.state)) return null
+  const { refused, seenAt } = limitSigns()
+  if (now - Math.max(refused?.closed_at ?? 0, seenAt, reserved?.updated_at ?? 0) < LIMIT_PROBE_MS) return null
+  const result = MSG_DB.query(`SELECT * FROM delivery_results WHERE delivery_id = ? AND outbound_attempt_at IS NULL`)
+    .get(head.delivery_id) as DurableResult | null
+  return MSG_DB.transaction((): string | null => {
+    // A held request is offered again with its saved payload; a message the hold kept waiting goes as it is.
+    if (head.state === 'recovering' && !(result && reofferRequest(result, now))) return null
+    MSG_DB.query(`INSERT INTO delivery_runtime (key, value, updated_at) VALUES ('limit_probe', ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).run(head.delivery_id, now)
+    return head.delivery_id
+  })()
 }
 
 type DurableResult = {
@@ -4597,19 +4638,64 @@ function providerBackoffMs(recoveryCount: number): number {
 const STOP_FAILURE_RETRY_MS = envNumber('TG_STOP_FAILURE_RETRY_MS', 60_000)
 const STOP_FAILURE_RETRY_MAX_MS = envNumber('TG_STOP_FAILURE_RETRY_MAX_MS', 10 * 60_000)
 
-function stopFailureBackoffMs(result: DurableResult): number {
+// The failed attempts of one request in a row since its last receipt; `only` keeps those of one error class.
+function failuresInARow(result: DurableResult, only?: RegExp): number {
   const receipt = MSG_DB.query(`SELECT max(created_at) AS at FROM delivery_receipts WHERE delivery_id=?`)
     .get(result.delivery_id) as { at: number | null }
-  const attempts = MSG_DB.query(`SELECT opened_at, close_kind FROM delivery_turns WHERE turn_id=?
+  const attempts = MSG_DB.query(`SELECT opened_at, close_kind, close_detail FROM delivery_turns WHERE turn_id=?
     OR turn_id IN (SELECT turn_id FROM delivery_turn_messages WHERE delivery_id=?) ORDER BY turn_id DESC`)
-    .all(result.response_turn_id ?? result.turn_id, result.delivery_id) as Array<{ opened_at: number; close_kind: string | null }>
+    .all(result.response_turn_id ?? result.turn_id, result.delivery_id) as Array<{
+      opened_at: number; close_kind: string | null; close_detail: string | null }>
   let failures = 0
   for (const attempt of attempts) {
-    if (attempt.close_kind !== 'stop_failure' || attempt.opened_at <= (receipt.at ?? 0)) break
+    if (attempt.close_kind !== 'stop_failure' || attempt.opened_at <= (receipt.at ?? 0)
+      || (only && !only.test(attempt.close_detail ?? ''))) break
     failures++
   }
+  return failures
+}
+
+function stopFailureBackoffMs(result: DurableResult): number {
+  const failures = failuresInARow(result)
   // A single failure keeps the ordinary retry.
   return failures < 2 ? 0 : Math.min(STOP_FAILURE_RETRY_MAX_MS, STOP_FAILURE_RETRY_MS * 2 ** (failures - 2))
+}
+
+// A provider's refusal of the conversation itself (400 invalid_request) repeats on every retry in that session,
+// whatever the retry carries: the refused message stays in its history (Clone, 19.12.2026: Opus 5.5's safeguards
+// refused one recovered request 13 times in 1.5 h, a fresh session answered it at once). The second such refusal of
+// a request in a row asks for a restart into a new session (the launcher's fresh-start flag and the marker the health
+// check restarts on), once per request and at most once an hour; the request waits out that restart, so no attempt
+// in the old session races it.
+const CONVERSATION_REFUSED = /invalid_request/i
+const FRESH_SESSION_EVERY_MS = envNumber('TG_FRESH_SESSION_EVERY_MS', 3_600_000)
+const FRESH_SESSION_WAIT_MS = envNumber('TG_FRESH_SESSION_WAIT_MS', 5 * 60_000)
+function freshSessionDue(result: DurableResult, detail: string | null, now: number): boolean {
+  return CONVERSATION_REFUSED.test(detail ?? '') && failuresInARow(result, CONVERSATION_REFUSED) >= 2
+    && !runtimeNumber(`fresh_session:${result.delivery_id}`)
+    && now - runtimeNumber('fresh_session_request') >= FRESH_SESSION_EVERY_MS
+}
+
+function requestFreshSession(result: DurableResult, now: number): void {
+  const flag = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'fresh-start.flag')
+  let created = false
+  try {
+    // A new file only: whatever is there already (an earlier request, a link, a pipe) is never opened.
+    closeSync(openSync(flag, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600))
+    created = true
+  } catch (error) {
+    if ((error as { code?: string })?.code !== 'EEXIST') {
+      process.stderr.write(`telegram channel: a new session could not be requested: ${error}\n`)
+      return
+    }
+  }
+  if (!requestTransportRestart('provider_refused_conversation')) {
+    if (created) rmSync(flag, { force: true })
+    return
+  }
+  MSG_DB.query(`INSERT INTO delivery_runtime (key, value, updated_at) VALUES (?, ?, ?), ('fresh_session_request', ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
+    .run(`fresh_session:${result.delivery_id}`, String(now), now, String(now), now)
 }
 
 function reconcileHistoricalProviderPauses(now = Date.now()): void {
@@ -4660,9 +4746,11 @@ function pauseRequest(result: DurableResult, reason: string, limit = false, fail
   const auth = !limit && reason === 'stop_failure' && AUTH_ERROR_CLASS.test(detail ?? '')
   if (auth) reason = 'provider_auth'
   const now = Date.now()
+  const fresh = !limit && reason === 'stop_failure' && freshSessionDue(result, detail, now)
   const after = auth ? failedAt : limit ? (providerResetAt(now) || failedAt + providerBackoffMs(result.recovery_count))
     : now + Math.max(result.recovery_count ? Math.min(300_000, 5_000 * 2 ** Math.min(result.recovery_count, 6)) : 0,
-      reason === 'stop_failure' ? stopFailureBackoffMs(result) : 0)
+      reason === 'stop_failure' ? stopFailureBackoffMs(result) : 0, fresh ? FRESH_SESSION_WAIT_MS : 0)
+  let paused = false
   MSG_DB.transaction(() => {
     const changed = MSG_DB.query(`UPDATE delivery_results SET state = ?, recovery_reason = ?,
       resume_after = ?, recovery_from_turn = coalesce(response_turn_id, turn_id), updated_at = ?, finished_at = NULL,
@@ -4677,6 +4765,7 @@ function pauseRequest(result: DurableResult, reason: string, limit = false, fail
         result.request_payload ? reason : 'missing_original_payload', after, now, limit ? 1 : 0,
         result.delivery_id, result.turn_id).changes
     if (!changed) return
+    paused = true
     MSG_DB.query(`UPDATE pending_inbound_deliveries SET state = 'recovering', next_attempt_at = ? WHERE delivery_id = ?`)
       .run(after, result.delivery_id)
     MSG_DB.query(`UPDATE delivery_turn_messages SET closed_by = 'recovery', closed_at = ?
@@ -4690,6 +4779,7 @@ function pauseRequest(result: DurableResult, reason: string, limit = false, fail
     turn_id: result.turn_id, delivery_id: result.delivery_id, chat_id: result.chat_id,
     thread_id: result.thread_id, detail: 'original request retained for continuation',
   })
+  if (paused && fresh) requestFreshSession(result, now)
 }
 
 function scheduleRecoveredRequests(now = Date.now(), providerAvailable = false): void {
@@ -4700,37 +4790,41 @@ function scheduleRecoveredRequests(now = Date.now(), providerAvailable = false):
   const waiting = MSG_DB.query(`SELECT * FROM delivery_results WHERE state IN ('paused','resume_pending')
     AND outbound_attempt_at IS NULL AND (resume_after <= ? OR (? = 1 AND state = 'paused'
       AND recovery_reason = 'provider_limit')) ORDER BY created_at, delivery_id`).all(now, served ? 1 : 0) as DurableResult[]
-  for (const result of waiting) {
-    // An already scheduled recovery must not reserve a second attempt.
-    const pending = MSG_DB.query(`SELECT state FROM pending_inbound_deliveries WHERE delivery_id = ?`)
-      .get(result.delivery_id) as { state: string } | null
-    if (pending && ['queued','offered','started'].includes(pending.state)) continue
-    let notification: InboundNotification
-    try {
-      notification = JSON.parse(result.request_payload ?? '')
-      if (notification.method !== 'notifications/claude/channel'
-        || notification.params.meta.delivery_id !== result.delivery_id
-        || notification.params.meta.chat_id !== result.chat_id
-        || (notification.params.meta.thread_id ?? null) !== result.thread_id) throw new Error('identity')
-    } catch {
-      MSG_DB.query(`UPDATE delivery_results SET state = 'blocked', recovery_reason = 'invalid_original_payload'
-        WHERE delivery_id = ? AND state IN ('paused','resume_pending')`).run(result.delivery_id)
-      continue
-    }
-    notification.params.meta.recovery_attempt = String(result.recovery_count + 1)
-    notification.params.meta.recovery_reason = result.recovery_reason ?? 'process_interrupted'
-    MSG_DB.transaction(() => {
-      const changed = MSG_DB.query(`UPDATE delivery_results SET state = 'resume_pending', recovery_count = recovery_count + 1,
-        updated_at = ? WHERE delivery_id = ? AND recovery_count = ? AND state IN ('paused','resume_pending')`)
-        .run(now, result.delivery_id, result.recovery_count).changes
-      if (!changed) return
-      MSG_DB.query(`INSERT INTO pending_inbound_deliveries
-        (delivery_id,payload,created_at,state,attempts,next_attempt_at,started_at) VALUES (?,?,?,'queued',0,0,0)
-        ON CONFLICT(delivery_id) DO UPDATE SET payload=excluded.payload,state='queued',attempts=0,next_attempt_at=0,started_at=0
-        WHERE pending_inbound_deliveries.state='recovering'`)
-        .run(result.delivery_id, JSON.stringify(notification), result.created_at)
-    })()
+  for (const result of waiting) reofferRequest(result, now)
+}
+
+// The saved request goes back to the queue as its next attempt; false when it was not (already on its way, changed).
+function reofferRequest(result: DurableResult, now: number): boolean {
+  // An already scheduled recovery must not reserve a second attempt.
+  const pending = MSG_DB.query(`SELECT state FROM pending_inbound_deliveries WHERE delivery_id = ?`)
+    .get(result.delivery_id) as { state: string } | null
+  if (pending && ['queued','offered','started'].includes(pending.state)) return false
+  let notification: InboundNotification
+  try {
+    notification = JSON.parse(result.request_payload ?? '')
+    if (notification.method !== 'notifications/claude/channel'
+      || notification.params.meta.delivery_id !== result.delivery_id
+      || notification.params.meta.chat_id !== result.chat_id
+      || (notification.params.meta.thread_id ?? null) !== result.thread_id) throw new Error('identity')
+  } catch {
+    MSG_DB.query(`UPDATE delivery_results SET state = 'blocked', recovery_reason = 'invalid_original_payload'
+      WHERE delivery_id = ? AND state IN ('paused','resume_pending')`).run(result.delivery_id)
+    return false
   }
+  notification.params.meta.recovery_attempt = String(result.recovery_count + 1)
+  notification.params.meta.recovery_reason = result.recovery_reason ?? 'process_interrupted'
+  return MSG_DB.transaction((): boolean => {
+    const changed = MSG_DB.query(`UPDATE delivery_results SET state = 'resume_pending', recovery_count = recovery_count + 1,
+      updated_at = ? WHERE delivery_id = ? AND recovery_count = ? AND state IN ('paused','resume_pending')`)
+      .run(now, result.delivery_id, result.recovery_count).changes
+    if (!changed) return false
+    MSG_DB.query(`INSERT INTO pending_inbound_deliveries
+      (delivery_id,payload,created_at,state,attempts,next_attempt_at,started_at) VALUES (?,?,?,'queued',0,0,0)
+      ON CONFLICT(delivery_id) DO UPDATE SET payload=excluded.payload,state='queued',attempts=0,next_attempt_at=0,started_at=0
+      WHERE pending_inbound_deliveries.state='recovering'`)
+      .run(result.delivery_id, JSON.stringify(notification), result.created_at)
+    return true
+  })()
 }
 
 // Owner-facing notices are Ukrainian unless the agent profile opts into
@@ -5431,11 +5525,13 @@ async function drainPendingInboundDeliveries(): Promise<void> {
         .get(inboundBurstHead, Date.now()) as PendingInboundRow | null
       : null
     const forgetBurstHead = () => { if (typeof inboundBurstHead === 'string' && heldHead()?.state !== 'offered') inboundBurstHead = '' }
-    if (providerHoldsDrain()) { forgetBurstHead(); return }
+    // A provider hold lets through only the one request a far limit is tried with (limitProbe).
+    const probe = providerHoldsDrain() ? limitProbe() : undefined
+    if (probe === null) { forgetBurstHead(); return }
     // The owner session compacts an idle conversation: nothing is offered until it ends, so no attempt is spent.
     // (typeof: the receiver tests run this function cut out of the file, where the owner host does not exist.)
     if (typeof ownerCompacting === 'object' && ownerCompacting) { forgetBurstHead(); return }
-    scheduleRecoveredRequests(Date.now(), true)
+    if (probe === undefined) scheduleRecoveredRequests(Date.now(), true)
     if (typeof ledgerHoldsDrain === 'function' && ledgerHoldsDrain()) { forgetBurstHead(); return }
     const oldest = pendingInboundHead()
     if (!oldest) return
@@ -5451,6 +5547,7 @@ async function drainPendingInboundDeliveries(): Promise<void> {
     if (!held && typeof inboundBurstHead === 'string') inboundBurstHead = ''
     const kept = held && oldest.delivery_id !== held.delivery_id && oldest.state === 'queued' ? held : null
     const row = kept ?? oldest
+    if (probe && row.delivery_id !== probe) return
     // A reply is in flight for this offered head. Keep FIFO until its receipt
     // and result commit, or until restart fences the uncertain send.
     if (MSG_DB.query(`SELECT 1 FROM delivery_results WHERE delivery_id=?

@@ -404,7 +404,7 @@ FOREGROUND_TOOLS = {
     "Edit", "Write", "MultiEdit", "NotebookEdit",
 }
 HANDOFF_REASON = (
-    "FOREGROUND TIME: this Telegram request has occupied the shared session for 45 seconds. "
+    "FOREGROUND TIME: another Telegram request is waiting after 45 seconds of shared session work. "
     "This call did not run. Do not retry it here. If the result is ready, deliver it now. "
     "Otherwise hand off ONLY the remaining work to a background Agent (run_in_background: true), "
     "with the original instructions, access limits, verified results, artifact paths and unfinished steps. "
@@ -486,6 +486,11 @@ def handoff_due(session: object, stamp: str | None, tool: object, arguments: dic
                 "AND r.response_turn_id IS NULL AND m.taken_at<=? "
                 # The tool event has no delivery_id. Do not charge a second
                 # message or a worker's pending callback to the first message.
+                # No one is waiting: avoid handing off a nearly finished operation just because time elapsed.
+                "AND EXISTS (SELECT 1 FROM pending_inbound_deliveries p WHERE p.delivery_id<>m.delivery_id "
+                "AND p.state IN ('queued','offered') "
+                "AND coalesce(CASE WHEN json_valid(p.payload) THEN json_extract(p.payload, '$.params.meta.addressed') "
+                "END, '') NOT IN ('false', 0)) "
                 "AND NOT EXISTS (SELECT 1 FROM delivery_turn_messages sibling "
                 "WHERE sibling.turn_id=m.turn_id AND sibling.delivery_id<>m.delivery_id) "
                 "AND NOT EXISTS (SELECT 1 FROM delivery_task_returns x JOIN delivery_results w "

@@ -6,11 +6,13 @@
 had no link until he asked in the morning. Claude Code limits a Monitor in time and tells about its end only with
 the next message; a background Bash ends with its process and always reports. This PostToolUse hook (matcher
 Monitor|Bash) puts that in front of the model right after it arms a watch: the main session and every subagent, the
-bot's own included. Prints nothing for any other call and never blocks.
+bot's own included. Also flag shell commands whose last step masked a failure. Never blocks.
 """
 import json
 import re
 import shlex
+import runpy
+from pathlib import Path
 import sys
 
 NOTE = (
@@ -186,6 +188,14 @@ def note(data) -> str | None:
         command = arguments.get("command")
         if isinstance(command, str) and standing(command):
             return LOOP_NOTE
+    elif data.get("tool_name") == "Bash" and isinstance(arguments, dict):
+        result = data.get("tool_response")
+        if isinstance(result, dict) and not (result.get("backgroundTaskId") or result.get("interrupted")):
+            try:
+                detect = runpy.run_path(str(Path(__file__).with_name("shell_outcome.py")))["failure"]
+            except FileNotFoundError:
+                return None
+            return detect(arguments.get("command"), result.get("stdout"), result.get("stderr"))
     return None
 
 

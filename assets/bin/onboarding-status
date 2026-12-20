@@ -31,11 +31,8 @@ CODEX_BIN = HOME / ".npm-global/bin/codex"
 GOG_BIN = HOME / "bin/gog"
 GOOGLE_SERVICES = {
     "calendar",
-    "contacts",
     "docs",
     "drive",
-    "gmail",
-    "meet",
     "sheets",
     "tasks",
 }
@@ -413,11 +410,26 @@ def gog_authenticated() -> bool:
         accounts = json.loads(output).get("accounts", [])
     except (json.JSONDecodeError, AttributeError):
         return False
-    return any(
-        isinstance(account, dict)
-        and GOOGLE_SERVICES.issubset(set(account.get("services", [])))
-        for account in accounts
-    )
+    if not isinstance(accounts, list):
+        return False
+    for account in accounts:
+        if not isinstance(account, dict):
+            continue
+        services = account.get("services")
+        if not isinstance(services, list):
+            continue
+        available = {name for name in services if isinstance(name, str)}
+        if not GOOGLE_SERVICES.issubset(available):
+            continue
+        # Older complete profiles predate YouTube and can have either form of Gmail.
+        # Nooman requests Gmail as an extra scope on this same account.
+        scopes = account.get("scopes")
+        gmail_modify = isinstance(scopes, list) and "https://www.googleapis.com/auth/gmail.modify" in scopes
+        if "youtube" in available and gmail_modify:
+            return True
+        if {"meet", "contacts"}.issubset(available) and ("gmail" in available or gmail_modify):
+            return True
+    return False
 
 
 def video_edit_ready() -> bool:
@@ -951,7 +963,7 @@ required_hints = {
     "browser": "запустити ізольований браузер",
     "google_workspace": "підключити Google Workspace OAuth через gog",
     "growth_analytics": (
-        "додати analytics,searchconsole до Google OAuth і запустити "
+        "за запитом власника підключити читання GA4 і Search Console та запустити "
         "~/bin/growth-analytics-doctor"
     ),
     "vercel_cli": "встановити Vercel CLI",
@@ -968,7 +980,7 @@ required_hints = {
 optional_hints = {
     "google_workspace": "підключити Google Workspace OAuth через gog",
     "growth_analytics": (
-        "додати analytics,searchconsole до Google OAuth і запустити "
+        "за запитом власника підключити читання GA4 і Search Console та запустити "
         "~/bin/growth-analytics-doctor"
     ),
     "voice_transcription": (

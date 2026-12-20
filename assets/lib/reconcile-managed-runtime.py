@@ -106,6 +106,7 @@ MANAGED_BIN_NAMES = frozenset(
         "set-tg-commands",
         "set-vercel-token",
         "skill-brief",
+        "shell_outcome.py",
         "skill-doctor",
         "slack-personal",
         "speak",

@@ -1,9 +1,9 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-17.45ca25a37978`
+- Реліз: `2026-12-20.2fb8ec53635d`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `45ca25a37978a1a61aed9ad2503bd7803cfff1fa`
-- Дата релізу: `2026-12-17`
+- Ревізія вихідного комплекту: `2fb8ec53635d3fcff71d0da07d17418786e36065`
+- Дата релізу: `2026-12-20`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
 
@@ -19,7 +19,7 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Cut-out: refuse the next heavy models too, and point the HyperFrames examples for photos at the GPT command
+    Recover refused conversations in a new session and try far limits hourly (#699)
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

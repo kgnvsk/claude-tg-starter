@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Check a finished video the way an editor watches it, and show the agent what it has to look at.
 
-Owner, 04.11.2026: the montage misses what a specialist's eye would catch (a face leaving the frame, a cut edge, small
-text). Arthur's 44-minute video of 02.11 was checked on 272 frames, the general plan once every 20 s, the face once every
-5 s, and every frame was seen at about 95×53 points. This tool reads the whole file:
+This tool reads the whole file to catch problems that frame sampling can miss.
 
 - every cut and every flash or jerk shorter than a third of a second (all frames, not a sample);
 - black frames, frozen picture, loudness, peaks and silences;

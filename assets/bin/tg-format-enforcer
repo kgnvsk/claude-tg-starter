@@ -26,20 +26,14 @@ C) МОВА ВІДПОВІДІ (Манзік, 02.10.2026): після годин
    (запис про попередження живе 30 днів).
    Не вдалося прочитати архів або записати, що попередження вже було, — пропускаємо.
 
-D) ПОСТІЙНІ ДОРУЧЕННЯ (Арти, 10.10.2026): «всегда», «каждый день», «запомни» власника лишалися в розмові й зникали
-   з наступним стисненням. Першу відповідь на таке повідомлення власника в його особистому чаті зупиняє одне
-   нагадування записати доручення: правило — у «# Правила власника» в ~/CLAUDE.md, регулярну дію — автозадачею.
-   Якщо ~/CLAUDE.md змінено після повідомлення, правило вже записане й відповідь іде одразу. Одне нагадування на
-   запит, як у C. Арти, 03.11.2026: нагадування саме записувало кожне «всегда» в правила, і вони розросли разовими
-   вказівками; тепер воно, як розділ 10 інструкцій, велить записати лише явне правило для майбутніх завдань, замінити
-   суперечливу частину старого в тій самій області дії, а скаргу, опис чи вказівку щодо поточного завдання не записувати.
-
-Одноразовий bypass (не довше 5 хв):
-touch ~/.claude/state/tg-format-enforcer.bypass
+D) ПОСТІЙНІ ДОРУЧЕННЯ. Одне нагадування для особистої розмови з власником. За наявності
+   MIGRATED запис шукаємо в правилах за областю дії та поточним дорученням. Без цього
+   маркера перевіряємо час зміни ~/CLAUDE.md. Скарга не створює правило.
 """
 import fcntl
 import json
 import os
+from pathlib import Path
 import re
 import sqlite3
 import sys
@@ -165,6 +159,14 @@ def answered_request(data: dict, tool_input: dict) -> tuple[str, str]:
 
 def other_script(asked: str, text: str) -> str:
     """The script the person wrote in, when the reply has not a letter of it; else an empty string."""
+    # An explicit output language takes precedence over the script of the request.
+    if re.search(r"\b(?:перевед(?:и(?:те)?|іть)|перевод на|переклад(?:и|іть|ати| на)|перекласти|translate|tłumacz|przetłumacz|"
+                 r"(?:in|into|to)\s+(?:Ukrainian|Russian|Bulgarian|Belarusian|Serbian))\b", asked, re.I):
+        return ""
+    language = r"(?:по-[а-яё]+(?:ски|цки)|на\s+[а-яё]+(?:ск|цк)(?:ом|ий)|[а-яіїєґ]+(?:ською|цькою))"
+    if re.search(rf"(?:^\s*|(?<!не )\b(?:напиши(?:те)?|напишіть|ответь(?:те)?|відповідай(?:те)?|відповісти|зроби|зробіть|сделай(?:те)?|дай|пиши(?:те)?|давай|"
+                 rf"підготуй|подготовь\w*|потрібно|нужно|треба)\b[^.!?\n]{{0,80}}\s)\b{language}\b", asked, re.I):
+        return ""
     asked_cyrillic, asked_latin = letters(asked)
     cyrillic, latin = letters(text)
     if asked_cyrillic >= 4 and asked_cyrillic > asked_latin and not cyrillic and latin >= REPLY_PROSE_LETTERS:
@@ -214,9 +216,22 @@ def owner_chat() -> str:
     return ""
 
 
-def recorded_after(chat: str, delivery: str) -> bool:
-    """True when ~/CLAUDE.md changed after the request arrived: the rule is already written down. Unknown counts as
-    not recorded, so the reminder still comes, once."""
+def scoped_directory() -> Path | None:
+    root = Path(os.environ.get("AGENT_RULES_DIR") or Path.home() / ".local/share/agent-rules")
+    marker = root / "MIGRATED"
+    return root if marker.is_file() and not marker.is_symlink() else None
+
+
+def recorded_after(chat: str, delivery: str, scoped: Path | None = None) -> bool:
+    """An owner in private can save company or personal rules. The scoped
+    writer stamps each entry with the delivery that requested the change."""
+    if scoped is not None:
+        for path in (scoped / "company.md", scoped / "person" / f"{chat}.md"):
+            if path.is_file() and not path.is_symlink():
+                with path.open(encoding="utf-8", errors="replace") as rules:
+                    if any(line.startswith("<!-- rule ") and f"source={delivery}" in line.split() for line in rules):
+                        return True
+        return False
     try:
         archive = sqlite3.connect(f"file:{os.path.join(TELEGRAM_STATE, 'messages.db')}?mode=ro", uri=True, timeout=1.0)
         try:
@@ -320,17 +335,33 @@ def main() -> None:
 
     # ПРОВЕРКА D: постійне доручення власника записане, а не лише сказане; одне нагадування на запит.
     owner = owner_chat()
-    durable = DURABLE.search(asked) if delivery and owner and str(tool_input.get("chat_id") or "") == owner else None
-    if durable and not recorded_after(owner, delivery) and first_warning(delivery, DURABLE_WARNED):
+    # A description of another person's habits is not a new order.
+    durable = None
+    if delivery and owner and str(tool_input.get("chat_id") or "") == owner:
+        for match in DURABLE.finditer(asked):
+            if re.match(r"(?i)всегда|никогда|завжди|ніколи|кажд|кож|щодня|ежедневно", match.group()):
+                prefix = re.split(r"[.!?;:,\n—–]", asked[:match.start()])[-1].strip()
+                command = r"(?i)\b\w+(?:ай|яй|уй|іть|ите|йте)\b"
+                imperative = re.search(command, prefix) or re.match(command, re.sub(r"(?i)^\s*(?:не\s+)?", "", asked[match.end():]))
+                if prefix and not imperative and not re.search(r"(?i)\b(?:и|і|а|прошу|пожалуйста|будь ласка|давай|теперь|тепер|"
+                                            r"нужно|треба|хочу|щоб|чтобы|пиши|отвечай|відповідай|делай|роби)"
+                                            r"(?:\s+(?:ты|ти|ви|вы|мне|мені|щоб|чтобы))*$", prefix):
+                    continue
+            durable = match
+            break
+    scoped = scoped_directory() if durable else None
+    if durable and not recorded_after(owner, delivery, scoped) and first_warning(delivery, DURABLE_WARNED):
         log(f"BLOCK durable: owner request={delivery} word={durable.group(0)!r}")
+        where = ("Явне постійне правило збережи через ~/bin/agent-rules save, replace або retire у відповідній "
+                 "області з --delivery поточного запиту. " if scoped else
+                 "Явне правило для всіх майбутніх завдань запиши одним рядком у розділ «# Правила власника» в "
+                 "~/CLAUDE.md, з датою. ")
         msg = (
-            f"📌 ПОСТІЙНЕ ДОРУЧЕННЯ? Власник написав «{durable.group(0)}».\n"
-            f"\n"
-            f"Скарга, опис чи вказівка щодо поточного завдання — не правило: нічого не записуй, просто надішли відповідь "
-            f"ще раз. Явне правило для всіх майбутніх завдань запиши одним рядком у розділ «# Правила власника» в "
-            f"~/CLAUDE.md, з датою; уточнення замінює суперечливу частину старого правила в тій самій області дії, а не "
-            f"додає другу версію поряд. Регулярну дію (перевірку, звіт, нагадування) — автозадачею через reminder-task. "
-            f"Якщо записав правило чи автозадачу — коротко скажи про це у відповіді."
+            f"📌 ПОСТІЙНЕ ДОРУЧЕННЯ? Власник написав «{durable.group(0)}».\n\n"
+            "Скарга, опис чи вказівка щодо поточного завдання — не правило: нічого не записуй, просто надішли відповідь "
+            f"ще раз. Якщо зміна вже збережена, не дублюй її. {where}Уточнення замінює суперечливу частину старого правила в тій самій області дії, а не "
+            "додає другу версію поряд. Регулярну дію (перевірку, звіт, нагадування) — автозадачею через reminder-task. "
+            "Якщо записав правило чи автозадачу — коротко скажи про це у відповіді."
         )
         print(json.dumps({"decision": "block", "reason": msg}))
         sys.exit(0)

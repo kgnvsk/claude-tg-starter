@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Operate one owned Facebook Page through Meta's official Graph API with a Page access token.
 
-Арти, 10.10.2026: the page was run through a person's saved browser login, and Facebook blocked that person. A Page
-token from Meta Business (a system user's token does not expire) is the official way; it lives in a file named by
-~/.config/facebook-page/config.env and never leaves this helper.
+The token stays in the file named by ~/.config/facebook-page/config.env.
 
-Videos and reels (03.11.2026: GRANT AUTO could post only text and photos): a local file goes up in the chunks Facebook
+For videos and reels, a local file goes up in the chunks Facebook
 asks for (a video) or in one stream to Facebook's upload host (a reel); a public URL is handed to Facebook to fetch.
 Meta's own error text is shown, so the agent can name the missing permission; the token is cut out of it.
 """
