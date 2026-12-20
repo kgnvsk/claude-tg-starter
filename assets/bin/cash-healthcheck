@@ -581,7 +581,7 @@ real_auth_verdict() {
     # повідомлення ($1 хвилин), а не пробний виклик моделі зі сторожа.
     local window_min="${1:-30}" scan status kind text
     if [ "$LIMIT_RECOVERY_STATUS" = active ]; then
-        notice health.limit 'Уперся в ліміт акаунта. Він сам відпустить; напиши /health, щоб побачити коли.'
+        notice health.limit 'Уперся в ліміт акаунта. Він сам відпустить, тоді знову зможу відповідати.'
         return
     fi
     if [ "${CLAUDE_AUTHENTICATED:-true}" = false ]; then
@@ -601,7 +601,7 @@ real_auth_verdict() {
         *401*|*"OAuth"*|*"Re-authenticate"*|*"Not logged in"*|*"/login"*)
             notice health.relogin_needed 'Мене розлогінило — потрібен новий вхід. Напиши /relogin, і я надішлю посилання.' ;;
         *429*|*"session limit"*|*"usage limit"*|*"weekly limit"*|*"rate limit"*)
-            notice health.limit 'Уперся в ліміт акаунта. Він сам відпустить; напиши /health, щоб побачити коли.' ;;
+            notice health.limit 'Уперся в ліміт акаунта. Він сам відпустить, тоді знову зможу відповідати.' ;;
         *529*|*503*|*500*|*Overloaded*|*overloaded*)
             notice health.anthropic_down 'Це збій на боці Anthropic, не в мене: моделі відповідають помилкою. Я повернусь сам, коли їх полагодять — статус на status.anthropic.com.' ;;
         *)

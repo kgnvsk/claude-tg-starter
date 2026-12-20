@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "2fb8ec53635d3fcff71d0da07d17418786e36065",
+  "sourceRevision": "e7609af05b4da8c42b12972762324ca3948b7cad",
   "sourceDirty": false,
   "features": [
     "browser"
@@ -45,7 +45,7 @@
   "sourceFiles": {
     "codex/starter/product.json": "71cf9bae55acfc1b64466557dbbafce19130ffed24a81ea7801f8a10b29ebcb7",
     "codex/build.py": "4177c22446c493b8f0be656468653a8f6c1e10ba8b5a262ad5b85358796c4e82",
-    "native/build_claude.py": "ba8841c0ae6b9b55d1f741d0ccdcaa3e856d53e1d46a2eb8fa8b3eb89fed7abf",
+    "native/build_claude.py": "ff0d00dd1a9ae9b71682d16a98c923608cb76b60a7e849df908ad9ad9ab46daa",
     "codex/install.py": "1d8388812fc3d43b8ed4d10d1791d4cb6f9a08f5fc9d1ba67c7a1b2a5d0b232f",
     "codex/setup.py": "d950735dde0ed1cdd9a96edd5e52b2573ce4691c938c47b4b56a39176af39e8b",
     "native/local_claude.py": "ebdba3706e15a1f1843e66150493a3f51a6866a6c92390b491ec0ecdb06a9ce6",
@@ -78,7 +78,7 @@
     "assets/bin/agent-nightly-github-backup": "830e627cd7289fa644b4a7a2de58085c2f54bff6fbb21e32e02c81f5a4577c51",
     "assets/bin/agent-provider-run": "b0d5700a1a356231b9d5f264db1c08794ad5cc5e30b32b9f83eaed4d030660e2",
     "assets/bin/agent_connections.py": "83bc42d8140c5f4a0f623b8ae4e1eae2318a3134726f5c50fda202cce0b78296",
-    "assets/bin/agent_notice_locale.py": "373c2de2b093b37b995b426560193f1e921aa3360d6d7ce0d6442006b6537159",
+    "assets/bin/agent_notice_locale.py": "ef245cf99e1231adf44bf4d323bf2aeb3aa63acbeddcc43767aaf2cb11f8eef3",
     "assets/bin/browser-pdf.mjs": "8c5ef5cfe0f4110401353bb4e07196ea3c9b30e61b0a81ae70b27341337a3552",
     "assets/bin/gh": "eb68b88e4a852b27ac6554b6913f4165fefcf0588133dcc7746b239552623d3e",
     "assets/bin/learning-review": "7a310889c7c6b5bf465825f66086467e1f5f84090d45373371c5d24812be46c3",
@@ -167,7 +167,7 @@
     "modules/telegram-corporate/resource-meta-accounts.ts": "92b5678d28236f65c5d68fc5638b97c88a0cda401a86cebfa3abe345c2e5c5a0",
     "modules/telegram-corporate/resource-sheets.ts": "079155f75d48f2aed3d74d8be79a821aac3d976ac05781990b9d72afbbe5c881",
     "modules/telegram-corporate/resource-telegram-groups.ts": "e74423465ed08faa80182266d5d45c73b44f769395f35d3147785a4b7e15d098",
-    "modules/telegram-corporate/runtime.ts": "384ec4253e2387f1225840975b4bfcaa908842a532ce1359f78901e17f9d2a55",
+    "modules/telegram-corporate/runtime.ts": "6166ddd71b7fff688bfe0a638e282f6c60cc46480383ee70e655f01ec7841fbd",
     "modules/telegram-corporate/settings-access.ts": "344ef31374db78cb7f9b900ca27579d3e8f0f01beff710f920058d0598d096b8",
     "modules/telegram-corporate/store.ts": "a71011097ba0dd2e2524d2ecc55d48fc3a5b7dc157ee49d1992525c29b0b5e88",
     "modules/telegram-corporate/task-schedules.ts": "12cdd121406502e80a4485f22df7f3ccc4c6659fd11cef1da9efeec6bb877d55",
@@ -205,7 +205,7 @@
     "home/bin/agent-nightly-github-backup": "830e627cd7289fa644b4a7a2de58085c2f54bff6fbb21e32e02c81f5a4577c51",
     "home/bin/agent-provider-run": "b0d5700a1a356231b9d5f264db1c08794ad5cc5e30b32b9f83eaed4d030660e2",
     "home/bin/agent_connections.py": "83bc42d8140c5f4a0f623b8ae4e1eae2318a3134726f5c50fda202cce0b78296",
-    "home/bin/agent_notice_locale.py": "373c2de2b093b37b995b426560193f1e921aa3360d6d7ce0d6442006b6537159",
+    "home/bin/agent_notice_locale.py": "ef245cf99e1231adf44bf4d323bf2aeb3aa63acbeddcc43767aaf2cb11f8eef3",
     "home/bin/browser-pdf.mjs": "8c5ef5cfe0f4110401353bb4e07196ea3c9b30e61b0a81ae70b27341337a3552",
     "home/bin/gh": "eb68b88e4a852b27ac6554b6913f4165fefcf0588133dcc7746b239552623d3e",
     "home/bin/learning-review": "7a310889c7c6b5bf465825f66086467e1f5f84090d45373371c5d24812be46c3",

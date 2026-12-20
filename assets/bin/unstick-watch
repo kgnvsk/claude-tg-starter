@@ -116,10 +116,15 @@ def env_val(key: str) -> str:
 def owner() -> str:
     configured = os.environ.get("OWNER_CHAT_ID", env_val("OWNER_CHAT_ID"))
     if configured:
-        return configured
-    data = json.loads(ACCESS_FILE.read_text(encoding="utf-8"))
-    ids = data.get("admins") or data.get("allowFrom") or []
-    return str(ids[0]) if ids else ""
+        return configured if re.fullmatch(r"[1-9]\d{0,19}", configured) else ""
+    try:
+        data = json.loads(ACCESS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    ids = data.get("admins") if isinstance(data, dict) else None
+    if isinstance(ids, list) and ids and re.fullmatch(r"[1-9]\d{0,19}", str(ids[0])):
+        return str(ids[0])
+    return ""
 
 
 def control_chats(primary: str) -> set[str]:

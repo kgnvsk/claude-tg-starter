@@ -3,7 +3,7 @@
 
 Without this the menu is empty and the owner has to remember which words the bot
 answers to — and the difference that matters is invisible: /fix and /relogin are
-handled by cron watchers, while corporate /health and /unstick are answered by
+handled by cron watchers, /health and a corporate chat’s /unstick are answered by
 the Telegram gateway without spending a model turn.
 """
 from __future__ import annotations
@@ -31,15 +31,15 @@ ENV_FILE = Path(os.environ.get("TELEGRAM_STATE_DIR")
 
 COMMANDS = [
     {"command": "fix",
-     "description": "Оживити бота, якщо мовчить — працює навіть коли він не відповідає"},
+     "description": "Перезапустити, якщо бот мовчить"},
     {"command": "relogin",
-     "description": "Надіслати свіже посилання для входу — працює навіть коли бот не відповідає"},
+     "description": "Відновити вхід у Claude"},
     {"command": "health",
-     "description": "Стан Telegram і черги; у корпоративному режимі — без моделі"},
+     "description": "Перевірити зв’язок із Telegram"},
     {"command": "unstick",
-     "description": "Розблокувати запит; у корпоративному режимі — лише цю сесію"},
+     "description": "Розблокувати запит у цьому чаті"},
     {"command": "restart",
-     "description": "Перезапустити бота (потрібен активний бот)"},
+     "description": "Звичайний перезапуск бота"},
 ]
 # The owner's notice language (OWNER_NOTICE_LOCALE in the profile); Ukrainian when it is not set.
 COMMANDS = [{**command, "description": _NOTICE_MODULE.notice_text(
@@ -111,7 +111,7 @@ def call(method: str, payload: dict | None = None, attempts: int = 4) -> dict:
                     "наступного перезапуску.",
                     file=sys.stderr,
                 )
-                raise SystemExit(0)
+                raise SystemExit(1)
             print(f"Telegram просить зачекати {wait} с, чекаю", file=sys.stderr)
             time.sleep(wait + 1)
         except urllib.error.URLError as error:
@@ -133,25 +133,57 @@ if not token():
     print("TELEGRAM_BOT_TOKEN не знайдено; нічого публікувати", file=sys.stderr)
     raise SystemExit(1)
 
-# Telegram resolves the narrowest matching scope, and the channel plugin publishes
-# to all_private_chats on every start. A menu written to the default scope is
-# therefore invisible in exactly the place the owner uses — their own chat with the
-# bot. Write to both: the private-chat scope so it is what they actually see, and
-# the default so groups get it too.
-SCOPES = ({"type": "all_private_chats"}, {"type": "default"})
+def setting(key: str) -> str:
+    if key in os.environ:
+        return os.environ[key].strip()
+    for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+        if line.startswith(key + "="):
+            return line.split("=", 1)[1].strip().strip("\"'")
+    return ""
 
-published = []
-for scope in SCOPES:
-    payload = {
-        "commands": json.dumps(COMMANDS, ensure_ascii=False),
-        "scope": json.dumps(scope),
-    }
-    result = call("setMyCommands", payload)
-    if not result.get("ok"):
-        print(f"не вдалося опублікувати меню команд для {scope['type']}: {result}", file=sys.stderr)
-        raise SystemExit(1)
-    seen = call("getMyCommands", {"scope": json.dumps(scope)}).get("result") or []
-    published.append(f"{scope['type']}: {', '.join('/' + c['command'] for c in seen)}")
 
-for line in published:
-    print(f"меню команд опубліковано — {line}")
+def sync(scope, commands):
+    """Do not spend Telegram's write quota or overwrite unrelated custom commands."""
+    params = {"scope": json.dumps(scope)}
+    def read():
+        result = call("getMyCommands", params)
+        if not result.get("ok") or not isinstance(result.get("result"), list):
+            raise SystemExit(1)
+        return result["result"]
+
+    before = read()
+    known = {"fix", "relogin", "health", "unstick", "restart"}
+    custom = [row for row in before if row.get("command") not in known]
+    target = commands + custom
+    if before != target:
+        result = (call("setMyCommands", {**params, "commands": json.dumps(target, ensure_ascii=False)})
+                  if target else call("deleteMyCommands", params))
+        if not result.get("ok") or result.get("result") is not True or read() != target:
+            print(f"Не вдалося підтвердити меню Telegram ({scope['type']}).", file=sys.stderr)
+            raise SystemExit(1)
+    print(f"Меню Telegram перевірено ({scope['type']}): " +
+          (", ".join("/" + c["command"] for c in commands) or "без службових команд"))
+
+
+# A private chat scope overrides both broad scopes. The owner's bare /unstick
+# is a legacy alias of /fix. It must not look like a local chat repair there.
+owner = setting("OWNER_CHAT_ID")
+if not owner:
+    try:
+        admins = json.loads((ENV_FILE.parent / "access.json").read_text(encoding="utf-8")).get("admins")
+        if isinstance(admins, list) and admins:
+            owner = str(admins[0])
+    except (OSError, ValueError, AttributeError):
+        pass
+company = setting("TG_CORPORATE_SESSIONS") == "1"
+by_name = {item["command"]: item for item in COMMANDS}
+local = [by_name[k] for k in ("health", "unstick")] if company else []
+personal = [by_name[k] for k in ("health", "fix", "restart", "relogin") if k in by_name]
+# Clear stale recovery controls even when a new owner has not started the bot yet.
+sync({"type": "default"}, local)
+sync({"type": "all_private_chats"}, local)
+if owner.isascii() and owner.isdecimal() and len(owner) <= 20 and not owner.startswith("0"):
+    sync({"type": "chat", "chat_id": int(owner)}, personal)
+else:
+    print("Для особистого меню потрібен OWNER_CHAT_ID.", file=sys.stderr)
+    raise SystemExit(1)

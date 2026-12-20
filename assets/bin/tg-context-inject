@@ -1430,7 +1430,7 @@ def recent_chat(chat_id: str, skip_msg_id: str | None, thread_id: str | None = N
 
 
 def acknowledged_note(at: object) -> str:
-    """Кнопа 24605 (27.09): a request acknowledged once needs its result, not a
+    """A request acknowledged once needs its result, not a
     second acknowledgement. `at` is the last receipt's time in milliseconds."""
     if not isinstance(at, int) or at <= 0:
         return ""
@@ -1519,7 +1519,8 @@ def recovery_context(prompt: str, data: dict) -> str:
         "external write (a message, a post, a payment, an order, a change to a file or a service), check whether it "
         "already happened, by its result in this conversation or by the current external state, and repeat it only "
         "on positive evidence that it did not take effect. "
-        "Reuse confirmed completed actions; do not execute them again. For a tool call without a confirmed "
+        "Reuse confirmed completed actions; do not execute them again. Safe reads and calculations within scope "
+        "may be repeated as needed. For an external write without a confirmed "
         "result, first verify its operation ID/current external state. If the outcome cannot be verified, "
         "use reply phase=final with this exact delivery_id to ask a precise question about that operation "
         "and continue from conversation history when the person answers. Do not ask to "
@@ -2053,8 +2054,10 @@ def main() -> None:
         if return_check:
             parts.append(return_check)
         parts.append(
-            "A registered background task returned. Send its result with the reply tool using "
-            'phase="final" and the exact delivery_id, chat_id and thread_id below. '
+            "A registered background task returned. Use the reply tool with the exact delivery_id, chat_id "
+            'and thread_id below. Send phase="final" only when no work remains open for that request. '
+            'For a useful partial result, use phase="progress". To defer, include the exact task_id '
+            "of a task still running for this request. "
             "A progress reply does not complete this request.\n"
             + json.dumps(completed_tasks, ensure_ascii=False)
             + "".join(f"\n{task['delivery_id']}: {note}" for task in completed_tasks

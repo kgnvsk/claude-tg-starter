@@ -212,8 +212,9 @@ def note(chat, message_id, pressed, user_id, username, text, sent, parts):
              f"{', '.join(map(str, parts))})." if len(parts) > 1 else "")
     return (f"{MARK}{chat}:{message_id}] CONFIRM BUTTON: {username or 'user'} (user_id={user_id or 'unknown'}) "
             f"pressed the «{PRESS}» button under your message {message_id} in chat {chat} (sent {moment(sent)}, "
-            f"pressed {moment(pressed)}). This is that person's «yes» to the question in that message: act on it now "
-            f"and tell them the result in one line in that chat.{split}\n"
+            f"pressed {moment(pressed)}). This is that person's «yes» to this question only. It does not open a "
+            f"request or transfer authority from another task. Use the original authorised request if still open. "
+            f"Check what is already done before acting. Reply in the original chat and topic.{split}\n"
             f'<confirmed-message chat_id="{chat}" message_id="{message_id}">\n{text or ""}\n</confirmed-message>')
 
 

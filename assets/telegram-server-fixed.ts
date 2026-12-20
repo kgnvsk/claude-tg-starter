@@ -22,6 +22,7 @@ import { randomBytes, createHash, randomUUID, timingSafeEqual } from 'crypto'
 import { accessSync, constants, existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, statSync, lstatSync, renameSync, realpathSync, chmodSync, openSync, fsyncSync, closeSync, readSync, readlinkSync, fstatSync, createReadStream, createWriteStream } from 'fs'
 import { homedir, tmpdir } from 'os'
 import { pipeline } from 'node:stream/promises'
+import { setTimeout as waitForReply } from 'node:timers/promises'
 import { execFile, execFileSync } from 'child_process'
 import { join, extname, sep, relative, resolve, basename, isAbsolute } from 'path'
 import { pathToFileURL } from 'node:url'
@@ -138,15 +139,7 @@ function isOwnerServiceControlInput(
   if (chatType !== 'private' || chatId !== senderId) return false
   const value = text.trim()
   if (isOwnerLoginCode(chatId, senderId, chatType, value, now)) return true
-  let ownerId = OWNER_CHAT_ID
-  let guestFallback = false
-  if (!ownerId) {
-    try {
-      const access = JSON.parse(readFileSync(join(STATE_DIR, 'access.json'), 'utf8'))
-      guestFallback = !access.admins?.length
-      ownerId = String((access.admins?.length ? access.admins : access.allowFrom)?.[0] ?? '')
-    } catch { return false }
-  }
+  const ownerId = recoveryOwnerId()
   if (!ownerId) return false
   const ownerDirect = senderId === ownerId
   if (!ownerDirect) {
@@ -159,13 +152,26 @@ function isOwnerServiceControlInput(
   }
   // /stop interrupts the live turn (KTD7): OWNER_CHAT_ID or admins[0] only, never
   // allowFrom[0] — on an installation without a named owner that is a guest.
-  if (/^\/stop$/iu.test(value)) return ownerDirect && !guestFallback
+  if (/^\/stop$/iu.test(value)) return ownerDirect
   if (/^\/?(relogin|релог[іи]н|перевхід)$/iu.test(value)) return true
   if (/^\/restart$/iu.test(value)) return true
   // Keep aliases identical to unstick-watch: only a whole owner command is control.
   if (/^\/?(unstick|fix|фикс|отвисни|оживи|перезапустись|розблокуйся|відвисни|перезапустися)\s*[.!]*$/iu.test(value)) return true
   return false
 }
+// Legacy installations with no OWNER_CHAT_ID use the first explicit admin.
+// Never infer an owner from the list of people allowed to chat with the bot.
+function recoveryOwnerId(): string {
+  let id = OWNER_CHAT_ID
+  if (!id) {
+    try {
+      const { admins } = JSON.parse(readFileSync(join(STATE_DIR, 'access.json'), 'utf8'))
+      if (Array.isArray(admins)) id = String(admins[0] ?? '')
+    } catch { return '' }
+  }
+  return /^[1-9]\d{0,19}$/.test(id) ? id : ''
+}
+
 // The code of the owner's login in progress, typed or forwarded from Saved Messages.
 function isOwnerLoginCode(chatId: string, senderId: string, chatType: string, text: string, now = Date.now()): boolean {
   if (chatType !== 'private' || chatId !== senderId) return false
@@ -457,7 +463,7 @@ function ensureReceiptSchema(): void {
 }
 ensureReceiptSchema()
 // Whether a receipt acknowledged a progress or delivered a final: the repeated
-// progress gate counts progress receipts only (Кнопа 24605). Older rows are NULL.
+// progress gate counts progress receipts only. Older rows are NULL.
 if (!(MSG_DB.query(`PRAGMA table_info(delivery_receipts)`).all() as Array<{ name: string }>).some(c => c.name === 'phase')) {
   try { MSG_DB.run(`ALTER TABLE delivery_receipts ADD COLUMN phase TEXT`) }
   catch (error) { if (!String(error).includes('duplicate column name')) throw error }
@@ -949,8 +955,8 @@ const MAX_INBOUND_DELIVERY_ATTEMPTS = 2
 // same person that arrived in time but is still downloading is waited for,
 // up to INBOUND_BURST_MAX_WAIT_MS (Cash, 20.09: text and photo 255 ms apart,
 // «no attachment»).
-// The channel .env may shorten or lengthen both waits (Арти, 07.11.2026: Артур wanted quicker turns, and the agent
-// hand-edited these numbers in its live receiver, which froze its kit updates). Each stays within its own maximum.
+// The channel .env may shorten or lengthen both waits. Editing the installed receiver instead blocks upgrades.
+// Each wait stays within its own maximum.
 const INBOUND_BURST_WINDOW_MS = Math.min(envNumber('TG_INBOUND_BURST_WINDOW_MS', 2000), 5_000)
 // Every chat waits behind a head that waits, so the extra wait stays short.
 const INBOUND_BURST_MAX_WAIT_MS = 5_000
@@ -2390,11 +2396,12 @@ function corporateCommandGate(ctx: Context): {
   const access = loadAccess()
   if (access.dmPolicy === 'disabled') return null
   if (ctx.chat.type === 'private') {
-    if (senderId !== OWNER_CHAT_ID && !access.allowFrom.includes(senderId)) return null
+    const direct = senderId === chatId && senderId === (OWNER_CHAT_ID || recoveryOwnerId())
+    if (!direct && !access.allowFrom.includes(senderId)) return null
     return {
       senderId,
       conversationKey: `user:${senderId}`,
-      ownerDirect: senderId === OWNER_CHAT_ID,
+      ownerDirect: direct,
     }
   }
   if (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup') return null
@@ -2428,6 +2435,7 @@ function formatGatewayHealth(
   if (health.admissionState !== 'active') {
     return 'Telegram працює. Корпоративні сесії тимчасово призупинені.'
   }
+  if (!owner && !health.conversation) return 'Telegram працює.'
   if (!owner && health.conversation) {
     const state = health.conversation
     return `Telegram працює. Твоя сесія: активних ${state.active}, у черзі ${state.queued}, заблокованих ${state.blocked}.`
@@ -2685,7 +2693,7 @@ const mcp = new Server(
   },
 )
 // The owner's live host serves the same tool handlers on its bridge: each is kept as it is registered.
-const mcpHandlers = new Map<unknown, (request: any) => Promise<any>>()
+const mcpHandlers = new Map<unknown, (request: any, extra?: { signal: AbortSignal }) => Promise<any>>()
 {
   const register = mcp.setRequestHandler.bind(mcp)
   mcp.setRequestHandler = ((schema: any, handler: any) => {
@@ -2861,6 +2869,9 @@ type ResultDelivery = Pick<Receipt, 'chat_id' | 'thread_id' | 'targets'> & {
   generations: Array<number | null>; first_message_id?: number; terminal_message_id?: number
 }
 const resultRetries: ResultDelivery[] = []
+// A Bot API flood wait applies to further reply calls in this chat too, including
+// other topics and file sends. Never keep message contents or delay other chats.
+const replyPausedUntil = new Map<string, number>()
 // A definite file rejection after acknowledged text may be continued in this
 // process. The database fence stays armed; a restart or uncertain send cannot
 // turn that permission into an automatic replay. The continuation completes
@@ -3009,15 +3020,15 @@ function unreadEndAnswered(delivery: string, task: string): boolean {
   }
 }
 
-function armOutboundAttempt(delivery: ResultDelivery, partialReceiptId?: number): void {
-  try { armOutboundTransaction(delivery, partialReceiptId) } catch (error) {
+function armOutboundAttempt(delivery: ResultDelivery, partialReceiptId?: number): number | undefined {
+  try { return armOutboundTransaction(delivery, partialReceiptId) } catch (error) {
     if (error instanceof OpenWorkRefusal) countFinalRefusal(error)
     throw error
   }
 }
 
-function armOutboundTransaction(delivery: ResultDelivery, partialReceiptId?: number): void {
-  MSG_DB.transaction(() => {
+function armOutboundTransaction(delivery: ResultDelivery, partialReceiptId?: number): number | undefined {
+  return MSG_DB.transaction(() => {
     const now = Date.now()
     if (partialReceiptId != null) {
       const target = delivery.targets[0]
@@ -3072,7 +3083,39 @@ function armOutboundTransaction(delivery: ResultDelivery, partialReceiptId?: num
           delivery.thread_id, DELIVERY_STAMP, delivery.generations[index]).changes
       if (changed !== 1) throw new Error('Outbound request changed before send; nothing was sent')
     }
+    return now
   }).immediate()
+}
+
+// Recheck the existing attempt after a flood wait. Never arm a second attempt,
+// re-register a task, or adopt another turn while deciding whether to resend.
+function replyAttemptCurrent(delivery: ResultDelivery, armedAt: number): boolean {
+  const target = delivery.targets[0]!
+  const current = MSG_DB.query(`SELECT r.delivery_id, r.session_id, r.stamp, r.turn_id, r.response_turn_id
+    FROM delivery_results r JOIN delivery_sessions s ON s.session_id=r.session_id AND s.stamp=r.stamp
+    JOIN delivery_turns t ON t.session_id=r.session_id AND t.turn_id=coalesce(r.response_turn_id,r.turn_id)
+    WHERE r.delivery_id=? AND r.turn_id=? AND r.chat_id=? AND r.thread_id IS ? AND r.stamp=?
+      AND t.closed_at IS NULL AND r.state IN ('pending','deferred') AND r.superseded_by IS NULL
+      AND r.outbound_attempt_at=? AND r.result_generation=? AND r.outbound_attempt_generation=r.result_generation
+      AND r.final_admitted_generation IS ?`)
+    .get(target.delivery_id, target.turn_id, delivery.chat_id, delivery.thread_id, DELIVERY_STAMP,
+      armedAt, delivery.generations[0], delivery.phase === 'final' ? delivery.generations[0] : null) as ScopedRequest | null
+  return current != null && (delivery.phase !== 'final' || !scopeWork(current).length)
+}
+
+// tg-answer-check ran before the original send. A clarification queued during
+// the wait must go through its send_lock, which owns showing it to the agent.
+function newerReplyInput(delivery: ResultDelivery, armedAt: number): boolean {
+  return MSG_DB.query(`SELECT 1 FROM pending_inbound_deliveries p
+    JOIN delivery_results r ON r.delivery_id=?
+    LEFT JOIN pending_inbound_deliveries original ON original.delivery_id=r.delivery_id
+    WHERE p.state='queued' AND p.created_at>=? AND p.delivery_id<>r.delivery_id AND json_valid(p.payload)
+      AND CAST(json_extract(p.payload,'$.params.meta.chat_id') AS TEXT)=r.chat_id
+      AND CAST(json_extract(p.payload,'$.params.meta.thread_id') AS TEXT) IS r.thread_id
+      AND json_extract(p.payload,'$.params.meta.kind') IS NOT 'confirm_press'
+      AND CAST(json_extract(p.payload,'$.params.meta.user_id') AS TEXT)
+        =CAST(json_extract(coalesce(original.payload,r.request_payload),'$.params.meta.user_id') AS TEXT)
+    LIMIT 1`).get(delivery.targets[0]!.delivery_id, armedAt) != null
 }
 
 // A Bot API error response proves that no first part was accepted. A timeout
@@ -3430,7 +3473,7 @@ function resultDelivery(chat_id: string, thread_id: string | null, targets: Rece
 // by the transaction that records Telegram's acknowledgement of the whole
 // notice (registerAcknowledged, B0-a), so a notice short of that registers
 // nothing.
-// Кнопа 24605 (27.09; NOVSKY 28.09): a second acknowledgement of a request tells
+// A second acknowledgement of a request tells
 // the person nothing new. Under the receiver a progress for a request whose last
 // receipted acknowledgement is younger than this window is refused before the
 // network; shadow records what it would do and sends. After the window a real
@@ -4978,7 +5021,7 @@ async function notifyPausedBackgroundResults(): Promise<void> {
     WHERE ((r.state IN ('paused','resume_pending') AND r.recovery_reason IS NOT 'provider_auth')
       OR (r.state = 'queued' AND EXISTS (SELECT 1 FROM pending_inbound_deliveries p
           WHERE p.delivery_id = r.delivery_id AND p.state IN ('queued','offered'))))
-      -- Group talk that addressed nobody here waits for no one (Кнопа 15.09).
+      -- Group talk that addressed nobody here waits for no one.
       AND coalesce(CASE WHEN json_valid(r.request_payload)
         THEN json_extract(r.request_payload, '$.params.meta.addressed') END, '') <> 'false'
     ORDER BY r.created_at, r.delivery_id`).all() as Array<{ delivery_id: string; chat_id: string;
@@ -6364,8 +6407,7 @@ function openTurnsOfBoundSessions(): LadderTurn[] {
 // are the turn. Queue rows, last-prompt, mode and the rest of the CLI's
 // bookkeeping land while a tool call hangs too, and a headless run (entrypoint
 // sdk*) is another session. A foreground subagent works in the session's own
-// folder while its transcript stays silent (Кнопа #340 and #476: 25 and 28
-// minutes of work, then a group no_reply). A line that cannot be classified
+// folder while its transcript stays silent. A line that cannot be classified
 // counts at its file's mtime, so the ladder never interrupts work it cannot read.
 const TURN_RECORD_TYPES = new Set(['user', 'assistant', 'attachment', 'system'])
 const TURN_RECORD_WINDOWS = [64 * 1024, 16 * 1024 * 1024]
@@ -6467,7 +6509,7 @@ async function sendEscapeToSession(): Promise<boolean> {
 }
 
 async function warnTurnChats(turn: LadderTurn, idleMs: number): Promise<void> {
-  // Group talk that addressed nobody here is no one's request to reassure (Кнопа 15.09).
+  // Group talk that addressed nobody here is no one's request to reassure.
   const addressees = MSG_DB.query(
     `SELECT DISTINCT m.chat_id, m.thread_id FROM delivery_turn_messages m
      LEFT JOIN delivery_results r ON r.delivery_id = m.delivery_id
@@ -6782,7 +6824,7 @@ function settleShadow(): void {
       } else if (!grace) {
         continue
       } else if (row.closed_by === 'guard_delivered' && !outcomeSince(row.turn_id, row.chat_id, row.thread_id, row.opened_at)) {
-        // The guard may credit another request's send to this head (Кнопа, 25.09).
+        // The guard may credit another request's send to this head.
         const otherOrigin = onlyOtherOriginsSince(row.delivery_id, row.chat_id, row.thread_id, row.opened_at, row.closed_at)
         // A missing end is its own record; neither origin verdict answers for it.
         // The neutral one waits for the end, so a missing end keeps blocking.
@@ -7303,7 +7345,7 @@ function refreshMemoryIndexSoon(attempt = 0): void {
   })()
 }
 
-mcp.setRequestHandler(CallToolRequestSchema, async req => {
+mcp.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
   const args = (req.params.arguments ?? {}) as Record<string, unknown>
   // The owner's current request already authorized the change. Return its outcome to the agent,
   // which owes one normal reply; sending the internal preview here duplicates that reply and leaks IDs/versions.
@@ -7565,6 +7607,13 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         const parseMode = format === "markdownv2" ? "MarkdownV2" as const : format === "markdown" ? "Markdown" as const : undefined
 
         assertAllowedChat(chat_id)
+        class ReplyNotSent extends Error {}
+        const remainingWait = () => Math.ceil(((replyPausedUntil.get(chat_id) ?? 0) - performance.now()) / 1000)
+        const checkPause = () => {
+          const seconds = remainingWait()
+          if (seconds > 0) throw new ReplyNotSent(`Telegram 429: retry after ${seconds} seconds in this chat; nothing more was sent`)
+        }
+        checkPause() // before consuming any file continuation or task notice retry
         if (!text.length && !files.length) throw new Error('reply requires text or an attachment')
         if (args.reply_to !== undefined && (typeof args.reply_to !== 'string'
           || !/^[1-9][0-9]*$/.test(args.reply_to) || !Number.isSafeInteger(reply_to))) {
@@ -7575,7 +7624,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         )
         const topicParams = threadId != null ? { message_thread_id: threadId } : {}
 
-        for (const f of files) {
+        const checkedFile = (f: string) => {
           assertSendable(f)
           try {
             accessSync(f, constants.R_OK)
@@ -7586,7 +7635,9 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
           if (st.size > MAX_ATTACHMENT_BYTES) {
             throw new Error(`file too large: ${f} (${(st.size / 1024 / 1024).toFixed(1)}MB, max ${MAX_ATTACHMENT_BYTES / 1024 / 1024}MB)`)
           }
+          return [st.dev, st.ino, st.size, st.ctimeMs, st.mtimeMs].join(':')
         }
+        const fileVersions = files.map(checkedFile)
 
         const access = loadAccess()
         const limit = Math.max(1, Math.min(access.textChunkLimit ?? MAX_CHUNK_LIMIT, MAX_CHUNK_LIMIT))
@@ -7625,6 +7676,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
           && !chunks.length && files.length ? partialFileContinuations.get(partialFileKey) : undefined
         const partialReceiptId = partialFile?.messageId
         let outboundArmed = false
+        let armedAt: number | undefined
         const beginOutbound = (): void => {
           if (outboundArmed) return
           if (partialFile && partialFileKey) {
@@ -7633,7 +7685,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
             }
             partialFileContinuations.delete(partialFileKey)
           }
-          armOutboundAttempt(completion, partialReceiptId)
+          armedAt = armOutboundAttempt(completion, partialReceiptId)
           outboundArmed = true
         }
         // The first accepted part is a transport receipt. It does not certify
@@ -7654,6 +7706,47 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         }
         let rejectedFile = false
         let sentFiles = 0
+        let retried = false
+        const parseFailure = (error: unknown) => error instanceof GrammyError && error.error_code === 400
+          && /can.?t parse entities|can not parse/i.test(error.message)
+        // One wait per tool call, only for the precise part Telegram refused.
+        // Progress tied to a worker has its own durable retry protocol (R4-7).
+        const sendPart = async (send: () => Promise<unknown>) => {
+          for (;;) {
+            if (extra?.signal?.aborted || shuttingDown) throw new ReplyNotSent('Reply cancelled; nothing more was sent')
+            checkPause()
+            try { return await send() } catch (error) {
+              if (!(error instanceof GrammyError) || error.error_code !== 429) throw error
+              const seconds = error.parameters?.retry_after
+              if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds <= 0) throw error
+              const now = performance.now()
+              for (const [id, until] of replyPausedUntil) if (until <= now) replyPausedUntil.delete(id)
+              const deadline = now + seconds * 1000
+              replyPausedUntil.set(chat_id, Math.max(replyPausedUntil.get(chat_id) ?? 0, deadline))
+              if (retried || seconds > 35 || !extra?.signal || extra.signal.aborted || shuttingDown
+                || !DELIVERY_STAMP || armedAt == null || completion.targets.length !== 1
+                || completion.offered_id || completion.task_id || partialFile) throw error
+              retried = true
+              try {
+                // A timer can wake a little early. Wait out this refusal only,
+                // even if a concurrent send has since extended the chat pause.
+                for (let ms = deadline - performance.now(); ms > 0; ms = deadline - performance.now()) {
+                  await waitForReply(Math.ceil(ms), undefined, { signal: extra.signal })
+                }
+                assertAllowedChat(chat_id)
+                if (!replyAttemptCurrent(completion, armedAt)
+                  || files.some((f, i) => i >= sentFiles && checkedFile(f) !== fileVersions[i])) throw error
+                if (newerReplyInput(completion, armedAt)) throw new ReplyNotSent(
+                  'A newer message from this sender is queued. Read it through the normal reply check before deciding what to send. Do not repeat acknowledged parts')
+              } catch (checkError) {
+                if (checkError instanceof ReplyNotSent) throw checkError
+                throw new ReplyNotSent('Telegram rejected this part. Request, access or attachment no longer current; retry skipped')
+              }
+              if (!sentIds.length && WORKER_GATES && repeatedAcknowledgement(completion) != null)
+                throw new ReplyNotSent('Progress already acknowledged during the wait; continue with the result')
+            }
+          }
+        }
         try {
           for (let i = 0; postCaption == null && i < chunks.length; i++) {
             const shouldReplyTo =
@@ -7677,29 +7770,31 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
             let sent: unknown
             try {
               beginOutbound()
-              sent = await bot.api.sendMessage(chat_id, outText, {
+              sent = await sendPart(() => bot.api.sendMessage(chat_id, outText, {
                 ...replyParams,
                 ...(parseMode ? { parse_mode: parseMode } : {}),
-              })
+              }))
             } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err)
               // Fallback: bad markdown(v2) escaping -> Telegram "can't parse entities".
               // The model often writes RAW *bold* without escaping reserved chars (. - ( )
               // etc) -> parse fails. Auto-escape via tg-escape and resend as MarkdownV2 so
               // formatting RENDERS, instead of degrading to a plain wall with literal *. If
               // the escaper itself fails, last resort = strip escapes + send plain. 2026-05-30.
-              if (parseMode && /can.?t parse entities|can not parse/i.test(msg)) {
+              if (!parseMode || !parseFailure(err)) throw err
+              const escaped = await tgEscape(chunks[i]).catch(() => null)
+              let needsPlain = escaped == null
+              if (escaped != null) {
+                outText = escaped
                 try {
-                  outText = await tgEscape(chunks[i])
-                  beginOutbound()
-                  sent = await bot.api.sendMessage(chat_id, outText, { ...replyParams, parse_mode: 'MarkdownV2' })
-                } catch {
-                  outText = chunks[i].replace(/\\([_*\[\]()~`>#+=|{}.!-])/g, '$1')
-                  beginOutbound()
-                  sent = await bot.api.sendMessage(chat_id, outText, { ...replyParams })
+                  sent = await sendPart(() => bot.api.sendMessage(chat_id, outText, { ...replyParams, parse_mode: 'MarkdownV2' }))
+                } catch (repairError) {
+                  if (!parseFailure(repairError)) throw repairError
+                  needsPlain = true
                 }
-              } else {
-                throw err
+              }
+              if (needsPlain) {
+                outText = chunks[i].replace(/\\([_*\[\]()~`>#+=|{}.!-])/g, '$1')
+                sent = await sendPart(() => bot.api.sendMessage(chat_id, outText, { ...replyParams }))
               }
             }
             // Receipt validation/storage is outside every Markdown retry catch:
@@ -7729,9 +7824,9 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
             const kind = args.as_files !== true && PHOTO_EXTS.has(ext) && statSync(f).size <= 10 * 1024 * 1024 ? 'photo' : 'document'
             const send = (caption?: string, parse_mode?: 'MarkdownV2' | 'Markdown') => {
               const options = { ...opts, ...(caption != null ? { caption, ...(parse_mode ? { parse_mode } : {}) } : {}) }
-              return kind === 'photo'
+              return sendPart(() => kind === 'photo'
                 ? bot.api.sendPhoto(chat_id, new InputFile(f), options)
-                : bot.api.sendDocument(chat_id, new InputFile(f), options)
+                : bot.api.sendDocument(chat_id, new InputFile(f), options))
             }
             let caption = postCaption ?? undefined
             if (caption != null && parseMode === 'MarkdownV2') {
@@ -7744,8 +7839,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
               sent = await send(caption, caption != null ? parseMode : undefined)
             } catch (err) {
               // A description Telegram cannot parse as Markdown goes as plain text under the same file.
-              if (postCaption == null || !parseMode
-                || !/can.?t parse entities|can not parse/i.test(err instanceof Error ? err.message : String(err))) throw err
+              if (postCaption == null || !parseMode || !parseFailure(err)) throw err
               sent = await send(postCaption.replace(/\\([_*\[\]()~`>#+=|{}.!-])/g, '$1'))
             }
             rejectedFile = false
@@ -7754,13 +7848,15 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
             sentFiles++
           }
         } catch (error) {
-          const definitelyRejected = error instanceof GrammyError
-            && [400, 401, 403, 404, 429].includes(error.error_code)
+          const definitelyRejected = error instanceof ReplyNotSent || (error instanceof GrammyError
+            && [400, 401, 403, 404, 429].includes(error.error_code))
           const rejectedOutright = outboundArmed && sentIds.length === 0 && partialReceiptId == null
             && definitelyRejected
           if (rejectedOutright) disarmRejectedOutbound(completion)
           const acknowledgedTextId = completion.first_message_id ?? partialReceiptId
-          const canContinueFile = outboundArmed && rejectedFile && definitelyRejected
+          // A local cancellation or a newer instruction must not reserve an
+          // unsent-file continuation and hold the next message behind it.
+          const canContinueFile = outboundArmed && rejectedFile && definitelyRejected && error instanceof GrammyError
             && sentFiles === 0 && partialFileKey != null && acknowledgedTextId != null
             && MSG_DB.query(`SELECT 1 FROM delivery_receipts WHERE source='reply'
               AND message_id=? AND chat_id=? AND thread_id IS ? AND stamp IS ?
@@ -7773,7 +7869,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
           else if (outboundArmed && !rejectedOutright && completion.phase === 'final') quarantineUncertainFinal(completion)
           // Under the receiver a progress notice short of its whole acknowledgement
           // registered nothing (B0-a) and holds no fence: the fence exists for finals.
-          else if (WORKER_GATES && outboundArmed && !rejectedOutright) disarmRejectedOutbound(completion)
+          else if ((WORKER_GATES || error instanceof ReplyNotSent) && outboundArmed && !rejectedOutright) disarmRejectedOutbound(completion)
           const reason = error instanceof Error ? error.message : String(error)
           const delivery = completion.targets[0]?.delivery_id ?? 'from the request'
           const retryNotice = !completion.task_id || completion.phase !== 'progress' ? ''
@@ -7785,6 +7881,8 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
               ? `; the original background task remains registered; if it is still running, retry only the progress notice once with the same task_id and delivery_id ${delivery}; if its callback arrived, send its final result instead; do not start another task`
               : ''
           throw new Error(`reply failed; acknowledged ${sentIds.length} part(s) (ids: ${sentIds.join(', ') || 'none'}): ${reason}`
+            + (error instanceof GrammyError && error.error_code === 429 && remainingWait() > 0
+              ? `; retry after ${remainingWait()} seconds in this chat` : '')
             + (canContinueFile ? '; retry only the unsent file with the original delivery_id and empty text' : '')
             + retryNotice)
         }
@@ -8272,6 +8370,9 @@ function ownerDescriptor(session: OwnerSession): void {
 function ownerBridge(): { config: string; stop(): void } {
   const authorization = Buffer.from(`Bearer ${randomBytes(32).toString('base64url')}`)
   const sessions = new Set<string>()
+  // The HTTP bridge calls the handler directly, outside the SDK's cancellation
+  // dispatcher. A waiting reply belongs to one MCP session and one request.
+  const replies = new Map<string, AbortController>()
   const result = (id: unknown, value: unknown) => Response.json({ jsonrpc: '2.0', id, result: value })
   const failure = (id: unknown, code: number, message: string, status = 200) =>
     Response.json({ jsonrpc: '2.0', id: id ?? null, error: { code, message } }, { status })
@@ -8295,18 +8396,32 @@ function ownerBridge(): { config: string; stop(): void } {
           serverInfo: { name: 'telegram', version: '1' }, instructions: MCP_SERVER_INSTRUCTIONS.instructions } },
           { headers: { 'Mcp-Session-Id': session } })
       }
-      if (!sessions.has(request.headers.get('mcp-session-id') ?? '')) return new Response('MCP session required', { status: 400 })
-      if (id === undefined) return new Response(null, { status: 202 })
+      const session = request.headers.get('mcp-session-id') ?? ''
+      if (!sessions.has(session)) return new Response('MCP session required', { status: 400 })
+      if (id === undefined) {
+        if (message.method === 'notifications/cancelled') replies.get(JSON.stringify([session, message.params?.requestId]))?.abort()
+        return new Response(null, { status: 202 })
+      }
       if (message.method === 'ping') return result(id, {})
       if (message.method === 'tools/list') return result(id, await mcpHandlers.get(ListToolsRequestSchema)!({ method: 'tools/list', params: {} }))
       if (message.method !== 'tools/call') return failure(id, -32601, 'Method not found')
       const name = message.params?.name, args = message.params?.arguments
       if (typeof name !== 'string' || (args !== undefined && (typeof args !== 'object' || args === null || Array.isArray(args)))) return failure(id, -32602, 'Invalid tool call')
       if (ownerDeliveryPending(args)) return result(id, { isError: true, content: [{ type: 'text', text: 'This message is still being handed to you; retry the call in a moment.' }] })
+      const key = name === 'reply' ? JSON.stringify([session, id]) : null
+      if (key && replies.has(key)) return failure(id, -32600, 'Reply already in progress')
       try {
-        return result(id, await mcpHandlers.get(CallToolRequestSchema)!({ method: 'tools/call', params: { name, arguments: args } }))
+        let extra
+        if (key) {
+          const controller = new AbortController()
+          replies.set(key, controller)
+          extra = { signal: AbortSignal.any([controller.signal, request.signal]) }
+        }
+        return result(id, await mcpHandlers.get(CallToolRequestSchema)!({ method: 'tools/call', params: { name, arguments: args } }, extra))
       } catch (error) {
         return result(id, { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }] })
+      } finally {
+        if (key) replies.delete(key)
       }
     },
     error() { return new Response('Request failed', { status: 500 }) },
@@ -8314,7 +8429,10 @@ function ownerBridge(): { config: string; stop(): void } {
   const url = `http://127.0.0.1:${server.port}/mcp`
   return {
     config: JSON.stringify({ mcpServers: { [OWNER_BRIDGE_NAME]: { type: 'http', url, headers: { Authorization: authorization.toString() } } } }),
-    stop: () => server.stop(true),
+    stop: () => {
+      for (const controller of replies.values()) controller.abort()
+      server.stop(true)
+    },
   }
 }
 
@@ -8670,11 +8788,39 @@ bot.on('my_chat_member', async ctx => {
   // chats). The bot speaks in a group when it is mentioned, replied to or asked to introduce itself.
 })
 
-// A command copied from a code block arrives as code, without a bot_command entity, so no
-// bot.command below sees it: Арти 10.10 sent «/unstick … close» twice and the model said «OK».
+// A single publisher owns installation and restarts. It verifies all three scopes,
+// skips unchanged lists and never needs the token on the command line.
+let menuSyncRunning = false
+let menuSyncNeeded = false
+let ownerSeenDuringSync = false
+function syncTelegramMenu(ownerMessage = false): void {
+  if (ownerMessage && menuSyncRunning) { ownerSeenDuringSync = true; return }
+  if (menuSyncRunning || (ownerMessage && !menuSyncNeeded)) return
+  menuSyncRunning = true
+  menuSyncNeeded = false
+  const publisher = join(homedir(), 'bin', 'set-tg-commands')
+  execFile('python3', [publisher], {
+    timeout: 120_000, env: { ...process.env, TELEGRAM_STATE_DIR: STATE_DIR,
+      TG_CORPORATE_SESSIONS: CORPORATE_ENABLED ? '1' : '0' },
+  }, error => {
+    menuSyncRunning = false
+    if (error) {
+      process.stderr.write('telegram channel: command menu not verified\n')
+      // A new bot may not know the private chat until its owner's first DM.
+      menuSyncNeeded = !ownerMessage
+    }
+    const retry = ownerSeenDuringSync && menuSyncNeeded
+    ownerSeenDuringSync = false
+    if (retry) syncTelegramMenu(true)
+  })
+}
+
 bot.use(async (ctx, next) => {
   const message = ctx.message
-  const command = message?.text != null && !message.forward_origin ? /^\/unstick(?:@\w+)?(?=\s|$)/u.exec(message.text)?.[0] : undefined
+  if ((menuSyncNeeded || menuSyncRunning) && message?.chat.type === 'private'
+    && String(message.from?.id) === recoveryOwnerId()) syncTelegramMenu(true)
+  // Commands pasted from a code block can arrive without a bot_command entity.
+  const command = message?.text != null && !message.forward_origin ? /^\/(?:unstick|health)(?:@\w+)?(?=\s|$)/u.exec(message.text)?.[0] : undefined
   if (command && !message!.entities?.some(entity => entity.type === 'bot_command' && entity.offset === 0)) {
     message!.entities = [{ type: 'bot_command', offset: 0, length: command.length }, ...(message!.entities ?? [])]
   }
@@ -8687,16 +8833,14 @@ bot.command('health', async (ctx, next) => {
   const isolationActivated = readCorporateIsolationActivated()
   if (!CORPORATE_ENABLED && !isolationActivated) {
     if (!allowed.ownerDirect) return next()
-    await ctx.reply(`Telegram працює.\nНеперевірених відповідей після перезапуску: ${uncertainOutboundCount()}.\nЗафіксованих помилок прийому: ${corporateIntakeFailureCount()}.`)
+    const ok = controlText('Telegram працює.', 'Связь с Telegram работает.', 'Połączenie z Telegramem działa.', 'Telegram is connected.')
+    await ctx.reply(ok + '\n' + healthDetails())
     return
   }
   const corporate = await corporateRuntimeReady()
   const key = allowed.ownerDirect ? undefined : allowed.conversationKey
   const base = formatGatewayHealth(allowed.ownerDirect, corporate?.health(key), isolationActivated)
-  const count = allowed.ownerDirect ? uncertainOutboundCount() : 0
-  await ctx.reply(allowed.ownerDirect
-    ? `${base}\nНеперевірених відповідей після перезапуску: ${count}.\nЗафіксованих помилок прийому: ${corporateIntakeFailureCount()}.`
-    : base, inboundTopicOptions(ctx))
+  await ctx.reply(allowed.ownerDirect ? base + '\n' + healthDetails() : base, inboundTopicOptions(ctx))
 })
 
 bot.command('unstick', async (ctx, next) => {
@@ -8746,7 +8890,7 @@ bot.command('unstick', async (ctx, next) => {
       const closed = corporate.closeBlockedJob
         ? await corporate.closeBlockedJob(match[1]!.toLowerCase(), match[2]!.toLowerCase(), allowed.senderId) : 'idle'
       await ctx.reply(closed === 'closed'
-        ? 'Запит закрито, автор отримав повідомлення про це.'
+        ? 'Запит закрито.'
         : closed === 'owner_only' ? ownerOnly
           : 'Цей запит уже не заблокований або не належить указаній сесії. Нічого не змінено.')
       return
@@ -8811,11 +8955,11 @@ const BOT_MENU_COMMANDS = ['fix', 'relogin', 'health', 'unstick', 'restart'] as 
 const BOT_COMMAND_COPY: Record<string, { menu: readonly string[]; connected: string; help: string; status: string }> = {
   ru: {
     menu: [
-      'Оживить бота, если молчит — работает, даже когда он не отвечает',
-      'Прислать новую ссылку для входа — работает, даже когда бот не отвечает',
-      'Состояние Telegram и очереди; в режиме компании — без модели',
-      'Разблокировать запрос; в режиме компании — только эту сессию',
-      'Перезапустить бота (нужен работающий бот)',
+      'Перезапустить, если бот молчит',
+      'Войти в Claude заново',
+      'Проверить связь с Telegram',
+      'Разблокировать запрос в этом чате',
+      'Обычный перезапуск бота',
     ],
     connected: 'Ты уже подключён — просто напиши мне, что нужно.',
     help: 'Сообщения, которые ты присылаешь сюда, передаются в подключённую сессию Claude Code. '
@@ -8825,11 +8969,11 @@ const BOT_COMMAND_COPY: Record<string, { menu: readonly string[]; connected: str
   },
   pl: {
     menu: [
-      'Ożyw bota, gdy milczy — działa nawet wtedy, gdy nie odpowiada',
-      'Wyślij nowy link do logowania — działa nawet wtedy, gdy bot nie odpowiada',
-      'Stan Telegrama i kolejki; w trybie firmowym — bez modelu',
-      'Odblokuj prośbę; w trybie firmowym — tylko tę sesję',
-      'Uruchom bota ponownie (bot musi działać)',
+      'Bot nie odpowiada — uruchom ponownie',
+      'Zaloguj się ponownie do Claude',
+      'Sprawdź połączenie z Telegramem',
+      'Odblokuj prośbę w tym czacie',
+      'Uruchom bota ponownie',
     ],
     connected: 'Jesteś już połączony — po prostu napisz, czego potrzebujesz.',
     help: 'Wiadomości, które tu wysyłasz, trafiają do połączonej sesji Claude Code. '
@@ -8839,11 +8983,11 @@ const BOT_COMMAND_COPY: Record<string, { menu: readonly string[]; connected: str
   },
   en: {
     menu: [
-      'Revive the bot when it is silent — works even when it does not answer',
-      'Send a fresh sign-in link — works even when the bot does not answer',
-      'Telegram and queue status; in company mode — without the model',
-      'Unblock a request; in company mode — this session only',
-      'Restart the bot (the bot must be running)',
+      'Restart if the bot stops replying',
+      'Sign in to Claude again',
+      'Check the Telegram connection',
+      'Unblock a request in this chat',
+      'Restart the bot normally',
     ],
     connected: "You're already connected — just write to me what you need.",
     help: 'Messages you send here go to the connected Claude Code session. '
@@ -8961,14 +9105,62 @@ bot.command('start', async ctx => {
   )
 })
 
+function controlText(uk: string, ru: string, pl: string, en: string): string {
+  return ({ ru, pl, en } as Record<string, string>)[ownerNoticeLocale()] ?? uk
+}
+
+function healthDetails(): string {
+  const unknown = uncertainOutboundCount()
+  const failures = corporateIntakeFailureCount()
+  return controlText(
+    `Неперевірених відповідей після перезапуску: ${unknown}.\nЗафіксованих помилок прийому: ${failures}.`,
+    `Ответов без подтверждения доставки после перезапуска: ${unknown}.\nОшибок при получении сообщений: ${failures}.`,
+    `Odpowiedzi bez potwierdzenia po restarcie: ${unknown}.\nBłędy odbioru wiadomości: ${failures}.`,
+    `Replies with delivery unconfirmed after restart: ${unknown}.\nMessage reception errors: ${failures}.`)
+}
+
+function staleCodeNotice(): string {
+  return controlText('Цей код не підходить. Скористайся останнім посиланням.',
+    'Этот код не подходит. Используй последнюю ссылку для входа.',
+    'Ten kod nie pasuje. Użyj ostatniego linku do logowania.', 'This code does not match. Use the latest sign-in link.')
+}
+
+function unavailableCommandNotice(): string {
+  return controlText('Ця команда недоступна в цьому чаті.', 'В этом чате команда недоступна.',
+    'Ta komenda nie jest dostępna na tym czacie.', 'This command is unavailable in this chat.')
+}
+
+function menuHelp(owner: boolean, company: boolean, admin: boolean): string {
+  const commands = (localizedBotMenu() ?? [
+    { command: 'fix', description: 'Перезапустити, якщо бот мовчить' },
+    { command: 'relogin', description: 'Відновити вхід у Claude' },
+    { command: 'health', description: 'Перевірити зв’язок із Telegram' },
+    { command: 'unstick', description: 'Розблокувати запит у цьому чаті' },
+    { command: 'restart', description: 'Звичайний перезапуск бота' },
+  ]).filter(item => item.command !== 'relogin' || !apiKeyAccess())
+  const show = new Set(owner ? ['health', 'fix', 'restart', 'relogin'] :
+    [...(company ? ['health', 'unstick'] : []), ...(admin ? ['restart', 'relogin'] : [])])
+  const lines = commands.filter(item => show.has(item.command)).map(item => '/' + item.command + ' — ' + item.description)
+  if (owner) lines.push(({
+    ru: 'Сначала попробуй /health. Если ответ уже пришёл, /fix может пропустить перезапуск. После /fix автоперезапуски приостанавливаются на 15 минут. /restart запускает бота заново без этой паузы. Обе команды могут прервать работу во всех чатах. Проверяю их раз в минуту.',
+    en: 'Try /health first. A reply can cancel /fix. After /fix, automatic restarts pause for 15 minutes. /restart skips this pause. Both commands can interrupt all chats. I check them once a minute.',
+    pl: 'Zacznij od /health. Jeśli odpowiedź już dotarła, /fix może pominąć restart. Po /fix automatyczne restarty są wstrzymane na 15 minut. /restart działa bez tej przerwy. Obie komendy mogą przerwać pracę we wszystkich czatach. Sprawdzam je co minutę.',
+  } as Record<string, string>)[ownerNoticeLocale()] ?? 'Спочатку спробуй /health. Якщо відповідь уже надійшла, /fix може пропустити перезапуск. Після /fix автоматичні перезапуски призупиняються на 15 хвилин. /restart перезапускає без цієї паузи. Обидві команди можуть перервати роботу в усіх чатах. Перевіряю їх щохвилини.')
+  return lines.length ? '\n\n' + lines.join('\n') : ''
+}
+
 bot.command('help', async ctx => {
-  if (!dmCommandGate(ctx)) return
-  await ctx.reply(botCommandCopy()?.help ??
+  const allowed = dmCommandGate(ctx)
+  if (!allowed) return
+  const { senderId, access } = allowed
+  const admin = !!access.superadmins?.includes(senderId) && access.admins.includes(senderId) && access.allowFrom.includes(senderId)
+  const guide = menuHelp(senderId === recoveryOwnerId(), CORPORATE_ENABLED, admin)
+  await ctx.reply((botCommandCopy()?.help ??
     `Повідомлення, які ти надсилаєш сюди, передаються до підключеної сесії Claude Code. ` +
     `Текст і фото пересилаються; відповіді та реакції повертаються сюди.\n\n` +
     `/start — інструкція з підключення\n` +
     `/status — перевірити стан підключення`
-  )
+  ) + guide)
 })
 
 bot.command('status', async ctx => {
@@ -9699,8 +9891,7 @@ bot.on('edited_message', async ctx => {
       WHERE delivery_runtime.updated_at <= ?`)
       .run(`edit_notice:${ctx.chat.id}:${ctx.from.id}`, String(edited.message_id), now, now - EDIT_NOTICE_COOLDOWN_MS).changes
     if (claimed !== 1) return
-    // Worded without the agent's gender, in the owner's notice language (Кнопа, 01.12.2026: she rewrote
-    // «врахував» in her plugin cache, and the byte check of the plugin stopped her automatic restarts).
+    // Worded without the agent's gender, in the owner's notice language. Editing the cached plugin would block updates.
     await ctx.reply(await ownerNotice('queue.edit_resend', 'Бачу правку. Щоб її було враховано, надішли новим повідомленням.'), {
       ...inboundTopicOptions(ctx),
       reply_parameters: { message_id: edited.message_id, allow_sending_without_reply: true },
@@ -10418,8 +10609,16 @@ async function handleInbound(
   // A forwarded message carries somebody else's words: one line says whose, in
   // the history and for the agent, and a forwarded command never runs as one.
   // The owner's own login code keeps its bare form for the login rescue.
+  const currentLoginCode = isOwnerLoginCode(chat_id, String(from.id), ctx.chat?.type ?? '', text)
+  if (!currentLoginCode && ctx.chat?.type === 'private' && !attachment
+    && /^[A-Za-z0-9_.-]{15,}#[A-Za-z0-9_-]+$/.test(text.trim())) {
+    // A previous link can still be open in a browser after a second /relogin.
+    // Never queue a stale credential as a prompt or quote it in a reply.
+    await ctx.reply(staleCodeNotice())
+    return
+  }
   const forwardedFrom = ctx.message?.forward_origin
-    && !isOwnerLoginCode(chat_id, String(from.id), ctx.chat?.type ?? '', text)
+    && !currentLoginCode
     ? forwardOrigin(ctx.message.forward_origin) : undefined
   if (forwardedFrom) text = `Переслано від ${forwardedFrom}:\n${text}`
 
@@ -10494,11 +10693,20 @@ async function handleInbound(
   // Service control belongs to the out-of-band recovery workers, not the model.
   // Keep the input in messages.db for that worker, but never block the task FIFO
   // with /relogin, /restart, /unstick or expose this flow's OAuth code to the model.
-  if (isOwnerServiceControlInput(chat_id, String(from.id), ctx.chat?.type ?? '', text)) {
+  if (currentLoginCode || isOwnerServiceControlInput(chat_id, String(from.id), ctx.chat?.type ?? '', text)) {
     assertServiceInputPersisted()
     // /stop is the one control the receiver performs itself (R12); the rest
     // stays with the recovery workers.
     if (/^\/stop$/iu.test(text.trim())) await stopLiveTurn(ctx)
+    return
+  }
+
+  // The command menu is a convenience, never an access check. A stale
+  // command from a guest or group must not become an owner-model task.
+  if (!attachment && /^\/(?:restart|unstick|fix|health|relogin)(?:@\w+)?$/iu.test(text.trim())) {
+    if (result.action === 'deliver') {
+      await ctx.reply(unavailableCommandNotice(), inboundTopicOptions(ctx))
+    }
     return
   }
 
@@ -10570,7 +10778,7 @@ async function handleInbound(
   // A group that hands the bot every message (requireMention false) hands it
   // people talking to each other too. Such a message addressed nobody here: the
   // model sees addressed="false" as observation, and no service notice about it
-  // goes to the group (Кнопа 03.09 and 15.09).
+  // goes to the group.
   const continues = result.action === 'deliver' ? result.continues : undefined
   // A file that continues its author's own mention asked the bot as much as the mention did.
   const unaddressed = ctx.chat?.type !== 'private' && !isMentioned(ctx, access.mentionPatterns)
@@ -10818,22 +11026,7 @@ void (async () => {
           // onStart means Telegram is ready; the cached factory resumes saved jobs.
           void corporateRuntimeReady()
           process.stderr.write(`telegram channel: polling as @${info.username}\n`)
-          // The stock three describe a pairing flow this kit does not use, and they
-          // are published to all_private_chats on every start — a narrower scope
-          // than the menu set-tg-commands writes, so they silently won and the
-          // owner was offered commands that do nothing instead of the ones that
-          // recover a wedged bot. Publish ours from the same place, so a restart
-          // restores the right menu instead of overwriting it.
-          void bot.api.setMyCommands(
-            (localizedBotMenu() ?? [
-              { command: 'fix', description: 'Оживити бота, якщо мовчить — працює навіть коли він не відповідає' },
-              { command: 'relogin', description: 'Надіслати свіже посилання для входу — працює навіть коли бот не відповідає' },
-              { command: 'health', description: 'Стан Telegram і черги; у корпоративному режимі — без моделі' },
-              { command: 'unstick', description: 'Розблокувати запит; у корпоративному режимі — лише цю сесію' },
-              { command: 'restart', description: 'Перезапустити бота (потрібен активний бот)' },
-            ]).filter(item => item.command !== 'relogin' || !apiKeyAccess()),
-            { scope: { type: 'all_private_chats' } },
-          ).catch(() => {})
+          syncTelegramMenu()
         },
       })
       return // bot.stop() was called — clean exit from the loop

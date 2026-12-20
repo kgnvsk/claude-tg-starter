@@ -1045,6 +1045,12 @@ runuser -u "$AGENT_USER" -- env HOME="$H" \
 # END managed skill installation
 "${AGENT_HOME_WRITE[@]}" copy 600 \
   "$KIT/assets/product/runtime.json" "$H/.claude/product/runtime.json"
+notice_product="$(python3 "$PRODUCT_CONFIG" get productId)"
+case "$notice_product" in
+  premium|premium-individual)
+    "${AGENT_HOME_WRITE[@]}" copy 644 "$KIT/COPYRIGHT.md" "$H/.claude/product/COPYRIGHT.md"
+    ;;
+esac
 "${AGENT_HOME_WRITE[@]}" copy 600 \
   "$KIT/assets/product/managed-plugins.json" \
   "$H/.claude/product/managed-plugins.json"

@@ -28,10 +28,14 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "042a347f9ffd6e6fdc413297fc8cee499ecf41626d01ffb76ba678efcf80f08b"
+    "19982d087c87cf7f8c4325bab6c21ceba0eb188adfde7b9498765101be9d1612"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # The golden before Before chat-specific recovery menus and a single verified command publisher.
+        "62e93f9b9bb5bf74e4d7ad03f970f0870966897c45ab13b02c764e0388554c0f",
+        # The golden before retrying confirmed Telegram flood waits.
+        "042a347f9ffd6e6fdc413297fc8cee499ecf41626d01ffb76ba678efcf80f08b",
         # The golden before new sessions for refused talks and tries of far limits, released as 2026-12-19.299cedf373db.
         "0e415e0af843db4533266eb5515830e4ca13912ba22f64fd99c4fe63757ce842",
         # The golden before images could go as files (as_files), released as 2026-12-17.8e7dac33aa37.

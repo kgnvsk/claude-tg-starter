@@ -46,14 +46,17 @@ the chat does not go silent (Mani, 03.11.2026). Measured on CLI 2.1.317: a bare 
 `$VAR/` followed by a glob, another variable, a slash or nothing (`"$OUT"/*`, `"$DIR/$FILE"`), `$VAR/` plus a
 top-level folder name (`"$X"/tmp`), a whole `$(…)` or backtick target, a relative `…/*` with `..`, and a
 relative `…/*` after a `cd` the CLI cannot follow (an expansion, `~`, `..`, a glob, a flag or a folder that does not exist yet). `"$OUT"/frames/*`, `~/x/*`,
-`./v/*`, `*.png` and `frames/*` after `cd` into an existing folder run without a question and pass. The way out
+`./v/*`, `*.png` and `frames/*` after `cd` into an existing folder of the session run without a question and pass.
+A `cd` to a folder outside the session's folder, by its real path, is one the CLI cannot follow either: CLI 2.1.280,
+2.1.317 and 2.1.352 all asked for `cd /home/agent/work/x && rm -f out/*` with the session in the vault, and a
+`mkdir` before the rm changed nothing (Yasha Creative 18–19.12; probe against a fake model 20.12.2026). The way out
 is a new `mktemp -d` directory, or the full path in rm itself with every variable as `${VAR:?}`. Other targets
 still go through Claude's own deletion checks; this is a narrow liveness guard, not a replacement for them.
 
 It also refuses to cut a photo out with a local model. rembg with BiRefNet takes 8–13 GB on a processor: the server
-ran out of memory and the whole bot died with the work (Кнопа 20.11, Яша 66 times, Верні 8 times in a week, 17.12.2026).
+ran out of memory and the whole bot died with the work.
 The rule in the instructions was not enough: helpers copy the model out of their old project scripts. The way out is
-~/bin/codex-image-cutout, so where that command is not installed nothing is refused.
+~/bin/codex-image-cutout. A missing helper in Premium must not enable an unsafe fallback.
 
 Bypass (rarely needed): touch ~/.claude/state/no-nested-claude-guard.bypass
 """
@@ -745,9 +748,10 @@ WHOLE_FOLDER = re.compile(r"(?:^|/)\*+/*$")
 PARENT = re.compile(r"(?:^|/)\.\.(?:/|$)")
 
 
-def changed_dir(here: str, words, pushed: list):
+def changed_dir(here: str, words, pushed: list, root: str):
     """Folder after this cd/pushd/popd, or None when the CLI cannot follow it statically: an expansion,
-    ~, .., a glob, a flag, a wrapper or env word in front, or a folder that does not exist yet."""
+    ~, .., a glob, a flag, a wrapper or env word in front, a folder that does not exist yet, or one whose real
+    path is outside the session's folder `root`."""
     name, args = str(words[0]), [str(word) for word in words[1:]]
     if name == "popd":
         return pushed.pop() if not args and pushed else None
@@ -757,6 +761,14 @@ def changed_dir(here: str, words, pushed: list):
         return None
     target = os.path.normpath(os.path.join(here, args[0]))
     if not os.path.isdir(target):
+        return None
+    # shortcut: extra working folders (--add-dir) count as outside, so a cleanup there is refused needlessly;
+    # read them in if a session keeps cleaning such a folder.
+    real, top = os.path.realpath(target), os.path.realpath(root)
+    try:
+        if os.path.commonpath([real, top]) != top:
+            return None
+    except ValueError:  # another drive: not the session's folder, and the scan must go on
         return None
     if name == "pushd":
         pushed.append(here)
@@ -775,33 +787,14 @@ def whole_substitution(word) -> bool:
     return found and re.fullmatch(r"[/*.]*", rest) is not None
 
 
-def mkdir_targets(args):
-    """Only mkdir operands, excluding a separate mode and keeping names after --."""
-    words = iter(args)
-    for word in words:
-        if word == "--":
-            yield from words
-            return
-        if word == "--mode" or re.fullmatch(r"-[pvZ]*m", word):
-            next(words, None)
-        elif not word.startswith("-") or word == "-":
-            yield word
-
-
 def asks_in_terminal(word, state: dict) -> bool:
-    """An rm target the CLI stops on for confirmation, including a freshly prepared output folder."""
+    """An rm target the CLI stops on for confirmation."""
     text = str(word)
     if EMPTY_VARIABLE_ROOT.match(text) or whole_substitution(word):
         return True
     if not word.star or text.startswith(("/", "~", "$")) or not WHOLE_FOLDER.search(text):
         return False
-    here = state["here"]
-    if here is None or re.fullmatch(r"(?:\./)*\*+/*", text) or PARENT.search(text):
-        return True
-    # CLI 2.1.280 stopped twice on cd /existing && mkdir -p img && rm -f img/*.
-    # Match the directory, not every relative glob following an unrelated mkdir.
-    parent = os.path.dirname(text.rstrip("/"))
-    return os.path.normpath(os.path.join(here, parent)) in state.get("prepared", ())
+    return state["here"] is None or re.fullmatch(r"(?:\./)*\*+/*", text) is not None or PARENT.search(text) is not None
 
 
 def cwd_wide_cleanup(cmd: str, state: dict, depth: int = 0) -> bool:
@@ -811,40 +804,50 @@ def cwd_wide_cleanup(cmd: str, state: dict, depth: int = 0) -> bool:
     whole command in written order, nested code included: CLI 2.1.317 still asked after an untraceable cd inside
     ( … ), { …; } | cat, a background `&`, bash -c or $(…), and after a later cd into an existing folder (probe
     03.11.2026). A redirection's target is no command word, but its $(…) runs.
+    A cd inside nested code (( … ), bash -c, $(…), a script) leaves the rest of the line untraceable even when the
+    CLI could follow it there: CLI 2.1.280, 2.1.317 and 2.1.352 asked for `bash -c 'cd sub'; cd bin && rm -f out/*`
+    and for `(cd sub); cd bin && rm -f out/*` (probe 20.12.2026). Inside, the nested code is followed as usual.
     The CLI asks even with bypassPermissions, and before a background/timeout applies. Do not suggest an approval
     bypass: generated files need a new work directory. Parser gaps still reach the CLI's unchanged safeguard.
     """
     if depth > MAX_UNWRAP_DEPTH:
         return False
     tokens, scripts = lex(cmd)
-    unread, words = list(scripts), []
+    unread, words, group = list(scripts), [], []
+
+    def nested(code: str) -> bool:
+        outer = state.get("moved", False)
+        state["moved"] = False
+        found = cwd_wide_cleanup(code, state, depth + 1)
+        if state["moved"]:
+            state["here"] = None
+        state["moved"] = outer or state["moved"]
+        return found
 
     def asks(words) -> bool:
         nonlocal unread
         mine = [script for script in unread if script.command and script.command[0] is words[0]]
         unread = [script for script in unread if all(script is not read for read in mine)]
-        if any(cwd_wide_cleanup(code, state, depth + 1) for code in [*(sub for w in words for sub in w.subs), *mine]):
+        if any(nested(code) for code in [*(sub for w in words for sub in w.subs), *mine]):
             return True
         exe, rest = executed(words)
         if exe in CHANGE_DIR:
-            state["here"] = state["here"] and changed_dir(state["here"], words, state["pushed"])
-            return False
-        if exe == "mkdir" and state["here"]:
-            state.setdefault("prepared", set()).update(
-                os.path.normpath(os.path.join(state["here"], path))
-                for path in mkdir_targets(rest))
+            state["moved"] = True
+            if group:
+                group[-1] = True
+            state["here"] = state["here"] and changed_dir(state["here"], words, state["pushed"], state["root"])
             return False
         if exe == "rm":
             return any(asks_in_terminal(word, state) for word in rest)
         return exe in SHELL_WRAPPERS and any(
-            re.fullmatch(r"-[a-zA-Z]*c", word) and cwd_wide_cleanup(rest[i + 1], state, depth + 1)
+            re.fullmatch(r"-[a-zA-Z]*c", word) and nested(rest[i + 1])
             for i, word in enumerate(rest[:-1]))
 
     for k, token in enumerate([*tokens, ";"]):
         if isinstance(token, Word) and not (keyword(token) and command_start(tokens, k)):
             if not (k and is_operator(tokens[k - 1]) and REDIRECT.fullmatch(tokens[k - 1])):
                 words.append(token)
-            elif any(cwd_wide_cleanup(sub, state, depth + 1) for sub in token.subs):
+            elif any(nested(sub) for sub in token.subs):
                 return True
             continue
         if is_operator(token) and REDIRECT.fullmatch(token):
@@ -852,8 +855,15 @@ def cwd_wide_cleanup(cmd: str, state: dict, depth: int = 0) -> bool:
         if words and asks(words):
             return True
         words = []
+        # A subshell's cd ends with it; the CLI then follows nothing after it.
+        if token == "(":
+            group.append(False)
+        elif token == ")" and group and group.pop():
+            state["here"] = None
+            if group:
+                group[-1] = True
     # ponytail: a script whose reader the walk did not see is read after the whole line.
-    return any(cwd_wide_cleanup(script, state, depth + 1) for script in unread)
+    return any(nested(script) for script in unread)
 
 
 CUTOUT = os.path.expanduser("~/bin/codex-image-cutout")
@@ -922,6 +932,15 @@ def cuts_out_locally(cmd: str, here: str, depth: int = 0) -> bool:
     return any(cuts_out_locally(script, here, depth + 1) for script in scripts)
 
 
+def premium_profile() -> bool:
+    try:
+        with open(os.path.expanduser("~/.claude/product/runtime.json"), encoding="utf-8") as src:
+            profile = json.load(src)
+        return isinstance(profile, dict) and profile.get("productId") in ("premium", "premium-individual")
+    except (OSError, ValueError):
+        return False
+
+
 def main() -> None:
     try:
         data = json.load(sys.stdin)
@@ -940,8 +959,16 @@ def main() -> None:
     cwd = data.get("cwd")
     here = cwd if isinstance(cwd, str) and cwd else os.getcwd()
     try:
-        cutout = os.path.exists(CUTOUT) and cuts_out_locally(cmd, here)
+        cutout = cuts_out_locally(cmd, here)
     except Exception:  # a parser gap must never block or break a command
+        cutout = False
+    if cutout and not os.path.isfile(CUTOUT):
+        if premium_profile():
+            deny(
+                "Засіб GPT для вирізання фону на фото не встановлено. Перевір наявний дозволений шлях "
+                "через GPT. Якщо його немає, скажи, чого бракує. Не встановлюй і не запускай важку локальну "
+                "модель замість нього — сервер може вичерпати пам’ять. Виконай решту завдання."
+            )
         cutout = False
     if cutout:
         deny(
@@ -954,7 +981,8 @@ def main() -> None:
         )
 
     try:
-        cleanup = cwd_wide_cleanup(cmd, {"here": here, "pushed": []})
+        # The CLI gives hooks the session's folder; the shell's own folder may be one of its subfolders.
+        cleanup = cwd_wide_cleanup(cmd, {"here": here, "pushed": [], "root": os.environ.get("CLAUDE_PROJECT_DIR") or here})
     except Exception:  # a parser gap must never block or break a command
         cleanup = False
     if cleanup:
@@ -962,8 +990,8 @@ def main() -> None:
             "🚫 НЕВИЗНАЧЕНА ПАПКА ВИДАЛЕННЯ: на цьому `rm` Claude зупиниться на підтвердженні в терміналі, якого "
             "людина в чаті не бачить, і чат замовкне. Так буває з `rm … *` у поточній папці, з `\"$змінна\"/*` "
             "чи `\"$папка/$файл\"`, з `rm \"$(…)\"`, з `../…/*` і з `папка/*` після `cd`, який Claude не може простежити "
-            "(змінна, `~`, ще не створена папка). Також не очищай `папка/*` після `mkdir -p папка` "
-            "в тій самій команді. Фон і timeout цього не усувають.\n\n"
+            "(змінна, `~`, ще не створена папка або папка поза робочою папкою сесії, як `~/work/…`). "
+            "Фон і timeout цього не усувають.\n\n"
             "Для сканів, рендерів і чернеток створи нову папку: `work=$(mktemp -d)`, а результати пиши в неї. "
             "Не очищай стару папку перед початком і не повторюй цю команду. Якщо справді треба видалити файли, "
             "назви їх повним шляхом прямо в `rm`, без `cd` перед ним, а кожну змінну пиши як `${змінна:?}`: "

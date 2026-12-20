@@ -124,6 +124,7 @@ PROC_ROOT = Path("/proc")
 
 URL_TIMEOUT_S = 75        # waiting for the OAuth URL to appear in CLI output
 CODE_TIMEOUT_S = 600      # waiting for the owner to send the code back
+MANUAL_SLOT_SECONDS = 45  # let an in-flight status probe or Telegram send finish
 DEBOUNCE_S = 1200         # min gap between rescue attempts
 # One automatic link per outage. After it, only the owner's /relogin may
 # start another flow; an ignored link must not become a stream of reminders.
@@ -362,9 +363,12 @@ def bot_token() -> str:
     token = poller_token()
     if token:
         return token
-    for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-        if line.startswith("TELEGRAM_BOT_TOKEN="):
-            return line.split("=", 1)[1].strip()
+    try:
+        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+            if line.startswith("TELEGRAM_BOT_TOKEN="):
+                return line.split("=", 1)[1].strip()
+    except (OSError, UnicodeError):
+        pass
     return ""
 
 
@@ -375,25 +379,29 @@ def owner_chat() -> str:
             configured = next((line.split("=", 1)[1].strip()
                 for line in ENV_FILE.read_text(encoding="utf-8").splitlines()
                 if line.startswith("OWNER_CHAT_ID=")), "")
-        except OSError:
+        except (OSError, UnicodeError):
             configured = ""
-    if configured:
-        return configured
-    data = json.loads(ACCESS_FILE.read_text(encoding="utf-8"))
-    admins = data.get("admins") or []
-    if admins:
-        return str(admins[0])
-    allow = data.get("allowFrom") or []
-    return str(allow[0]) if allow else ""
+    if not configured:
+        # Legacy installations put the owner first in admins. An allowed
+        # correspondent alone must never receive a login link.
+        try:
+            data = json.loads(ACCESS_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        admins = data.get("admins") if isinstance(data, dict) else None
+        configured = str(admins[0]) if isinstance(admins, list) and admins else ""
+    return configured if re.fullmatch(r"[1-9][0-9]{0,19}", configured) else ""
 
 
 def manual_relogin_chat(chat: str) -> bool:
     """A manually chosen OAuth recipient must hold the role right now."""
-    if not re.fullmatch(r"[1-9]\d{0,19}", chat):
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", chat):
         return False
     try:
         primary = owner_chat()
     except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not primary:
         return False
     if chat == primary:
         return True
@@ -552,16 +560,31 @@ def stopped_auth_transport():
         os.close(fd)
 
 
-def publish_auth_input(chat: str, state: str, since_ms: int) -> None:
+def publish_auth_input(chat: str, state: str, since_ms: int) -> dict:
     """Let the receiver keep this flow's code out of the model's FIFO."""
     AUTH_INPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     temporary = AUTH_INPUT_FILE.with_name(f".auth-input-{os.getpid()}.tmp")
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    marker = {"owner_chat_id": chat, "since_ms": since_ms,
+              "expires_at": since_ms + CODE_TIMEOUT_S * 1000,
+              "state_sha256": hashlib.sha256(state.encode()).hexdigest()}
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump({"owner_chat_id": chat, "since_ms": since_ms,
-                   "expires_at": since_ms + CODE_TIMEOUT_S * 1000,
-                   "state_sha256": hashlib.sha256(state.encode()).hexdigest()}, handle)
+        json.dump(marker, handle)
     os.replace(temporary, AUTH_INPUT_FILE)
+    return marker
+
+
+def clear_auth_input(marker: dict) -> None:
+    """Still under the rescue lock, retire only this waiter's marker."""
+    try:
+        info = AUTH_INPUT_FILE.lstat()
+        if stat.S_ISREG(info.st_mode) and info.st_size <= 1024:
+            if json.loads(AUTH_INPUT_FILE.read_bytes()) == marker:
+                AUTH_INPUT_FILE.unlink()
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        log("could not retire login input marker")
 
 
 def settle_auth_control_deliveries(chat: str, auth_code: str = "", since_ms: int = 0) -> int:
@@ -727,16 +750,74 @@ def save_state() -> None:
     STATE_FILE.write_text(json.dumps({"ts": time.time(), "pid": os.getpid()}))
 
 
-def acquire_lock() -> int | None:
-    """Allow only one interactive OAuth flow per agent."""
-    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(LOCK_FILE, os.O_CREAT | os.O_RDWR, 0o600)
+def _try_lock(path: Path) -> int | None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         os.close(descriptor)
         return None
     return descriptor
+
+
+def acquire_lock() -> int | None:
+    """Allow only one interactive OAuth flow per agent."""
+    return _try_lock(LOCK_FILE)
+
+
+def wait_for_manual_slot(chat: str) -> int | None:
+    """One current manual request can ask the old flow to yield. A crash
+    releases the request lock too, so no stale cancellation flag remains."""
+    deadline = time.monotonic() + MANUAL_SLOT_SECONDS
+    request = LOCK_FILE.with_suffix(".manual")
+    pending = _try_lock(request)
+    while pending is None:
+        # A brief shared status probe by the current login also excludes a
+        # writer. Only another exclusive waiter already owns this request.
+        if manual_retry_waiting() or time.monotonic() >= deadline:
+            return None
+        time.sleep(0.02)
+        pending = _try_lock(request)
+    try:
+        while time.monotonic() < deadline and manual_relogin_chat(chat):
+            descriptor = acquire_lock()
+            if descriptor is not None:
+                return descriptor
+            time.sleep(0.2)
+        return None
+    finally:
+        os.close(pending)
+
+
+def manual_retry_waiting() -> bool:
+    try:
+        probe = os.open(LOCK_FILE.with_suffix(".manual"), os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return False
+    try:
+        fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(probe)
+
+
+def yield_login(pid: int) -> bool:
+    """Only before submitting a code, and only our own unreaped PTY child."""
+    if not manual_retry_waiting():
+        return False
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        os.waitpid(pid, 0)
+    except ChildProcessError:
+        pass
+    log("previous login yielded to a manual retry")
+    return True
 
 
 def owner_wrote_since(since_ms: int) -> bool:
@@ -762,7 +843,7 @@ def wait_code_from_owner(chat: str, since_ms: int, state: str = "",
         switching = bool(switching_from)
     deadline = time.time() + CODE_TIMEOUT_S
     while time.time() < deadline:
-        if manual_target and not manual_relogin_chat(chat):
+        if manual_retry_waiting() or (manual_target and not manual_relogin_chat(chat)):
             return ""
         # A desktop operator may complete a separate login while this rescue is
         # waiting on its own OAuth code. Stop immediately instead of sending a
@@ -825,18 +906,40 @@ def login_outcome(switching_from: str, switched_to: str, warn: str,
             "login landed, account unverified, transport verified")
 
 
-def main(force: bool = False, chat_override: str | None = None) -> int:
-    # Nooman, 13.11.2026: Claude Code on a key from apiKeyHelper has no Claude login to restore, and Anthropic allows
-    # no claude.ai login inside another company's product, so no link goes out, whoever asks; nor when the settings
-    # that would tell cannot be read.
+def login_disabled(chat: str | None) -> bool:
+    """Recheck the login method after waiting or starting the CLI. A key
+    or unreadable settings never permit a Claude sign-in link."""
     access = _NOTICE_MODULE.api_key_access(AGENT_ROOT)
-    if access is not False:
-        log("Claude Code runs on an API key; no login link" if access else "Claude settings unreadable; no login link")
+    if access is False:
+        return False
+    log("Claude Code runs on an API key; no login link" if access else "Claude settings unreadable; no login link")
+    if chat and manual_relogin_chat(chat):
+        token = bot_token()
+        if token:
+            send(token, chat, say("relogin.api_key",
+                 "Я працюю за ключем доступу. Вхід у Claude не потрібен, посилання не буде. "
+                 "Якщо є збій, опиши його мені.") if access else say("relogin.settings_unreadable",
+                 "Не вдалося прочитати налаштування Claude на сервері, тому посилання для входу не надсилаю."))
+    return True
+
+
+def main(force: bool = False, chat_override: str | None = None) -> int:
+    if login_disabled(chat_override if force else None):
         return 0
     lock_descriptor = acquire_lock()
     if lock_descriptor is None:
-        log("another rescue flow is active")
-        return 0
+        if not (force and chat_override and manual_relogin_chat(chat_override)):
+            log("another rescue flow is active")
+            return 0
+        lock_descriptor = wait_for_manual_slot(chat_override)
+        if lock_descriptor is None:
+            if manual_relogin_chat(chat_override):
+                send(bot_token(), chat_override, say("relogin.busy",
+                     "Ще завершується попередній вхід. Нове посилання не створено. Повтори /relogin за хвилину."))
+            return 1
+        if login_disabled(chat_override):
+            os.close(lock_descriptor)
+            return 0
     if chat_override is not None and (not force or not manual_relogin_chat(chat_override)):
         log("manual relogin recipient no longer authorized")
         os.close(lock_descriptor)
@@ -930,6 +1033,8 @@ def main(force: bool = False, chat_override: str | None = None) -> int:
     url = ""
     end = time.time() + URL_TIMEOUT_S
     while time.time() < end and not url:
+        if yield_login(pid):
+            return 0
         ready, _, _ = select.select([fd], [], [], 1)
         if ready:
             try:
@@ -941,9 +1046,14 @@ def main(force: bool = False, chat_override: str | None = None) -> int:
             output += chunk
             url = extract_url(output.decode(errors="replace"))
 
+    if yield_login(pid):
+        return 0
     if not url:
         os.kill(pid, signal.SIGKILL)
         log("no oauth url captured; waiting for /relogin")
+        if chat_override is not None and manual_relogin_chat(chat):
+            send(token, chat, say("relogin.unavailable",
+                 "Не вдалося розпочати вхід. Нове посилання не надіслано. Повтори /relogin за хвилину."))
         try:
             STATE_FILE.unlink()
         except OSError:
@@ -954,26 +1064,29 @@ def main(force: bool = False, chat_override: str | None = None) -> int:
     state = state_match.group(1) if state_match else ""
 
     since_ms = int(time.time() * 1000)
-    if chat_override is not None and not manual_relogin_chat(chat):
+    if login_disabled(chat_override):
         os.kill(pid, signal.SIGKILL)
-        log("manual relogin recipient revoked before link delivery")
+        return 0
+    if (chat_override is not None and not manual_relogin_chat(chat)) or (
+            chat_override is None and chat != owner_chat()):
+        os.kill(pid, signal.SIGKILL)
+        log("login recipient revoked before link delivery")
         return 1
-    publish_auth_input(chat, state, since_ms)
     if renew_when:
         current = (f" ({switching_from if show_account_identity else say('auth.hidden', 'приховано')})"
                    if switching_from else "")
-        outcome = send(token, chat, say("auth.renew_link",
+        message = say("auth.renew_link",
              "🔐 Оновлюю мій вхід у Claude. Поточний вхід{current} діє до {when} і до того працює далі:\n"
              "1) Відкрий посилання нижче та увійди до ТОГО САМОГО облікового запису Claude.\n"
              "2) Скопіюй код зі сторінки.\n"
              "3) Надішли мені сюди код ОДНИМ повідомленням (лише код, без слів).\n\n"
              "{url}\n\n"
              "⏳ Чекаю код 10 хвилин. Не встигнеш — напиши /relogin, надішлю свіже посилання.",
-             current=current, when=renew_when, url=url))
+             current=current, when=renew_when, url=url)
     elif switching:
         current = (f" ({switching_from if show_account_identity else say('auth.hidden', 'приховано')})"
                    if switching_from else "")
-        outcome = send(token, chat, say("auth.switch_link",
+        message = say("auth.switch_link",
              "🔐 Перемикаю обліковий запис Claude за твоєю командою. Поточний вхід{current} "
              "працює, доки не завершиш новий:\n"
              "1) Відкрий посилання нижче та увійди до ПОТРІБНОГО облікового запису Claude.\n"
@@ -981,32 +1094,35 @@ def main(force: bool = False, chat_override: str | None = None) -> int:
              "3) Надішли мені сюди код ОДНИМ повідомленням (лише код, без слів).\n\n"
              "{url}\n\n"
              "⏳ Чекаю код 10 хвилин. Передумав — нічого не надсилай, усе залишиться як є. "
-             "Свіже посилання — командою /relogin.", current=current, url=url))
+             "Свіже посилання — командою /relogin.", current=current, url=url)
     else:
-        outcome = send(token, chat, say("auth.link",
+        message = say("auth.link",
              "🔐 Термін дії моєї авторизації Claude завершився. Віднови її за хвилину, без SSH:\n"
              "1) Відкрий посилання нижче та увійди до свого облікового запису Claude.\n"
              "2) Скопіюй код зі сторінки.\n"
              "3) Надішли мені сюди код ОДНИМ повідомленням (лише код, без слів).\n\n"
              "{url}\n\n"
              "⏳ Чекаю код 10 хвилин. Якщо не встигнеш або посилання втратить чинність — просто напиши мені "
-             "/relogin, і я відразу надішлю свіже (скільки завгодно разів).", url=url))
-    if outcome == "refused":
-        os.kill(pid, signal.SIGKILL)
-        if not force:
-            try:
-                ATTEMPTS_FILE.unlink()
-            except OSError:
-                pass
-        log("oauth url NOT delivered (Telegram refused); the next attempt follows the debounce")
-        return 1
-    # An unconfirmed send may have reached the owner: the same flow keeps waiting for its code
-    # and the link is not sent again (Codex AGENTS 03.10, #175 P1-1).
-    log("oauth url sent to authorized chat; waiting for code" if outcome == "delivered"
-        else "oauth url send unconfirmed (it may have arrived); waiting for code")
-
-    code = wait_code_from_owner(chat, since_ms, state, switching_from, chat_override is not None,
-                                switching=switching)
+             "/relogin, і я відразу надішлю свіже (скільки завгодно разів).", url=url)
+    marker = publish_auth_input(chat, state, since_ms)
+    try:
+        outcome = send(token, chat, message)
+        if outcome == "refused":
+            os.kill(pid, signal.SIGKILL)
+            if not force:
+                try:
+                    ATTEMPTS_FILE.unlink()
+                except OSError:
+                    pass
+            log("oauth url NOT delivered (Telegram refused); the next attempt follows the debounce")
+            return 1
+        # An unconfirmed send may have arrived. Keep waiting without sending another link.
+        log("oauth url sent to authorized chat; waiting for code" if outcome == "delivered"
+            else "oauth url send unconfirmed (it may have arrived); waiting for code")
+        code = wait_code_from_owner(chat, since_ms, state, switching_from, chat_override is not None,
+                                    switching=switching)
+    finally:
+        clear_auth_input(marker)
     if code is None:
         try:
             os.kill(pid, signal.SIGKILL)
@@ -1027,6 +1143,16 @@ def main(force: bool = False, chat_override: str | None = None) -> int:
             success_log="rescue completed by another login flow; transport verified",
             account_switched=distinct_account(switching_from, auth_email()),
         )
+    if yield_login(pid):
+        return 0
+    if code and ((chat_override is not None and not manual_relogin_chat(chat)) or (
+            chat_override is None and chat != owner_chat())):
+        os.kill(pid, signal.SIGKILL)
+        log("login recipient revoked before code submission")
+        return 1
+    if code and login_disabled(chat_override):
+        os.kill(pid, signal.SIGKILL)
+        return 1
     if not code:
         os.kill(pid, signal.SIGKILL)
         if not force:

@@ -9,14 +9,18 @@ the owner got to it — instead of waiting for the next auto-tick (or the agent,
 which may be brain-dead), the owner just types /relogin and gets a fresh link now.
 
 Fires `claude-auth-rescue --force` (bypasses the logged-in check and debounce).
-Only the configured owner can trigger it. Never logs message text.
+Only the configured owner or a currently verified superadmin in their own
+private chat can trigger it. Never logs message text.
 """
+import fcntl
 import json
 import os
 import re
 import sqlite3
 import subprocess
+import tempfile
 import time
+from contextlib import closing
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -32,7 +36,7 @@ def notice(key: str, ukrainian: str, **values) -> str:
             "agent_notice_locale", Path(__file__).resolve().with_name("agent_notice_locale.py"))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        return module.notice_text(key, ukrainian, home=HOME).format(**values)
+        return module.notice_text(key, ukrainian, home=AGENT_ROOT).format(**values)
     except Exception:
         return ukrainian.format(**values)
 
@@ -46,7 +50,7 @@ def developer_told(text: str, key: str) -> str:
             "agent_notice_locale", Path(__file__).resolve().with_name("agent_notice_locale.py"))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        return module.tell_developer(text, key, home=HOME)
+        return module.tell_developer(text, key, home=AGENT_ROOT)
     except Exception:
         return text
 
@@ -61,7 +65,7 @@ def api_key_access() -> bool | None:
             "agent_notice_locale", Path(__file__).resolve().with_name("agent_notice_locale.py"))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        return module.api_key_access(HOME)
+        return module.api_key_access(AGENT_ROOT)
     except Exception:
         return None
 AGENT_ROOT = Path(os.environ.get("AGENT_ROOT", str(HOME)))
@@ -109,19 +113,26 @@ def env_val(key: str) -> str:
 
 def owner() -> str:
     configured = os.environ.get("OWNER_CHAT_ID", env_val("OWNER_CHAT_ID"))
-    if configured:
-        return configured
-    data = json.loads(ACCESS_FILE.read_text(encoding="utf-8"))
-    ids = data.get("admins") or data.get("allowFrom") or []
-    return str(ids[0]) if ids else ""
+    if not configured:
+        # Older installs recorded the owner as the first admin. Guests in
+        # allowFrom are not a fallback when the owner record is missing.
+        try:
+            data = json.loads(ACCESS_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        admins = data.get("admins") if isinstance(data, dict) else None
+        configured = str(admins[0]) if isinstance(admins, list) and admins else ""
+    return configured if re.fullmatch(r"[1-9][0-9]{0,19}", configured) else ""
 
 
 def control_chats(primary: str) -> set[str]:
+    if not primary:
+        return set()
     allowed = {primary}
     try:
         access = json.loads(ACCESS_FILE.read_text(encoding="utf-8"))
         admins, admitted, superadmins = (access[key] for key in ("admins", "allowFrom", "superadmins"))
-        if not all(isinstance(items, list) and all(isinstance(item, str) and re.fullmatch(r"[1-9]\d{0,19}", item)
+        if not all(isinstance(items, list) and all(isinstance(item, str) and re.fullmatch(r"[1-9][0-9]{0,19}", item)
                                                    for item in items) for items in (admins, admitted, superadmins)):
             return allowed
         allowed.update((set(superadmins) & set(admins) & set(admitted)) - {primary})
@@ -143,78 +154,104 @@ def send(chat: str, text: str) -> None:
 
 
 def main() -> int:
-    if not MESSAGES_DB.exists() or not RESCUE.exists():
+    if not MESSAGES_DB.exists():
         return 0
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    lock = os.open(STATE_FILE.with_suffix(".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        return scan()
+    finally:
+        os.close(lock)
+
+
+def checkpoint(cursor: tuple[int, int]) -> None:
+    with tempfile.NamedTemporaryFile(mode="w", dir=STATE_FILE.parent, delete=False) as out:
+        json.dump({"ts": cursor[0], "rowid": cursor[1]}, out)
+    os.replace(out.name, STATE_FILE)
+
+
+def scan() -> int:
     primary = owner()
     if not primary:
         return 0
     try:
-        last = int(json.loads(STATE_FILE.read_text(encoding="utf-8"))["ts"])
-    except Exception:
-        last = int((time.time() - 120) * 1000)  # first run: only look 2 min back
+        saved = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        # A legacy timestamp covered every message in that millisecond.
+        last = int(saved["ts"]), int(saved.get("rowid", 2**63 - 1))
+    except (OSError, ValueError, TypeError, KeyError):
+        last = int((time.time() - 120) * 1000), 0
 
     try:
-        conn = sqlite3.connect(f"file:{MESSAGES_DB}?mode=ro", uri=True, timeout=2)
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(messages)")}
-        chats = control_chats(primary) if "user_id" in columns else {primary}
-        placeholders = ",".join("?" for _ in chats)
-        rows = conn.execute(
-            f"SELECT ts,text,chat_id FROM messages WHERE chat_id IN ({placeholders}) AND direction='in' "
-            + ("AND chat_id=user_id " if "user_id" in columns else "")
-            + "AND ts>? ORDER BY ts", (*sorted(chats), last)).fetchall()
-        conn.close()
+        with closing(sqlite3.connect(f"file:{MESSAGES_DB}?mode=ro", uri=True, timeout=2)) as conn:
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(messages)")}
+            chats = control_chats(primary) if "user_id" in columns else {primary}
+            placeholders = ",".join("?" for _ in chats)
+            rows = conn.execute(
+                f"SELECT ts,rowid,text,chat_id FROM messages WHERE chat_id IN ({placeholders}) AND direction='in' "
+                + ("AND chat_id=user_id " if "user_id" in columns else "")
+                + "AND (ts,rowid)>(?,?) ORDER BY ts,rowid", (*sorted(chats), *last)).fetchall()
     except Exception:
         return 0
 
     # One OAuth flow may run at a time. Keep every authorized requester visible
     # when several people asked before this cron tick.
-    requests: dict[str, int] = {}
+    requests: dict[str, tuple[int, int]] = {}
     newest = last
-    for ts, text, sender_chat in rows:
-        newest = max(newest, ts)
+    for ts, rowid, text, sender_chat in rows:
+        newest = (ts, rowid)
         if text and TRIGGER.match(text.strip()):
-            requests[sender_chat] = ts
-
-    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    STATE_FILE.write_text(json.dumps({"ts": newest}))
+            requests[sender_chat] = newest
 
     authorized = control_chats(owner())
     requests = {chat: ts for chat, ts in requests.items() if chat in authorized}
-    access = api_key_access() if requests else False
+    if not requests:
+        if newest != last:
+            checkpoint(newest)
+        return 0
+    access = api_key_access()
     if access is not False:
+        checkpoint(newest)
         # No login flow: the answer carries no state, and the owner may simply ask again.
-        text = (notice("relogin.api_key", "Вхід у Claude тут не потрібен: я працюю з моделлю за ключем доступу. "
-                                          "Якщо я мовчу, напиши /fix; якщо не допоможе — напиши нам.") if access else
+        text = (notice("relogin.api_key", "Я працюю за ключем доступу. Вхід у Claude не потрібен, "
+                                          "посилання не буде. Якщо є збій, опиши його мені.") if access else
                 developer_told(notice("relogin.settings_unreadable", "Не вдалося прочитати налаштування Claude на "
                                       "сервері, тому посилання для входу не надсилаю. Напиши нам — це треба "
                                       "подивитися."), "relogin.settings_unreadable"))
         for chat in requests:
             send(chat, text)
         return 0
-    if requests:
-        chat = max(requests, key=requests.get)
-        # exactly ONE live login flow: kill any stale one first (no verifier clobber)
-        subprocess.run(["pkill", "-f", "claude auth login"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for stale in (AGENT_ROOT / "logs/auth-rescue.state",):
-            try:
-                stale.unlink()
-            except OSError:
-                pass
+    chat = max(requests, key=requests.get)
+    # Only the previous rescue knows its own login child and whether it is
+    # safe to stop. Never signal unrelated CLI sessions by their command line.
+    try:
+        if not RESCUE.is_file() or not os.access(RESCUE, os.X_OK):
+            raise FileNotFoundError
         subprocess.Popen(
             ["/usr/bin/timeout", "900", str(RESCUE), "--force", "--chat", chat],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=True)
-        # Network notices can each block for 15 seconds. The rescue must be
-        # running before any send, or the 55-second cron deadline can consume
-        # checkpointed requests without starting the login flow.
-        for superseded in requests:
-            if superseded != chat:
-                send(superseded, notice("relogin.superseded",
-                                        "⚠️ Одночасно надійшов запит на вхід з іншого дозволеного чату. "
-                                        "Запускаю одне нове посилання там; повтори /relogin пізніше, "
-                                        "якщо потрібне окреме посилання."))
-        send(chat, notice("relogin.starting", "🔄 Запускаю повторний вхід — за кілька секунд надішлю свіже посилання."))
+    except OSError:
+        # A missing runner can persist through every cron tick. Report the
+        # failure once per command, never replay a stale login after repair.
+        checkpoint(newest)
+        failure = notice("relogin.unavailable", "Не вдалося розпочати вхід. Нове посилання не надіслано. "
+                                                "Повтори /relogin за хвилину.")
+        for requester in requests:
+            send(requester, failure)
+        return 1
+    checkpoint(newest)
+    # Network notices can each block for 15 seconds. Launch before sending.
+    send(chat, notice("relogin.starting", "🔄 Запит на повторний вхід отримано."))
+    for superseded in requests:
+        if superseded != chat:
+            send(superseded, notice("relogin.superseded",
+                                    "⚠️ Одночасно надійшов запит на вхід з іншого дозволеного чату. "
+                                    "Запускаю одне нове посилання там; повтори /relogin пізніше, "
+                                    "якщо потрібне окреме посилання."))
     return 0
 
 

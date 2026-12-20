@@ -462,25 +462,25 @@ ENGLISH_NOTICES["compaction.notice"] = "One moment, I'm compacting our conversat
 # The bot's command menu (set-tg-commands; the receiver publishes the same texts on every start). Борис,
 # 31.10.2026: his Russian agent showed the Ukrainian menu.
 RUSSIAN_NOTICES.update({
-    "menu.fix": "Оживить бота, если молчит — работает, даже когда он не отвечает",
-    "menu.relogin": "Прислать новую ссылку для входа — работает, даже когда бот не отвечает",
-    "menu.health": "Состояние Telegram и очереди; в режиме компании — без модели",
-    "menu.unstick": "Разблокировать запрос; в режиме компании — только эту сессию",
-    "menu.restart": "Перезапустить бота (нужен работающий бот)",
+    "menu.fix": "Перезапустить, если бот молчит",
+    "menu.relogin": "Войти в Claude заново",
+    "menu.health": "Проверить связь с Telegram",
+    "menu.unstick": "Разблокировать запрос в этом чате",
+    "menu.restart": "Обычный перезапуск бота",
 })
 POLISH_NOTICES.update({
-    "menu.fix": "Ożyw bota, gdy milczy — działa nawet wtedy, gdy nie odpowiada",
-    "menu.relogin": "Wyślij nowy link do logowania — działa nawet wtedy, gdy bot nie odpowiada",
-    "menu.health": "Stan Telegrama i kolejki; w trybie firmowym — bez modelu",
-    "menu.unstick": "Odblokuj prośbę; w trybie firmowym — tylko tę sesję",
-    "menu.restart": "Uruchom bota ponownie (bot musi działać)",
+    "menu.fix": "Bot nie odpowiada — uruchom ponownie",
+    "menu.relogin": "Zaloguj się ponownie do Claude",
+    "menu.health": "Sprawdź połączenie z Telegramem",
+    "menu.unstick": "Odblokuj prośbę w tym czacie",
+    "menu.restart": "Uruchom bota ponownie",
 })
 ENGLISH_NOTICES.update({
-    "menu.fix": "Revive the bot when it is silent — works even when it does not answer",
-    "menu.relogin": "Send a fresh sign-in link — works even when the bot does not answer",
-    "menu.health": "Telegram and queue status; in company mode — without the model",
-    "menu.unstick": "Unblock a request; in company mode — this session only",
-    "menu.restart": "Restart the bot (the bot must be running)",
+    "menu.fix": "Restart if the bot stops replying",
+    "menu.relogin": "Sign in to Claude again",
+    "menu.health": "Check the Telegram connection",
+    "menu.unstick": "Unblock a request in this chat",
+    "menu.restart": "Restart the bot normally",
 })
 # agent-rules: one conversation's rules too long to pass on whole (a hand-edited set); {size} is filled in.
 RUSSIAN_NOTICES["rules.overflow"] = ("⚠️ Правила одной из бесед агента слишком длинные, чтобы передать их целиком ({size} знаков). "
@@ -556,9 +556,9 @@ _LATER_NOTICES = {
         "Claude odrzuca moje zapytania, a restart nie pomaga. Napisz do nas — trzeba to sprawdzić ręcznie.",
         "Claude is refusing my requests and a restart doesn't help. Write to us — this needs a hands-on look."),
     "health.limit": (
-        "Упёрся в лимит аккаунта. Он сам отпустит; напиши /health, чтобы увидеть когда.",
-        "Wyczerpałem limit konta. Sam się odnowi; napisz /health, żeby zobaczyć kiedy.",
-        "I've hit the account limit. It will lift by itself; send /health to see when."),
+        "Упёрся в лимит аккаунта. Когда он сбросится, смогу отвечать снова.",
+        "Wyczerpałem limit konta. Sam się odnowi i znów będę odpowiadać.",
+        "The account limit has been reached. I can reply again when it resets."),
     "health.relogin_needed": (
         "Меня разлогинило — нужен новый вход. Напиши /relogin, и я пришлю ссылку.",
         "Zostałem wylogowany — potrzebne jest ponowne logowanie. Napisz /relogin, a wyślę link.",
@@ -737,9 +737,17 @@ _LATER_NOTICES = {
         "⚠️ A sign-in request came from another allowed chat at the same time. I'm starting one new link there; repeat "
         "/relogin later if you need a separate link."),
     "relogin.starting": (
-        "🔄 Запускаю повторный вход — через несколько секунд пришлю свежую ссылку.",
-        "🔄 Uruchamiam ponowne logowanie — za kilka sekund wyślę świeży link.",
-        "🔄 Starting a new sign-in — I'll send a fresh link in a few seconds."),
+        "🔄 Начинаю повторный вход.",
+        "🔄 Przyjęto prośbę o ponowne logowanie.",
+        "🔄 Received your request to sign in again."),
+    "relogin.busy": (
+        "Ещё завершается предыдущий вход. Новая ссылка ещё не готова. Повтори /relogin через минуту.",
+        "Poprzednie logowanie nadal trwa. Nowy link nie jest jeszcze gotowy. Powtórz /relogin za minutę.",
+        "The previous sign-in is still in progress. No new link was created. Try /relogin again in a minute."),
+    "relogin.unavailable": (
+        "Не удалось начать вход. Новая ссылка не отправлена. Повтори /relogin через минуту.",
+        "Nie udało się rozpocząć logowania. Nowy link nie został wysłany. Powtórz /relogin za minutę.",
+        "I couldn’t start sign-in. I didn’t send a new link. Try /relogin again in a minute."),
     "schedule.topic_refused": (
         "⚠️ Не удалось доставить запланированное сообщение в тему {thread} (задача {task}). Telegram отклонил его. В "
         "общий чат сообщение не отправлялось; проверь тему и задачу.",
@@ -913,6 +921,10 @@ _LATER_NOTICES = {
         "Done: the first backup is uploaded and verified. From now on the automatic backup runs once a day at 22:00 "
         "Lisbon time and keeps the 14 latest backups in the private repository. Access keys to services are not part "
         "of the backup."),
+    "backup.reminder_check": (
+        "Свежая резервная копия не подтверждена. Напиши «проверь бэкап», и я проверю последнюю попытку.",
+        "Brak potwierdzenia aktualnej kopii zapasowej. Napisz „sprawdź kopię”, a sprawdzę ostatnią próbę.",
+        "I couldn't confirm a recent backup. Say “check my backup” and I'll check the last attempt."),
     "backup.chat_unconfirmed": (
         "Первая копия не подтверждена. Настройки сохранены. Попроси меня проверить бекап — посмотрю, что с ним.",
         "Pierwsza kopia nie została potwierdzona. Ustawienia są zapisane. Poproś mnie o sprawdzenie backupu — "
@@ -1242,14 +1254,10 @@ API_KEY_NOTICES = {
     "queue.subscription_required": tuple("⚠️ " + text for text in _KEY_CLOSED),
     "queue.billing": tuple("⚠️ " + text for text in _KEY_CREDITS),
     "relogin.api_key": (
-        "Вхід у Claude тут не потрібен: я працюю з моделлю за ключем доступу. Якщо я мовчу, напиши /fix; якщо не "
-        "допоможе — напиши нам.",
-        "Вход в Claude здесь не нужен: я работаю с моделью по ключу доступа. Если я молчу, напиши /fix; если не "
-        "поможет — напиши нам.",
-        "Logowanie do Claude nie jest tu potrzebne: pracuję z modelem na kluczu dostępu. Jeśli milczę, napisz /fix; "
-        "jeśli to nie pomoże — napisz do nas.",
-        "No Claude sign-in is needed here: I work with the model on an access key. If I'm silent, send /fix; if that "
-        "doesn't help, write to us."),
+        "Я працюю за ключем доступу. Вхід у Claude не потрібен, посилання не буде. Якщо є збій, опиши його мені.",
+        "Я работаю по ключу доступа. Вход в Claude не нужен, ссылки не будет. Если есть сбой, опиши его мне.",
+        "Korzystam z klucza dostępu. Logowanie do Claude nie jest potrzebne, więc nie będzie linku. Jeśli coś nie działa, opisz mi problem.",
+        "I use an access key. There’s no need to sign in to Claude, so there’s no sign-in link. If something isn’t working, tell me what happened."),
 }
 
 

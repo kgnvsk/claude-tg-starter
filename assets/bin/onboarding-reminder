@@ -101,6 +101,53 @@ def backup_status() -> str:
     return "unavailable"
 
 
+def backup_message() -> str | None:
+    """A full recovery snapshot and the optional Git memory mirror are separate.
+
+    Check the snapshot only when a reminder is due. Never mark the Git mirror
+    configured on this evidence, and never forward helper output to the chat.
+    """
+    def notice(key, fallback):
+        return _NOTICE_MODULE.notice_text(key, fallback, home=HOME)
+
+    def check_needed():
+        return notice("backup.reminder_check", "Свіжу резервну копію не підтверджено. Напиши «перевір бекап», і я перевірю останню спробу.")
+
+    helper = HOME / "bin/agent-full-backup"
+    if not helper.exists() and not helper.is_symlink():
+        state_dir = HOME / ".local/state/agent-full-backup"
+        if any((state_dir / name).exists() for name in ("config.json", "state.json")):
+            return check_needed()
+        return notice("reminder.memory_backup", BACKUP_REMINDER_TEXT)
+    if not helper.is_file() or helper.is_symlink():
+        return check_needed()
+    try:
+        result = subprocess.run(
+            [str(helper), "status", "--json"], cwd=HOME, capture_output=True, timeout=4,
+        )
+        if result.returncode or len(result.stdout) > 65536:
+            return check_needed()
+        status = json.loads(result.stdout)
+    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        return check_needed()
+    if not isinstance(status, dict) or status.get("ok") is not True:
+        return check_needed()
+    if status.get("configured") is False and status.get("enabled") is False:
+        return notice("reminder.memory_backup", BACKUP_REMINDER_TEXT)
+    if status.get("configured") is not True or status.get("keySaved") is not True:
+        return check_needed()
+    if status.get("enabled") is False:
+        return notice("backup.progress_ready", "Доступ налаштовано. Автоматичний бекап ще не ввімкнено.")
+    if status.get("enabled") is not True:
+        return check_needed()
+    if status.get("running") is True:
+        return None
+    if (status.get("fresh") is True and status.get("lastCopyMatchesPolicy") is True
+            and status.get("lastSuccessAt") and not status.get("lastError") and not status.get("interrupted")):
+        return None
+    return check_needed()
+
+
 def save_state(state: dict) -> None:
     STATE.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_name = tempfile.mkstemp(
@@ -185,9 +232,10 @@ for name, feature in features.items():
 if not due:
     raise SystemExit(0)
 
-messages = [(_NOTICE_MODULE.notice_text(
-    "reminder.memory_backup", BACKUP_REMINDER_TEXT, home=HOME
-), ["memory_backup"])]
+message = backup_message()
+if message is None:
+    raise SystemExit(0)
+messages = [(message, ["memory_backup"])]
 
 state_changed = False
 for text, names in messages:
