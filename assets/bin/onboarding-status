@@ -20,7 +20,15 @@ HOME = Path.home()
 STATE = HOME / ".claude/onboarding-state.json"
 ENV_FILE = HOME / ".claude/channels/telegram/.env"
 RUNTIME = HOME / ".claude/product/runtime.json"
-VOICE_MODEL = "gpt-4o-mini-transcribe"
+LOCAL = (Path.home() / ".claude/nooman-models").is_file()
+VOICE_MODEL = "Parakeet Ultra" if LOCAL else "gpt-transcribe"
+LOCAL_READY = False
+if LOCAL:
+    import runpy
+    try:
+        LOCAL_READY = runpy.run_path("/opt/nooman-models/client.py")["ready"]()
+    except OSError:
+        pass
 PINNED_BIGQUERY_VERSION = "3.42.2"
 SQL_READONLY_DOCTOR_TIMEOUT = 20
 PLUGIN_DOCTOR_TIMEOUT = 5
@@ -250,6 +258,11 @@ def memory_core_details() -> dict[str, object]:
 
 
 def memory_semantic_details() -> dict[str, object]:
+    if LOCAL:
+        enabled = not os.path.lexists(ENV_FILE.parent / "memory-embeddings-refused")
+        return {"status": ("configured" if LOCAL_READY else "unavailable") if enabled else "disabled",
+                "provider": "local-e5" if enabled else "local-keyword", "ownerConsent": enabled,
+                "keyConfigured": False, "disableCommand": "~/bin/memory-embeddings-config disable"}
     try:
         values = strict_env_values()
         consent = values.get("MEMORY_EMBEDDINGS_OPENAI", "") or "disabled"
@@ -341,10 +354,10 @@ def semantic_index_details() -> dict[str, object]:
                 return {**unavailable, "indexStatus": "invalid-index"}
             # The shared index uses 512 float32 dimensions for this model.
             total, valid = connection.execute(
-                "SELECT count(*), coalesce(sum(CASE WHEN length(e.vector)=2048 THEN 1 ELSE 0 END), 0) "
+                "SELECT count(*), coalesce(sum(CASE WHEN length(e.vector)=? THEN 1 ELSE 0 END), 0) "
                 "FROM documents d LEFT JOIN embeddings e ON e.doc_id=d.doc_id AND e.model=? "
                 "WHERE d.source='vault'",
-                ("text-embedding-3-small",),
+                (1536, "multilingual-e5-small-int8-v1") if LOCAL else (2048, "text-embedding-3-small"),
             ).fetchone()
     except (OSError, sqlite3.Error, ValueError, TypeError):
         return {**unavailable, "indexStatus": "invalid-index"}
@@ -355,6 +368,9 @@ def semantic_index_details() -> dict[str, object]:
 
 
 def voice_runtime_ready() -> bool:
+    if LOCAL:
+        return LOCAL_READY and bool(shutil.which("ffmpeg")) and all(
+            os.access(HOME / "bin" / name, os.X_OK) for name in ("transcribe", "transcribe-full", "transcribe-telegram"))
     return (
         env_has("OPENAI_API_KEY")
         and all(os.access(HOME / "bin" / name, os.X_OK) for name in ("transcribe", "transcribe-telegram"))
@@ -720,7 +736,7 @@ check_values = {
         and semantic_memory.get("indexStatus") == "ready"
     ),
     "voice_transcription": (
-        voice_runtime_ready if "voice_transcription" in REQUIRED_CHECKS
+        voice_runtime_ready if LOCAL or "voice_transcription" in REQUIRED_CHECKS
         else lambda: env_has("OPENAI_API_KEY")
     ),
     "meeting_secretary": lambda: env_has("RECALL_API_KEY"),
@@ -899,6 +915,7 @@ project_status_labels = {
     "unknown": "стан невідомий",
 }
 semantic_provider_labels = {
+    "local-e5": "локальний пошук за змістом",
     "openai": "OpenAI",
     "local-keyword": "локальний пошук за ключовими словами",
 }
@@ -984,7 +1001,7 @@ optional_hints = {
         "~/bin/growth-analytics-doctor"
     ),
     "voice_transcription": (
-        "підключити OpenAI API key для розпізнавання голосових повідомлень"
+        "перевірити локальне розпізнавання голосу" if LOCAL else "підключити OpenAI API key для розпізнавання голосових повідомлень"
     ),
     "meeting_secretary": "підключити Recall.ai API key",
     "memory_backup": "налаштувати зовнішній git remote для пам’яті",

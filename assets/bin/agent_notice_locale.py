@@ -68,6 +68,7 @@ RUSSIAN_NOTICES = {
     ),
     "queue.accepted": "Принял, отвечу чуть позже",
     "queue.edit_resend": "Вижу правку. Пришли её новым сообщением — тогда я её учту.",
+    "join.request": "Заявка на вступление в группу",
     "queue.login_refused": (
         "⚠️ Claude не принимает мой вход, поэтому запросы сейчас не выполняются. Все они сохранены: "
         "как только вход восстановится, выполню их по очереди — отправлять повторно не нужно. "
@@ -195,6 +196,7 @@ POLISH_NOTICES = {
     ),
     "queue.accepted": "Przyjąłem, odpowiem trochę później",
     "queue.edit_resend": "Widzę poprawkę. Wyślij ją w nowej wiadomości — wtedy ją uwzględnię.",
+    "join.request": "Prośba o dołączenie do grupy",
     "queue.login_refused": (
         "⚠️ Claude nie przyjmuje mojego logowania, więc zapytania nie są teraz wykonywane. Wszystkie są zapisane: "
         "gdy logowanie wróci, wykonam je po kolei — nie trzeba wysyłać ponownie. "
@@ -318,6 +320,7 @@ ENGLISH_NOTICES = {
     ),
     "queue.accepted": "Got it, I'll reply a bit later",
     "queue.edit_resend": "I see the edit. Send it as a new message and I'll take it into account.",
+    "join.request": "Request to join the group",
     "queue.login_refused": (
         "⚠️ Claude does not accept my login, so requests are not running right now. All of them are saved: "
         "once the login is back I will run them in order — no need to resend. "

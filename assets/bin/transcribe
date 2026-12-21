@@ -7,6 +7,10 @@
 #   word timings (owner, 28.10.2026: subtitles in staff sessions exactly as the old Arti made them)
 set -e
 
+if [ -f "$HOME/.claude/nooman-models" ]; then
+  exec /usr/bin/python3 -IB /opt/nooman-models/client.py "$@"
+fi
+
 # Re-enter once with the current store value; the parent bot need not restart.
 if [ "${1:-}" = "--novsky-provider-ready" ]; then
   shift

@@ -6,7 +6,7 @@
   "optionalFeatures": {
     "voice_transcription": {
       "status": "deferred",
-      "model": "gpt-4o-mini-transcribe",
+      "model": "gpt-transcribe",
       "remindAfterDays": 7,
       "lastReminderAt": null
     },

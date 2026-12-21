@@ -1,0 +1,10 @@
+Parakeet Ultra by Moondream, based on NVIDIA Parakeet. GGUF Q8_0 by Handy Computer.
+https://huggingface.co/moondream/parakeet-ultra
+https://huggingface.co/handy-computer/parakeet-ultra-gguf
+CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+No further weight changes. Runs with transcribe.cpp https://github.com/handy-computer/transcribe.cpp
+
+Multilingual E5 small by Microsoft, ONNX INT8 export by Xenova, MIT.
+https://huggingface.co/intfloat/multilingual-e5-small
+https://huggingface.co/Xenova/multilingual-e5-small
+Models and Python wheels are downloaded from their publishers during installation.

@@ -545,9 +545,10 @@ def index_vault(connection: sqlite3.Connection) -> dict[str, int]:
 # the log says "телевізор"; he asks in Russian, the answer was in Ukrainian.
 # Embeddings close that gap — where the key is present. Without it every
 # function below yields nothing and search stays exactly as it was.
-EMBED_MODEL = "text-embedding-3-small"
-EMBED_DIMS = 512
-EMBED_BATCH = 256
+LOCAL = (Path.home() / ".claude/nooman-models").is_file()
+EMBED_MODEL = "multilingual-e5-small-int8-v1" if LOCAL else "text-embedding-3-small"
+EMBED_DIMS = 384 if LOCAL else 512
+EMBED_BATCH = 4 if LOCAL else 256
 # One request carries at most 300k tokens, and Cyrillic runs at about two
 # characters per token; a request is therefore bounded by characters as well,
 # or a backlog of long notes answers 400 and never gets its vectors.
@@ -657,12 +658,28 @@ def embed_with_key(texts: list[str], key: str) -> list[list[float]] | None:
     return vectors
 
 
+def vectors_enabled():
+    if LOCAL:
+        return not os.path.lexists(TELEGRAM_STATE / "memory-embeddings-refused")
+    return bool(openai_keys())
+
+
+def local_vectors(texts, query=False):
+    import runpy
+    try:
+        return runpy.run_path("/opt/nooman-models/client.py")["embed"](texts, query)
+    except OSError:
+        return None
+
+
 def embed_texts(texts: list[str]) -> list[list[float]] | None:
     """One vector per text, or None while no key can serve the request.
 
     A drained balance answers 200-with-error only for paid calls, so the spare
     key has to be tried the same way the transcriber tries it.
     """
+    if LOCAL:
+        return local_vectors(texts)
     for key in openai_keys():
         vectors = embed_with_key(texts, key)
         if vectors is not None:
@@ -694,7 +711,7 @@ def embed_missing(connection: sqlite3.Connection, budget: int, doc_ids: list[str
     Each answered request is stored at once: a failed one leaves its passages, and the rest, to the next run instead
     of discarding what earlier requests already returned.
     """
-    if not openai_keys():
+    if not vectors_enabled():
         return 0
     # A model change invalidates old vectors: comparing across models silently
     # degrades the ranking while everything still looks healthy.
@@ -754,7 +771,7 @@ def vector_ranking(
     """
     if evidence is not None:
         evidence["queryEmbedding"] = "disabled"
-    if not openai_keys():
+    if not vectors_enabled():
         return []
     if evidence is not None:
         evidence["queryEmbedding"] = "unavailable"
@@ -762,7 +779,7 @@ def vector_ranking(
         import numpy
     except ImportError:
         return []
-    embedded = embed_texts([query])
+    embedded = local_vectors([query], query=True) if LOCAL else embed_texts([query])
     if not embedded:
         return []
     if evidence is not None:
@@ -1285,6 +1302,11 @@ def search(
             del by_id[doc_id]
         else:
             solution_dates[doc_id] = date
+    if LOCAL and closest:
+        # Keep the cap per source, then restore cosine order. Otherwise two
+        # first places tie and an unrelated Telegram message beats a closer note by doc_id.
+        candidates = set(semantic_pools[0] + semantic_pools[1])
+        semantic_pools = [[doc for doc in closest if doc in candidates]]
     chosen = fuse_all([[row["doc_id"] for row in pool if row["doc_id"] in by_id] for pool in pools]
                       + [[doc_id for doc_id in pool if doc_id in by_id] for pool in semantic_pools], limit,
                       {row["doc_id"]: (row["doc_id"] not in exact_ids, row["score"] * row["trust_weight"]) for row in rows})
@@ -1304,7 +1326,7 @@ def search(
 
     # Root's review of f50854f3: a search that found nothing, or not that source, still says what it could not search,
     # within the same scope: a source past the index's end, and passages still waiting for a vector.
-    pending = without_vectors(connection, scope_sql, scope_args) if openai_keys() else 0
+    pending = without_vectors(connection, scope_sql, scope_args) if vectors_enabled() else 0
     shown = {row["doc_id"] for row in ordered}
     partial = [row for row in connection.execute(
         f"SELECT d.doc_id, d.source, d.path, p.indexed, p.size FROM partial_sources p"

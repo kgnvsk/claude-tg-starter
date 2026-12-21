@@ -796,6 +796,24 @@ initialize_limit_recovery_state() {
 
 echo "[1/7] користувач і каталоги"
 id "$AGENT_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$AGENT_USER"
+# BEGIN Nooman local models
+# The Wizard requests this only for a new Premium profile. A registered
+# profile keeps the same provider on maintenance, including a retry.
+NOOMAN_LOCAL=0
+local_profile="/etc/nooman-models/$(id -u "$AGENT_USER").local"
+if [ "$(python3 "$PRODUCT_CONFIG" get productId)" = premium ] && {
+    { [ "$NEW_AGENT" = 0 ] && [ -f "$H/.claude/nooman-models" ] && [ -f "$local_profile" ] && grep -qxF "$AGENT_USER" "$local_profile"; } ||
+    { [ "${NOOMAN_LOCAL_MODELS:-0}" = 1 ] && [ -z "$OPENAI_API_KEY" ]; }; }; then
+  echo "Налаштовуємо голосові повідомлення та пам’ять"
+  env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root DEBIAN_FRONTEND=noninteractive \
+    /bin/bash "$KIT/assets/local-models/install.sh" "$AGENT_USER" || {
+      echo "FATAL: не вдалося підготувати голос і пам’ять. Перевір з’єднання та місце на сервері, повтори встановлення." >&2
+      exit 1
+    }
+  NOOMAN_LOCAL=1
+  VOICE_SETUP_STATUS=configured
+fi
+# END Nooman local models
 # BEGIN retired private browser guard
 # Kits of 24-26.10 left an nft guard that rejects this agent on the shared browser port; the private browser it served is
 # gone, so without this the agent never reaches the shared browser again (Clone, 20.11.2026).
@@ -812,6 +830,9 @@ AGENT_HOME_WRITE=(python3 "$KIT/assets/lib/agent-home.py" "$H" "$AGENT_USER")
   "$H/.cache" "$H/.cache/codex-image" "$H/.cache/codex-image/prompts" \
   "$H/.cache/video-edit" \
   "$H/obsidian-vault/learning/pending" "$H/obsidian-vault/learning/history"
+if [ "$NOOMAN_LOCAL" = 1 ]; then
+  "${AGENT_HOME_WRITE[@]}" copy 600 "$local_profile" "$H/.claude/nooman-models"
+fi
 # BEGIN installer record
 # A first install that names one more administrator names its installer: Novsky passes there the person who sets the
 # agent up. Only he, from his own private chat, leaves the agent notes about its owner for the owner's chat
@@ -1406,6 +1427,7 @@ rm -f "$CHANNEL_MERGED"
 # of the agent has no key, an update passes the stored value (Кеш was reinstalled so on 06.11.2026, with his key in
 # the provider store). A Starter agent's `disabled` was never a default (its installation requires `enabled`).
 semantic_memory_default() {
+  [ "${NOOMAN_LOCAL:-0}" != 1 ] || return 0
   local refusal="$H/.claude/channels/telegram/memory-embeddings-refused"
   [ "$MEMORY_EMBEDDINGS_OPENAI" = disabled ] || return 0
   if [ -e "$refusal" ] || [ -L "$refusal" ]; then return 0; fi
@@ -1493,7 +1515,9 @@ features = state.setdefault("optionalFeatures", {})
 features.pop("graphify", None)
 voice = features.setdefault("voice_transcription", {})
 voice["status"] = sys.argv[2]
-voice["model"] = "gpt-4o-mini-transcribe"
+import os
+local = (path.parent / "nooman-models").is_file()
+voice["model"] = "Parakeet Ultra" if local else "gpt-transcribe"
 voice["remindAfterDays"] = 7
 meeting = features.setdefault("meeting_secretary", {})
 meeting["status"] = sys.argv[3]
@@ -1505,6 +1529,8 @@ if sys.argv[4] == "enabled":
     semantic_status = "configured" if sys.argv[5] == "1" else "needs-key"
 semantic["status"] = semantic_status
 semantic["provider"] = "openai" if sys.argv[4] == "enabled" else "local-keyword"
+if local and not os.path.lexists(path.parent / "channels/telegram/memory-embeddings-refused"):
+    semantic.update(status="configured", provider="local-e5")
 semantic["remindAfterDays"] = 0
 path.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 PY
@@ -2132,6 +2158,16 @@ print("; ".join(map(str, problems)) or (lines[-1] if lines else "перевір�
 }
 check_report "$H/bin/memory-index" index
 check_report "$H/bin/memory-doctor"
+if [ "${NOOMAN_LOCAL:-0}" = 1 ] && [ ! -e "$H/.claude/channels/telegram/memory-embeddings-refused" ]; then
+  # The keyword fallback is appropriate at runtime. Installation must prove the index has real local vectors.
+  runuser -u "$AGENT_USER" -- env HOME="$H" python3 -I -c '
+import sqlite3, pathlib, sys
+db = pathlib.Path.home() / ".claude/memory/index.sqlite3"
+with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as conn:
+    if not conn.execute("SELECT 1 FROM embeddings WHERE model=? AND length(vector)=1536 LIMIT 1", ("multilingual-e5-small-int8-v1",)).fetchone():
+        sys.exit("FATAL: не вдалося підготувати пошук у пам’яті. Повтори встановлення.")
+'
+fi
 check_report "$H/bin/skill-doctor" --root "$H/.claude/skills"
 if [ "$STARTER_FOUNDATION_REQUIRED" = 1 ]; then
   # memory-index deliberately falls back to keyword search on provider errors.

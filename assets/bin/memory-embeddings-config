@@ -15,6 +15,7 @@ import tempfile
 HOME = Path.home()
 ENV = HOME / ".claude/channels/telegram/.env"
 STATE = HOME / ".claude/onboarding-state.json"
+LOCAL = (Path.home() / ".claude/nooman-models").is_file()
 SETTING = "MEMORY_EMBEDDINGS_OPENAI"
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -97,7 +98,7 @@ def normalized_state_text(state: dict | None, configured: bool) -> str | None:
     feature.update(
         {
             "status": "configured" if configured else "disabled",
-            "provider": "openai" if configured else "local-keyword",
+            "provider": ("local-e5" if LOCAL else "openai") if configured else "local-keyword",
             "remindAfterDays": 0,
         }
     )
@@ -119,6 +120,14 @@ def atomic_text(path: Path, text: str, mode: int = 0o600) -> None:
             os.unlink(temporary)
 
 
+def openai_values(values):
+    try:
+        from agent_connections import provider_environment
+    except ModuleNotFoundError:
+        from assets.bin.agent_connections import provider_environment
+    return provider_environment(HOME.resolve(), "openai", values)
+
+
 def main() -> int:
     if len(sys.argv) != 2 or sys.argv[1] not in {"enable", "disable", "status"}:
         print("Використання: memory-embeddings-config <enable|disable|status>", file=sys.stderr)
@@ -127,14 +136,16 @@ def main() -> int:
     try:
         lines = ENV.read_text(encoding="utf-8").splitlines() if ENV.exists() else []
         values = parse_values(lines)
-        try:
-            from agent_connections import provider_environment
-        except ModuleNotFoundError:
-            from assets.bin.agent_connections import provider_environment
-        values = provider_environment(HOME.resolve(), "openai", values)
+        if LOCAL:
+            if action == "status":
+                print("Локальний пошук за змістом " + ("вимкнено" if os.path.lexists(ENV.parent / "memory-embeddings-refused") else "увімкнено"))
+                return 0
+            values = {}
+        else:
+            values = openai_values(values)
         primary_key = values.get("OPENAI_API_KEY", "")
         fallback_key = values.get("OPENAI_API_KEY_FALLBACK", "")
-        key_present = bool(primary_key or fallback_key)
+        key_present = LOCAL or bool(primary_key or fallback_key)
         current = values.get(SETTING, "") or "disabled"
         if current not in {"enabled", "disabled"}:
             raise ValueError(f"некоректне налаштування {SETTING}")
@@ -158,7 +169,7 @@ def main() -> int:
         return 1
 
     configured = action == "enable"
-    value = "enabled" if configured else "disabled"
+    value = "enabled" if configured and not LOCAL else "disabled"
     state_text = normalized_state_text(state, configured)
     env_text = "\n".join(replace_setting(lines, value)) + "\n"
     # Owner, 14.11.2026: the installer switches semantic memory on wherever the agent has a key, on install and on
@@ -188,6 +199,9 @@ def main() -> int:
         )
         return 2
 
+    if LOCAL:
+        print("Локальний пошук за змістом " + ("увімкнено" if configured else "вимкнено"))
+        return 0
     if configured:
         print(
             "Семантичну пам’ять OpenAI увімкнено за згодою власника. Індексування може "

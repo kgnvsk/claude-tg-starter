@@ -5,14 +5,15 @@ One gpt-4o-mini-transcribe request for a long recording drops or repeats passage
 report 07.12.2026; on 10.12.2026 a 24-minute voice came back as its first 7.5 minutes in three runs of three).
 Here a recording longer than 90 s is cut inside its pauses into pieces of 10-75 s. Every piece is checked: characters
 per second of speech, a repeated run of 12 words, text on silence, no text on speech. A doubtful piece is asked again
-of stronger models; a piece that stays doubtful, fails or does not fit the time budget is named in the text, so
+of the fallback models; a piece that stays doubtful, fails or does not fit the time budget is named in the text, so
 whoever reads it sees the gap. Limits of the check: a gap smaller than about half a piece, and speech under 12 s in a
 piece that is not empty, are not caught (short pieces make the first rare: none in the 10.12 runs).
-The one-request `transcribe` stays as it is (Novsky pins its hash); word timings (--words) are left to it. An agent's
-own transcribe with a local model for an OpenAI outage keeps it for direct calls; this program asks OpenAI only.
+Word timings (--words) use the separate one-request `transcribe` helper. A local Nooman profile always uses
+its own client and never sends its recordings to the cloud.
 
 usage: transcribe-full [--words] [--language xx] <audio>
 env: TRANSCRIBE_DEADLINE_SECONDS - the whole budget (540 s); a caller with its own timeout passes a smaller one.
+     TRANSCRIBE_LANGUAGES - optional comma-separated hints for multilingual audio. --language overrides them.
 """
 import concurrent.futures
 import json
@@ -30,9 +31,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 READY = "--novsky-provider-ready"
 URL = "https://api.openai.com/v1/audio/transcriptions"
-# The first, then the stronger ones. No whisper-1: on 10.12.2026, with no language set, it went on in Russian
-# from the middle of a Ukrainian voice.
-MODELS = ("gpt-4o-mini-transcribe", "gpt-transcribe", "gpt-4o-transcribe")
+# Language hints change request fields, never the default model. Retry only failed or doubtful pieces.
+MODELS = ("gpt-transcribe", "gpt-4o-transcribe", "gpt-4o-mini-transcribe")
 ONE_PIECE_SECONDS, PIECE_MIN, PIECE_TARGET, PIECE_MAX, TAIL_MIN = 90, 30, 60, 75, 10
 MIN_SPEECH, MIN_CPS, MAX_CPS, REPEAT_WORDS, EMPTY_SPEECH = 12, 7, 24, 12, 1.5
 PARALLEL = 6
@@ -44,6 +44,8 @@ LANGUAGES = frozenset(
     "af ar az be bg bs ca cs cy da de el en es et fa fi fr gl he hi hr hu hy id is it ja kk kn ko lt lv mi mk mr ms "
     "ne nl no pl pt ro ru sk sl sr sv sw ta th tl tr ur vi zh".split())
 UK_PROMPT = "Голосове повідомлення українською мовою."
+HEBREW = re.compile(r"[א-ת]")
+CYRILLIC = re.compile(r"[А-Яа-яЁёЄєІіЇїҐґЎў]")
 # Kana, CJK and Hangul carry a syllable or a word per character: counted as three for the rate.
 WIDE = re.compile(r"[぀-ヿ㐀-鿿가-힯]")
 NUMBER = r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"
@@ -83,6 +85,49 @@ def parse(argv: list[str]) -> tuple[bool, str, bool, list[str]]:
         else:
             language, flag, argv = argv[1], True, argv[2:]
     return words, language, flag, argv
+
+
+def language_hints(language: str, flag: bool) -> tuple[str, ...]:
+    configured = os.environ.get("TRANSCRIBE_LANGUAGES", "").strip()
+    if configured and not flag:
+        hints = tuple(dict.fromkeys(code.strip() for code in configured.split(",")))
+        if all(code == "uk" or code in LANGUAGES for code in hints):
+            return hints
+        print("Invalid TRANSCRIBE_LANGUAGES, using the single language setting instead", file=sys.stderr)
+    if language == "uk" or language in LANGUAGES:
+        return (language,)
+    if flag:
+        raise ValueError(f"Invalid language: {language or '(empty)'}")
+    if language:
+        print("Invalid TRANSCRIBE_LANGUAGE, the language is detected instead", file=sys.stderr)
+    return ()
+
+
+def language_fields(model: str, hints: tuple[str, ...]) -> list[tuple[str, str]]:
+    # gpt-transcribe accepts repeated languages[] instead of the legacy language field.
+    # Leave an older model in auto mode rather than forcing half of a conversation into the other language.
+    if model == "gpt-transcribe":
+        return [("languages[]", code) for code in hints]
+    if len(hints) != 1:
+        return []
+    fields = [("language", hints[0])]
+    if hints == ("uk",):
+        fields.append(("prompt", UK_PROMPT))
+    return fields
+
+
+def language_drift(text: str, hints: tuple[str, ...]) -> bool:
+    if "be" in hints or (hints and "ru" not in hints and "uk" not in hints):
+        return False
+    lower = text.lower()
+    # Code switching between words is ordinary. Look for Belarusian spelling within individual words.
+    words = re.findall(r"[а-яёіїєґ]+", lower)
+    return ("ў" in lower or any(w.endswith(("есць", "ёсць")) for w in words)
+            or sum("і" in w and ("ы" in w or "э" in w) for w in words) >= 2)
+
+
+def mixed_scripts(text: str) -> bool:
+    return bool(HEBREW.search(text) and CYRILLIC.search(text))
 
 
 def left() -> float:
@@ -247,14 +292,19 @@ def ask(piece: Path, model: str, fields: list[tuple[str, str]], keys: list[str])
             if "error" not in body:
                 return " ".join(body["text"].split()) if isinstance(body.get("text"), str) else None
             error = body["error"] if isinstance(body["error"], dict) else {}
-            reason = f"{error.get('message', '')} {error.get('code') or error.get('type') or ''}"
+            code = str(error.get("code") or error.get("type") or "").lower()
+            # Try another key for this model, and keep the first for models it can access.
+            if code in ("model_not_found", "insufficient_permissions", "permission_denied", "model_not_available"):
+                reason = "model_denied"
+                break
+            reason = f"{error.get('message', '')} {code}"
             if "rate_limit_exceeded" not in reason:
                 break
             with LOCK:
                 QUIET_UNTIL[0] = max(QUIET_UNTIL[0], time.monotonic() + random.uniform(2, 4) * (attempt + 1))
-        if reason == "retired":
+        if reason in ("retired", "model_denied"):
             continue
-        if re.search(r"quota|billing|insufficient|invalid_api_key|account_deactivated", reason):
+        if re.search(r"quota|billing|insufficient[_ ]credits|invalid_api_key|account_deactivated", reason, re.I):
             with LOCK:
                 if key in keys:
                     keys.remove(key)
@@ -272,7 +322,7 @@ def better(candidate: tuple[str, str], best: tuple[str, str] | None) -> bool:
 
 
 def transcribe_piece(audio: Path, number: int, begin: float, end: float, pauses: list[tuple[float, float]],
-                     fields: list[tuple[str, str]], keys: list[str], prompt: str) -> tuple[str | None, str | None, bool]:
+                     hints: tuple[str, ...], keys: list[str]) -> tuple[str | None, str | None, bool]:
     """(text, mark, asked again): mark is None, "doubt" or "failed". The piece is cut here and removed after."""
     piece = audio.with_name(f"piece-{number:03d}.mp3")
     try:
@@ -285,10 +335,11 @@ def transcribe_piece(audio: Path, number: int, begin: float, end: float, pauses:
         spoken = speech(begin, end, pauses)
         best, empty = None, 0
         for model in MODELS:
+            fields = language_fields(model, hints)
             text = ask(piece, model, fields, keys)
             if text is None:
                 continue
-            if (prompt and text == prompt) or not re.search(r"\w", text):  # silence comes back as the prompt
+            if text == dict(fields).get("prompt") or not re.search(r"\w", text):  # silence comes back as the prompt
                 text = ""
             # Nothing heard is asked of every model: quiet speech can sit under the silence level. Where the pauses
             # leave little speech, two empty answers and no words from any model is silence; words that one model
@@ -297,6 +348,14 @@ def transcribe_piece(audio: Path, number: int, begin: float, end: float, pauses:
                 empty += 1
                 continue
             problem = doubt(text, spoken)
+            if best:
+                # Do not silently drop either script when retrying a bilingual piece, whatever caused the retry.
+                if mixed_scripts(best[0]) and not mixed_scripts(text):
+                    continue
+                if best[1] == "language" and len(text) * 2 < len(best[0]):
+                    continue
+            if problem is None and language_drift(text, hints):
+                problem = "language"
             if problem is None:
                 # Words where two models heard nothing are kept, with a mark.
                 return text, "doubt" if empty >= 2 else None, model != MODELS[0]
@@ -315,6 +374,9 @@ def transcribe_piece(audio: Path, number: int, begin: float, end: float, pauses:
 
 
 def main(argv: list[str]) -> int:
+    if (Path.home() / ".claude/nooman-models").is_file():
+        # Never route a failed local recording to a paid provider.
+        os.execv("/usr/bin/python3", ["python3", "-IB", "/opt/nooman-models/client.py", *argv])
     if argv[:1] != [READY]:
         # Word timings, and (shortcut) a host without ffmpeg - install-base always installs it - stay transcribe's
         # own one request, with its own configuration.
@@ -347,22 +409,10 @@ def main(argv: list[str]) -> int:
             if key and not any(char.isspace() for char in key)]
     if not environment.get("OPENAI_API_KEY"):
         return fail("No OPENAI_API_KEY")
-    prompt = ""
-    if language == "":
-        if flag:
-            return fail("Invalid language: (empty)")
-        fields = []
-    elif language == "uk":
-        prompt = UK_PROMPT
-        fields = [("language", "uk"), ("prompt", prompt)]
-    elif language in LANGUAGES:
-        fields = [("language", language)]
-    elif flag:
-        return fail(f"Invalid language: {language}")
-    else:
-        print(f"TRANSCRIBE_LANGUAGE={language} is not a language code OpenAI transcribes (uk, ru, en…); "
-              "the language is detected instead", file=sys.stderr)
-        fields = []
+    try:
+        hints = language_hints(language, flag)
+    except ValueError as error:
+        return fail(str(error))
 
     scratch = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
     for stale in scratch.glob("transcribe-full.*"):  # left by a run that was killed: private audio
@@ -379,7 +429,7 @@ def main(argv: list[str]) -> int:
             return fail(f"Cannot read the recording: {error}")
         pieces = plan(duration, pauses)
         with concurrent.futures.ThreadPoolExecutor(PARALLEL) as pool:
-            results = list(pool.map(lambda job: transcribe_piece(audio, job[0], *job[1], pauses, fields, keys, prompt),
+            results = list(pool.map(lambda job: transcribe_piece(audio, job[0], *job[1], pauses, hints, keys),
                                     enumerate(pieces)))
     finally:
         shutil.rmtree(folder, ignore_errors=True)

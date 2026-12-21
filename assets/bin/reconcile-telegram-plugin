@@ -28,10 +28,18 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "19982d087c87cf7f8c4325bab6c21ceba0eb188adfde7b9498765101be9d1612"
+    "f17f6c92a348a6e9bd975505d36f0acefd58aa00b1c9b1c4bc974d3b69fc9ba1"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # The golden before group join requests reached the agent.
+        "a2834af640af359d94e6c80156898821bf334f5f0a167284fa2ed5c33f8d2ea3",
+        # The golden before Refresh Nooman connectors in the idle owner session before checking access.
+        "8469e790350a5194812418341cf342acade4b258652372f6b5d1b35c02821b12",
+        # The golden before Nooman desktop deliveries.
+        "707f47dc438db488c624e0bcdd13fdee4d4704dd37616084e1ba90806c7dfa65",
+        # The golden before keeping acknowledged Telegram edits in chat history.
+        "19982d087c87cf7f8c4325bab6c21ceba0eb188adfde7b9498765101be9d1612",
         # The golden before Before chat-specific recovery menus and a single verified command publisher.
         "62e93f9b9bb5bf74e4d7ad03f970f0870966897c45ab13b02c764e0388554c0f",
         # The golden before retrying confirmed Telegram flood waits.

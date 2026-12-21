@@ -354,7 +354,7 @@ if product_feature_declared channel-publishing; then
 fi
 
 if product_check_declared voice_transcription; then
-  printf '\nГолосові повідомлення — необов’язкова функція. OpenAI використовується для розпізнавання через gpt-4o-mini-transcribe і для семантичної пам’яті.\n'
+  printf '\nГолосові повідомлення — необов’язкова функція. OpenAI використовується для розпізнавання через gpt-transcribe і для семантичної пам’яті.\n'
   printf 'Ключ створюється на https://platform.openai.com/. Для легкого старту можна внести $5; витрати залежать від аудіо.\n'
   read -rp "Підключити розпізнавання голосових повідомлень зараз? [т/Н]: " voice_now
   case "${voice_now:-}" in y|Y|yes|YES|да|Да|так|Так|т|Т)
