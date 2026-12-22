@@ -5598,6 +5598,7 @@ async function drainPendingInboundDeliveries(): Promise<void> {
     // The owner session compacts an idle conversation: nothing is offered until it ends, so no attempt is spent.
     // (typeof: the receiver tests run this function cut out of the file, where the owner host does not exist.)
     if (typeof ownerCompacting === 'object' && ownerCompacting) { forgetBurstHead(); return }
+    if (typeof syncingNoomanServices === 'boolean' && syncingNoomanServices) { forgetBurstHead(); return }
     if (probe === undefined) scheduleRecoveredRequests(Date.now(), true)
     if (typeof ledgerHoldsDrain === 'function' && ledgerHoldsDrain()) { forgetBurstHead(); return }
     const oldest = pendingInboundHead()
@@ -5753,6 +5754,8 @@ function enableNoomanChat(): void {
   // request under another row id must not allocate a new delivery.
   const journal = new Database(join(STATE_DIR, 'nooman-admissions.db'))
   desktopOwnerInbox = true
+  MSG_DB.run('CREATE TABLE IF NOT EXISTS nooman_services(id INTEGER PRIMARY KEY,stamp TEXT NOT NULL,requested INTEGER NOT NULL,answered INTEGER NOT NULL,services TEXT,refresh INTEGER NOT NULL DEFAULT 0)')
+  MSG_DB.query('INSERT INTO nooman_services(id,stamp,requested,answered) VALUES(1,?,0,0) ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp, services=NULL,refresh=answered').run(DELIVERY_STAMP ?? '')
   journal.run('CREATE TABLE IF NOT EXISTS admitted(nonce TEXT PRIMARY KEY, digest TEXT, source INTEGER, done INTEGER)')
   const accept = MSG_DB.transaction(() => {
     const row = MSG_DB.query("SELECT id,body,created,nonce FROM nooman_chat WHERE owner=? AND direction='in' AND delivery IS NULL AND phase IS NULL ORDER BY id LIMIT 1")
@@ -5789,6 +5792,7 @@ function enableNoomanChat(): void {
   const waiting = MSG_DB.query("SELECT 1 FROM nooman_chat WHERE owner=? AND direction='in' AND delivery IS NULL AND phase IS NULL LIMIT 1")
   const tick = () => {
     try {
+      void serveNoomanServices().catch(() => {})
       if (!shuttingDown && waiting.get(OWNER_CHAT_ID)) {
         const nonce = accept.immediate()
         if (nonce) journal.query('UPDATE admitted SET done=1 WHERE nonce=?').run(nonce)
@@ -8228,11 +8232,11 @@ const OWNER_STARTUP_MS = envNumber('OWNER_STARTUP_MS', 60_000)
 const OWNER_SOURCE = 'plugin:telegram:telegram'
 // The bridged server keeps the plugin's name, so tool names stay mcp__plugin_telegram_telegram__* (spike 7).
 const OWNER_BRIDGE_NAME = 'plugin_telegram_telegram'
-type OwnerSession = { child: ReturnType<typeof Bun.spawn>; sessionId: string; pid: number; group: boolean; ready: boolean }
+type OwnerSession = { child: ReturnType<typeof Bun.spawn>; sessionId: string; pid: number; group: boolean; ready: boolean; resumed: boolean; hadInput?: boolean; replacing?: boolean }
 let ownerSession: OwnerSession | undefined
 // This life's bridge credential file: removed when the life ends or the service shuts down.
 let ownerMcpConfig: { remove(): void } | undefined
-const ownerControlWaits = new Map<string, (ok: boolean) => void>()
+const ownerControlWaits = new Map<string, (ok: boolean, data?: unknown) => void>()
 // Idle compaction (owner, 15.11.2026: «как у Кнопы»). The interactive CLI compacts a conversation of 200K+ tokens left
 // idle about 54 minutes, before its one-hour prompt cache expires (idleCompaction); a --print session never does, so
 // the owner's conversation grew to ~750K before the automatic compaction. The host asks for the same with `/compact`
@@ -8473,6 +8477,7 @@ function ownerWrite(session: OwnerSession, value: unknown): boolean {
     const stdin = session.child.stdin as import('bun').FileSink
     stdin.write(`${JSON.stringify(value)}\n`)
     stdin.flush()
+    if ((value as {type?:string})?.type === 'user') session.hadInput = true
     ownerLastActivity = Date.now()
     return true
   } catch {
@@ -8480,26 +8485,222 @@ function ownerWrite(session: OwnerSession, value: unknown): boolean {
   }
 }
 
-// Refresh Claude.ai connectors on the *existing* owner session. An SDK
-// acknowledgement is not proof of OAuth access. The next turn checks the
-// requested service with a read-only tool. Old CLIs may not implement reload.
-async function refreshNoomanConnectors(session: OwnerSession, inbound: InboundNotification): Promise<void> {
-  const { meta, content } = inbound.params
-  if (!OWNER_CHAT_ID || meta.user_id !== OWNER_CHAT_ID || meta.chat_id !== OWNER_CHAT_ID ||
-      meta.recovery_attempt || !/^(?:готов[оа]?|done|ready|п[іо]дключи[вл]а?|під'єдна[вл]а?)(?:\s*[.!✓,]?\s*(?:gmail|microsoft|outlook|google|пошту|почту|календар|конектор|перевір доступ|проверь доступ)(?=[\s,.!]|$).*|[.!✓\s]*)$/iu.test(content.trim()) ||
-      !existsSync(join(process.env.AGENT_ROOT || homedir(), '.claude/nooman-models'))) return
+// Query the live CLI, never start another Telegram client to discover tools.
+// The UI gets names and readiness only, never URLs, headers or tool arguments.
+type NoomanConnector = { name: string; status: 'connected' | 'authorize' | 'unknown' }
+function noomanServices(response: any): NoomanConnector[] | null {
+  if (!Array.isArray(response?.mcpServers)) return null
+  const services = new Map<string, NoomanConnector>()
+  for (const server of response.mcpServers) {
+    const name = typeof server?.name === 'string' && /^claude\.ai ([\p{L}\d_ &+().-]{1,60})$/u.exec(server.name)?.[1]?.trim()
+    if (!name || /\w{25,}/.test(name) || services.size >= 100) continue
+    // A local server cannot claim a cloud connection by picking its name.
+    if (!/^claude[_-]?ai$/i.test(String(server.scope ?? '')) && server.config?.type !== 'claudeai-proxy') continue
+    const status = server.status === 'connected' ? 'connected' :
+      server.status === 'needs-auth' || server.status === 'needs_auth' ? 'authorize' : 'unknown'
+    services.set(name, {name, status})
+  }
+  return [...services.values()]
+}
+async function connectorControl(session: OwnerSession, subtype: 'mcp_status' | 'reload_plugins' | 'mcp_reconnect', serverName?: string): Promise<NoomanConnector[] | null> {
   const id = 'nooman-connectors-' + randomUUID()
-  const answered = new Promise<boolean>(resolve => ownerControlWaits.set(id, resolve))
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    if (ownerWrite(session, { type: 'control_request', request_id: id, request: { subtype: 'reload_plugins' } })) {
-      await Promise.race([answered, new Promise<void>(resolve => { timer = setTimeout(resolve, 7500) })])
-    }
+    const reply = new Promise<NoomanConnector[] | null>(resolve =>
+      ownerControlWaits.set(id, (ok, data) => resolve(ok ? noomanServices(data) : null)))
+    if (!ownerWrite(session, { type: 'control_request', request_id: id, request: { subtype, serverName } })) return null
+    const result = await Promise.race([reply, new Promise<null>(resolve => {
+      timer = setTimeout(() => resolve(null), subtype === 'mcp_status' ? 3500 : subtype === 'mcp_reconnect' ? 15_000 : 7500)
+    })])
+    return ownerSession === session && session.ready ? result : null
   } finally {
     if (timer) clearTimeout(timer)
     ownerControlWaits.delete(id)
   }
+}
+
+let readingNoomanServices = false
+let syncingNoomanServices = false
+let discoveredAt = 0
+let lastConfirmation = ''
+let pendingBrowserDiscovery = false
+let browserDiscoveredAt = 0
+let redialedAt = 0
+let lostServices: string[] = []
+let lostPause = 0
+
+function idleForDiscovery(session: OwnerSession) {
+  return ownerSession === session && session.ready && !shuttingDown && !ownerCompacting && !ownerSubmissionOpen() &&
+    !MSG_DB.query('SELECT 1 FROM delivery_turns WHERE closed_at IS NULL LIMIT 1').get()
+}
+
+// mcp_status repeats what the CLI found when it connected: a service switched off on claude.ai stays 'connected' until
+// it is dialed again (CLI 2.1.354). A dial needs no restart and leaves the next model request unchanged. One that meets
+// a network fault leaves a working service failed, and the CLI never retries it by itself, so what our own dial lost
+// is dialed again with a doubling pause, for about twenty minutes.
+async function redialServices(session: OwnerSession, onlyLost: boolean) {
+  lostPause = lostServices.length ? lostPause * 2 : 5000
+  syncingNoomanServices = true
+  try {
+    const known = await connectorControl(session, 'mcp_status')
+    if (!known) return
+    const targets = known.filter(s => onlyLost ? s.status === 'unknown' && lostServices.includes(s.name) : s.status !== 'authorize')
+    // New messages wait only while a working service is dialed. One that is already down must not delay them.
+    syncingNoomanServices = targets.some(s => s.status === 'connected')
+    await Promise.all(targets.map(s => connectorControl(session, 'mcp_reconnect', 'claude.ai ' + s.name)))
+    const found = await connectorControl(session, 'mcp_status')
+    // No answer is not a recovery: what was dialed stays a candidate until a snapshot shows its state.
+    lostServices = known.filter(s => (s.status === 'connected' || lostServices.includes(s.name)) &&
+      (!found || found.some(f => f.name === s.name && f.status === 'unknown'))).map(s => s.name)
+  } finally {
+    if (lostPause > 640_000) lostServices = []
+    redialedAt = Date.now()
+    syncingNoomanServices = false
+    if (!shuttingDown) void drainPendingInboundDeliveries()
+  }
+}
+
+async function serveNoomanServices() {
+  let session = ownerSession
+  if (!session?.ready || readingNoomanServices || shuttingDown || pendingInboundDrainActive) return
+  const row = MSG_DB.query('SELECT requested,refresh>answered AS discover FROM nooman_services WHERE id=1 AND requested>answered AND stamp=?').get(DELIVERY_STAMP) as {requested:number; discover:number} | null
+  const lost = lostServices.length > 0 && Date.now() - redialedAt > lostPause
+  if (!row && !pendingBrowserDiscovery && !lost) return
+  const canDiscover = Date.now() - discoveredAt > 6000 && idleForDiscovery(session)
+  if (!row && !canDiscover) return
+  // A read can be served by the active session even if a browser return
+  // cannot replace it yet. Preserve that return after advancing answered.
+  if (row?.discover && Date.now() - discoveredAt > 6000) pendingBrowserDiscovery = true
+  readingNoomanServices = true
+  let browserBefore: NoomanConnector[] | null = null
+  try {
+    // The browser return is an event, never a periodic restart. Keep queued
+    // refreshes pending until the current turn, compaction and drain have ended.
+    if (pendingBrowserDiscovery && canDiscover) {
+      pendingBrowserDiscovery = false
+      syncingNoomanServices = true
+      try {
+        const before = await connectorControl(session, 'mcp_status')
+        browserBefore = before
+        const after = await connectorControl(session, 'reload_plugins')
+        // reload_plugins reloads disk plugins, but may leave the cloud inventory cached.
+        if (before && sameRoster(before, after) && idleForDiscovery(session)) {
+          session = await rediscoverNooman(session)
+        } else if (after && before && !sameRoster(before, after)) {
+          discoveredAt = Date.now()
+        } else if (before && !idleForDiscovery(session)) pendingBrowserDiscovery = true
+      } finally {
+        syncingNoomanServices = false
+        if (!shuttingDown) void drainPendingInboundDeliveries()
+      }
+    } else if (canDiscover && (lost || Date.now() - redialedAt > 6000)) {
+      await redialServices(session, !row)
+    }
+    const list = await connectorControl(session, 'mcp_status')
+    // Coming back to the app mid-login is not proof of authorization.
+    // Only a newly connected service can consume the matching plain "done".
+    if (browserBefore) {
+      const previous = browserBefore
+      browserDiscoveredAt = list?.some(s => s.status === 'connected' &&
+        !previous.some(old => old.name === s.name && old.status === 'connected')) ? discoveredAt : 0
+    }
+    if (session === ownerSession && session.ready) MSG_DB.query('UPDATE nooman_services SET answered=COALESCE(?,answered), services=? WHERE id=1 AND stamp=?')
+      .run(row?.requested ?? null, JSON.stringify(list), DELIVERY_STAMP)
+  } finally { readingNoomanServices = false }
+}
+
+function sameRoster(a: NoomanConnector[], b: NoomanConnector[] | null) {
+  return !b || (a.length === b.length && a.every(s => b.some(t => s.name === t.name && s.status === t.status)))
+}
+
+// An unknown service works exactly like a known one. Aliases only avoid an
+// unnecessary resume when an already available connector is named explicitly.
+const connectorIntent = /claude\.ai\/(?:customize\/connectors|directory|plugins)|(?:конн?ектор|connector|перевір доступ до|проверь доступ к|check access to|verify access to)|(?:^|[^\p{L}])(?:перепідключи|підключи|подключи|під[’'ʼ]єднай|connect|reconnect|authorize)(?!\p{L})/iu
+
+function connectorConfirmation(meta: InboundNotification['params']['meta'], content: string): string | null {
+  const match = /^(?:я\s+|i(?:[’'ʼ]ve)?\s+)?(?:готов[оа]?|done|ready|п[іо]дключи[вл]а?|під[’'ʼ]єдна[вл]а?|connected|authorized)(?!\p{L})[\s\p{P}\p{S}]*(.{0,180})$/iu.exec(content.trim())
+  if (!match) return null
+  const detail = match[1]?.trim() ?? ''
+  if (/^(?:перевір доступ до|проверь доступ к|check (?:my )?access to|verify access to|конн?ектор|connector)\s+/iu.test(detail)) return detail
+  // The owner's private feeds share the context, never the displayed history.
+  // Consult only the latest prompt before the confirmation in either feed.
+  const anchor = (meta.kind === 'nooman'
+    ? MSG_DB.query("SELECT id,created AS at FROM nooman_chat WHERE owner=? AND direction='in' AND delivery=?").get(OWNER_CHAT_ID,meta.delivery_id ?? '')
+    : MSG_DB.query("SELECT id,ts AS at FROM messages WHERE chat_id=? AND direction='in' AND message_id=?").get(OWNER_CHAT_ID, Number(meta.message_id))) as {id:number;at:number} | null
+  if (!anchor || anchor.at < Date.now()-20*60_000) return null
+  const after = anchor.at - 20*60_000
+  const latest = MSG_DB.query(
+    "SELECT direction,body,at FROM (" +
+    " SELECT direction,body,created AS at FROM nooman_chat WHERE owner=? AND created>? AND created<=? AND id<?" +
+    " UNION ALL SELECT direction,text,ts FROM messages WHERE chat_id=? AND thread_id IS NULL AND ts>? AND ts<=? AND id<?" +
+    ") ORDER BY at DESC LIMIT 1"
+  ).get(OWNER_CHAT_ID, after, anchor.at, meta.kind === 'nooman' ? anchor.id : Number.MAX_SAFE_INTEGER,
+    OWNER_CHAT_ID, after, anchor.at, meta.kind === 'nooman' ? Number.MAX_SAFE_INTEGER : anchor.id) as {direction:string;body:string;at:number} | null
+  if (latest?.direction !== 'out' || !connectorIntent.test(latest.body)) return null
+  // Never infer that all requested providers were ready just because a different
+  // service was mentioned in the same prompt.
+  return detail || 'setup:' + latest.at
+}
+async function refreshNoomanConnectors(session: OwnerSession, inbound: InboundNotification): Promise<OwnerSession> {
+  const { meta, content } = inbound.params
+  if (!OWNER_CHAT_ID || meta.user_id !== OWNER_CHAT_ID || meta.chat_id !== OWNER_CHAT_ID ||
+      meta.recovery_attempt || meta.thread_id || !desktopOwnerInbox) return session
+  const target = connectorConfirmation(meta, content)
+  if (target === null || ownerSubmissionOpen()) return session
+  // A browser return already refreshed this particular setup prompt. A
+  // newer prompt or an explicit provider still gets its own check.
+  if (target.startsWith('setup:') && browserDiscoveredAt >= Number(target.slice(6)) &&
+      Date.now() - browserDiscoveredAt < 90000) return session
+  const services = await connectorControl(session, 'reload_plugins') ?? await connectorControl(session, 'mcp_status')
   if (ownerSession !== session || !session.ready) throw new Error('owner session changed during connector refresh')
+  if (!services || Date.now() - discoveredAt < 6000 || !idleForDiscovery(session)) return session
+  const normalized = target.toLowerCase()
+  if (lastConfirmation === normalized && Date.now() - discoveredAt < 90000) return session
+  const direct = normalized.replace(/^(?:перевір доступ до|проверь доступ к|check (?:my )?access to|verify access to|конн?ектор|connector)\s+/u,'').split(/[.!?](?:\s|$)/,1)[0]!.trim()
+  const canonical = (name:string) => name.toLowerCase().replace(/[^\p{L}\d]+/gu,' ').trim()
+    .replace(/^(?:outlook|office 365|майкрософт|microsoft)$/u,'microsoft 365')
+  const matching = services.find(s => canonical(s.name) === canonical(direct))
+  if (matching?.status === 'connected') return session
+  if (matching) {
+    await Bun.sleep(700)
+    const again = await connectorControl(session, 'mcp_status')
+    if (!idleForDiscovery(session) || again?.some(s => s.status === 'connected' && s.name === matching.name)) return session
+  }
+  const key = 'nooman-resume:' + (meta.delivery_id ?? meta.chat_id + ':' + meta.message_id)
+  MSG_DB.query("DELETE FROM delivery_runtime WHERE key LIKE 'nooman-resume:%' AND updated_at<?").run(Date.now()-86400_000)
+  if (!MSG_DB.query("INSERT OR IGNORE INTO delivery_runtime(key,value,updated_at) VALUES (?,'1',?)").run(key, Date.now()).changes) return session
+  lastConfirmation = normalized
+  return rediscoverNooman(session)
+}
+
+async function rediscoverNooman(session: OwnerSession): Promise<OwnerSession> {
+  // Resume the same conversation once before any next delivery is claimed.
+  // Receiver, queue, stamp and database stay up. Never interrupt a running turn.
+  session.ready = false
+  session.replacing = true
+  const ended = session.child.exited
+  try { void Promise.resolve((session.child.stdin as import('bun').FileSink).end()).catch(() => {}) } catch {}
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  try {
+    const clean = await Promise.race([ended.then(() => true), new Promise<false>(resolve => { timeout = setTimeout(() => resolve(false), 8000) })])
+    if (!clean || shuttingDown) throw new Error('previous owner session not closed')
+    const resume = session.resumed || session.hadInput || !!MSG_DB.query('SELECT 1 FROM delivery_turns WHERE session_id=? LIMIT 1').get(session.sessionId)
+    await ownerStart(resume ? session.sessionId : '')
+    const fresh = ownerSession as OwnerSession | undefined
+    if (!fresh?.ready || fresh === session || (resume && fresh.sessionId !== session.sessionId)) throw new Error('resume not ready')
+    // Discovery can lag initialize. Bound the wait; no OAuth success is inferred.
+    const until = Date.now()+4800
+    do {
+      const current = await connectorControl(fresh, 'mcp_status')
+      if (!current || (current.length && !current.some(s => s.status === 'unknown'))) break
+      await Bun.sleep(500)
+    } while (Date.now() < until)
+    discoveredAt = Date.now()
+    return fresh
+  } catch (error) {
+    shutdown('owner-connector-resume-failed')
+    throw error
+  } finally { if (timeout) clearTimeout(timeout) }
 }
 
 // The claim is durable before a byte reaches the CLI, one message at a time (v5 §3). A failed write may have left
@@ -8509,12 +8710,14 @@ async function ownerSubmit(notification: ClaudeChannelNotification): Promise<voi
     process.stderr.write('telegram channel: owner live session takes no permission answers; ignored\n')
     return
   }
-  const session = ownerSession
+  let session = ownerSession
   if (!session?.ready) throw new Error('owner session not ready')
   if (ownerCompacting) throw new Error('owner session is compacting an idle conversation')
   const meta = notification.params.meta
   const deliveryId = meta.delivery_id ?? `${meta.chat_id}:${meta.message_id}`
-  await refreshNoomanConnectors(session, notification)
+  if (syncingNoomanServices) throw new Error('connector refresh in progress')
+  session = await refreshNoomanConnectors(session, notification)
+  if (ownerSession !== session || !session.ready || shuttingDown || ownerCompacting) throw new Error('owner session changed')
   const submissionId = randomUUID(), now = Date.now()
   const claimed = MSG_DB.transaction(() => {
     if (ownerSubmissionOpen()) return false
@@ -8688,7 +8891,7 @@ async function ownerRead(session: OwnerSession, initId: string, markReady: (ok: 
           const response = message.response ?? {}
           if (response.request_id === initId) markReady(response.subtype === 'success')
           const waiting = ownerControlWaits.get(response.request_id)
-          if (waiting) { ownerControlWaits.delete(response.request_id); waiting(response.subtype === 'success') }
+          if (waiting) { ownerControlWaits.delete(response.request_id); waiting(response.subtype === 'success', response.response) }
         } else if (message.type === 'control_request') {
           // Bypass-permission sessions never ask; anything that still asks is refused, and nothing else is served.
           const request = message.request ?? {}
@@ -8796,8 +8999,8 @@ function ownerMcpConfigFile(config: string): { path: string; remove(): void } {
   return { path, remove: () => { if (!removed) { removed = true; rmSync(path, { force: true }) } } }
 }
 
-async function ownerStart(): Promise<void> {
-  ownerSettleEndedLives()
+async function ownerStart(resumeId?: string): Promise<void> {
+  if (resumeId === undefined) ownerSettleEndedLives()
   const bridge = ownerBridge()
   const mcpConfig = ownerMcpConfigFile(bridge.config)
   ownerMcpConfig = mcpConfig
@@ -8806,7 +9009,7 @@ async function ownerStart(): Promise<void> {
     const parsed = JSON.parse(process.env.OWNER_CLAUDE_ARGS || '[]')
     if (Array.isArray(parsed) && parsed.every(item => typeof item === 'string')) args = parsed
   } catch {}
-  const resume = process.env.OWNER_RESUME_SESSION ?? ''
+  const resume = resumeId ?? process.env.OWNER_RESUME_SESSION ?? ''
   const resumed = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(resume)
   const sessionId = resumed ? resume : randomUUID()
   const group = existsSync('/usr/bin/setsid')
@@ -8815,13 +9018,13 @@ async function ownerStart(): Promise<void> {
     '--mcp-config', mcpConfig.path, ...(resumed ? ['--resume', sessionId] : ['--session-id', sessionId])]
   const child = Bun.spawn(command, { cwd: process.env.OWNER_CWD || process.cwd(), env: process.env as Record<string, string>,
     stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' })
-  const session: OwnerSession = { child, sessionId, pid: child.pid, group, ready: false }
+  const session: OwnerSession = { child, sessionId, pid: child.pid, group, ready: false, resumed }
   ownerSession = session
   void child.exited.then(code => {
-    process.stderr.write(`telegram channel: owner session ended (exit ${code}); the service restarts\n`)
+    if (!session.replacing) process.stderr.write(`telegram channel: owner session ended (exit ${code}); the service restarts\n`)
     mcpConfig.remove()
     bridge.stop()
-    shutdown('owner-session-exit')
+    if (!session.replacing) shutdown('owner-session-exit')
   })
   const initId = `init-${randomUUID()}`
   let markReady: (ok: boolean) => void = () => {}
@@ -8835,7 +9038,10 @@ async function ownerStart(): Promise<void> {
   if (!started) { ownerFence(session, 'owner-session-startup'); return }
   session.ready = true
   ownerDescriptor(session)
+  if (resumeId !== undefined) return
   setInterval(() => {
+    const session = ownerSession
+    if (!session?.ready || syncingNoomanServices) return
     // An ended life whose rows could not be read is decided as soon as they can.
     ownerSettleEndedLives()
     void ownerNoticeUncertain()

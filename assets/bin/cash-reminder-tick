@@ -55,13 +55,30 @@ RUN_DELIVERY_DIR="$REM_DIR/.run-delivery"
 QUIET_RUN_DIR="$REM_DIR/.quiet-runs"
 # What a task's CHECK printed, kept per task until a run with it finishes (CHECK= below).
 CHECK_PENDING_DIR="$REM_DIR/.check-pending"
-# The model reads what is inline; a pointer to the rest in a file it skips (Arti, 08.12.2026: his plan's check,
-# 256 KB, dropped the owner's chats to fit 100000). A million-token model (settings «…[1m]») takes 2000000 bytes; a
-# smaller context keeps 100000, so a big check cannot overflow it.
+# Keep large check results inline for 1M models. The task workspace can select its own model.
 CHECK_INLINE_BYTES=100000
 CHECK_INLINE_BYTES_1M=2000000
-grep -Eq '"model"[[:space:]]*:[[:space:]]*"[^"]*\[1m\]"' "$HOME/.claude/settings.json" 2>/dev/null &&
+if python3 -I - "${AGENT_TASK_DIR:-$HOME/.atarax/agent-task}" <<'PY'
+import json, sys
+from pathlib import Path
+
+project = Path(sys.argv[1]) / ".claude"
+for path in (project / "settings.local.json", project / "settings.json", Path.home() / ".claude/settings.json"):
+    try:
+        model = json.loads(path.read_text(encoding="utf-8")).get("model")
+    except FileNotFoundError:
+        continue
+    except (OSError, ValueError, AttributeError):
+        break
+    if model is not None:
+        # Opus and Sonnet 5.6 have 1M context without the optional suffix.
+        large = isinstance(model, str) and (model.endswith("[1m]") or model in ("claude-opus-5-6", "claude-sonnet-5-6"))
+        sys.exit(0 if large else 1)
+sys.exit(1)
+PY
+then
   CHECK_INLINE_BYTES=$CHECK_INLINE_BYTES_1M
+fi
 # Cron stops a whole tick, any run it started included, at this many seconds (install-core.sh: timeout 960).
 TICK_TIMEOUT="${TICK_TIMEOUT:-960}"
 # The line before what a new look added to a batch that is offered again, and the one that stands for a look that

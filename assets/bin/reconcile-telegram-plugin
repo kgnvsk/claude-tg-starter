@@ -28,10 +28,16 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "f17f6c92a348a6e9bd975505d36f0acefd58aa00b1c9b1c4bc974d3b69fc9ba1"
+    "1c33bb3875bb500f62f62d6cfee700ccfd542f5b3e366715afa22f0dda9daaaa"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # The golden before a read dialed the cloud services again.
+        "f1e49955669dba45d01672b496876d55f46cde59e6a39843660c27bbfff8fabd",
+        # The golden before keeping service reads responsive during queued browser refreshes.
+        "c1ac27ab722c557a08e78ec15e3ff6016d0bdf6bd49d2822901a0bc2ab488755",
+        # The golden before in-session discovery after a Nooman connector change.
+        "f17f6c92a348a6e9bd975505d36f0acefd58aa00b1c9b1c4bc974d3b69fc9ba1",
         # The golden before group join requests reached the agent.
         "a2834af640af359d94e6c80156898821bf334f5f0a167284fa2ed5c33f8d2ea3",
         # The golden before Refresh Nooman connectors in the idle owner session before checking access.

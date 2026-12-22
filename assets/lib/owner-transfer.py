@@ -347,7 +347,8 @@ def last_line(text: str | bytes) -> str:
     if isinstance(text, bytes):
         text = text.decode("utf-8", "replace")
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    return lines[-1][:300] if lines else ""
+    # A tar error can include the OAuth state in the path being backed up.
+    return re.sub(r"oauth-manual-state-[A-Za-z0-9_-]+\.json", "oauth-manual-state-…", lines[-1])[:300] if lines else ""
 
 
 def kit_module(name: str, relative: str):
@@ -522,11 +523,9 @@ def skills_command(a: Agent) -> list:
             "--baseline", a.home / ".claude/product/managed-skills-baseline.json"]
 
 
-def gog_signed(folder: Path) -> bool:
-    """Whether gog's folder holds more than the OAuth client the kit's install stores on every agent: the client's file,
-    its secret in gog's keyring and the keyring's lock. An account's sign-in (token:…, token-sub:…, its default account),
-    a service account, saved settings and anything else still count, as the folder alone did before (SDC, 06.12.2026:
-    the install's client alone stopped every transfer)."""
+def gog_signed(folder: Path, manual: list[Path]) -> bool:
+    """Collect manual sign-ins for separate validation. The installed OAuth client and its lock are shared.
+    Tokens, service accounts, saved settings, unknown files or a failed inspection always block the transfer."""
     try:
         os.lstat(folder)
     except (FileNotFoundError, NotADirectoryError):
@@ -543,6 +542,9 @@ def gog_signed(folder: Path) -> bool:
                         if any(not item.is_file(follow_symlinks=False) or (item.name != ".lock" and not gog_client_secret(item.name))
                                for item in items):
                             return True
+                elif (folder.parent.name == ".config" and entry.is_file(follow_symlinks=False)
+                      and re.fullmatch(r"oauth-manual-state-[A-Za-z0-9_-]{43}\.json", entry.name)):
+                    manual.append(Path(entry.path))
                 elif not (entry.is_file(follow_symlinks=False) and re.fullmatch(r"credentials(-[^/]+)?\.json", entry.name)):
                     return True
     except OSError:
@@ -562,20 +564,60 @@ def gog_client_secret(name: str) -> bool:
             and base64.urlsafe_b64encode(key.encode("utf-8")).decode("ascii").rstrip("=") == match.group(1))
 
 
-def personal_ties(a: Agent, r: dict, old: str) -> None:
-    """What still belongs to the previous owner personally: the change waits until it is undone."""
+def check_google_state(a: Agent, path: Path) -> None:
+    """Only a provably expired gog 0.34 manual login may go into the transfer backup.
+    See gogcli v0.34.1 internal/googleauth/manual_state.go (manualState, manualStateTTL).
+    Read with the agent's rights. Never show a state, verifier or filename in a refusal.
+    """
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError
+        return dict(pairs)
+
+    try:
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 16384
+                or info.st_uid != pwd.getpwnam(a.user).pw_uid or path.resolve() != path):
+            raise ValueError
+        read = as_agent(a, ["dd", f"if={path}", "iflag=nofollow,nonblock", "bs=16385", "count=1", "status=none"],
+                        binary=True, timeout=5)
+        if read.returncode or len(read.stdout) != info.st_size:
+            raise ValueError
+        data = json.loads(read.stdout, object_pairs_hook=unique)
+        if (set(data) - {"state", "client", "scopes", "force_consent", "redirect_uri", "code_verifier", "created_at"}
+                or path.name != "oauth-manual-state-" + data["state"] + ".json"
+                or not re.fullmatch(r"[A-Za-z0-9_-]{43}", data["code_verifier"])
+                or not re.fullmatch(r"http://(?:127\.0\.0\.1|localhost)(?::\d+)?/(?:oauth2/callback)?", data["redirect_uri"])
+                or not re.fullmatch(r"[A-Za-z0-9_-]+", data["client"])
+                or not isinstance(data.get("force_consent", False), bool)
+                or not isinstance(data["scopes"], list) or not data["scopes"]
+                or not all(isinstance(scope, str) for scope in data["scopes"])
+                or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z", data["created_at"])):
+            raise ValueError
+        created = datetime.fromisoformat(data["created_at"][:-1] + "+00:00").timestamp()
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, RuntimeError, subprocess.SubprocessError):
+        refuse("Не вдалося перевірити дані входу в Google у ~/.config/gogcli. Передачу зупинено. Перевір підключення Google.")
+    if time.time() - max(created, info.st_mtime) <= 600:
+        refuse("Є незавершений вхід у Google. Зачекай до 10 хвилин і повтори передачу, не починаючи новий вхід.")
+
+
+def personal_ties(a: Agent, r: dict, old: str) -> list[str]:
+    """Refuse personal connections. Return only expired Google state paths to back up after the agent stops."""
     inbox = a.home / ".claude/personal-inbox"
     if os.path.lexists(inbox / "telegram-owner.session") or os.path.lexists(inbox / "whatsapp"):
         refuse("Агент підключений до особистого Telegram чи WhatsApp попереднього власника («Особисті переписки»): новий "
                "власник читав би його листування й відповідав би від його імені. Спершу попереднього власника відʼєднують: "
                "попроси агента відʼєднати особисті Telegram і WhatsApp (або прибери ~/.claude/personal-inbox на сервері), "
                "потім повтори передачу.")
+    manual: list[Path] = []
     signed = [(path, what) for path, what in ACCOUNTS
-              if (gog_signed(a.home / path) if path.endswith("/gogcli") else os.path.lexists(a.home / path))]
+              if (gog_signed(a.home / path, manual) if path.endswith("/gogcli") else os.path.lexists(a.home / path))]
     if signed:
-        refuse(f"Агент входив в облікові записи попереднього власника ({', '.join(dict.fromkeys(what for _, what in signed))}): "
-               "новий власник читав би його пошту й писав би від його імені. Спершу видали на сервері "
-               f"{', '.join('~/' + path for path, _ in signed)} (вихід через самого агента ці файли не прибирає), потім повтори передачу.")
+        refuse(f"Знайдено дані підключень ({', '.join(dict.fromkeys(what for _, what in signed))}) у "
+               f"{', '.join('~/' + path for path, _ in signed)}. Передачу зупинено, щоб новий власник не отримав "
+               "доступ до чужих облікових записів. Перевір ці підключення та від’єднай особисті акаунти перед передачею.")
+    for path in manual:
+        check_google_state(a, path)
     github = as_agent(a, [PY, "-c", GITHUB, KIT / "assets/bin/agent-nightly-github-backup", a.home], timeout=60)
     if github.stdout.strip() != "no":
         refuse("Агент щоночі копіює памʼять і вольт у GitHub попереднього власника: туди пішли б і нотатки нового. Спершу "
@@ -588,6 +630,7 @@ def personal_ties(a: Agent, r: dict, old: str) -> None:
             refuse(f"У розкладі агента є завдання й нагадування для попереднього власника ({', '.join(names[:3])}"
                    f"{' …' if len(names) > 3 else ''}): після передачі вони й далі писали б йому. Попроси агента скасувати їх "
                    "(або залиш попереднього власника суперадміном), потім повтори передачу.")
+    return [str(path.relative_to(a.home)) for path in manual]
 
 
 def preflight(a: Agent, values: dict[str, str]) -> tuple[list[str], list[str]]:
@@ -791,9 +834,9 @@ def leftovers(uid: int) -> str:
         time.sleep(1)
 
 
-def backup(a: Agent, folder: Path, skills: list[str], record: dict) -> list[str]:
+def backup(a: Agent, folder: Path, extra: list[str], record: dict) -> list[str]:
     queued = sorted(path.relative_to(a.home).as_posix() for path in (a.home / REMINDERS).glob("*-memory-review.rem"))
-    names = [name for name in (*HOME_FILES, *skills, *queued) if os.path.lexists(a.home / name)]
+    names = [name for name in (*HOME_FILES, *extra, *queued) if os.path.lexists(a.home / name)]
     archive = must(as_agent(a, ["tar", "-C", a.home, "-cf", "-", "--", *names], binary=True), "копія файлів агента")
     write_private(folder / "home.tar", archive.stdout)
     write_private(folder / "agent.env", a.config.read_bytes())
@@ -1130,9 +1173,11 @@ def locked(a: Agent, uid: int, r: dict, old: str, values: dict[str, str], skills
                 if left:
                     outcome = (3, f"Після зупинки служби в агента лишилися процеси ({left}): передачу не почато. Повтори, коли вони завершаться")
                 else:
-                    personal_ties(a, r, old)  # again with the agent stopped: what it set up meanwhile counts too
-                    names = backup(a, folder, skills[0], record)
+                    expired = personal_ties(a, r, old)  # recheck after stopping, including any new Google account
+                    names = backup(a, folder, skills[0] + expired, record)
                     changed = True  # from here a failure puts the copies back
+                    if expired and as_agent(a, ["rm", "--", *(a.home / name for name in expired)]).returncode:
+                        raise Failed("Не вдалося прибрати дані простроченого входу Google")
                     change(a, r, old, values, stamp, at)
                     outcome = (0, "")
             # From here the agent is only brought up: nothing interrupts that. Still inside the try: a signal before it
