@@ -356,12 +356,8 @@ claude_auth_status() {
         timeout 20 env HOME="$H" ATARAX_SUPPRESS_TELEGRAM=1 "$H/.local/bin/claude" auth status 2>/dev/null || true
     fi
 }
-# A Claude login lives a fixed term from its sign-in (about 30 days: refreshTokenExpiresAt in the login file), and
-# renewing it never moves that end. Past it the next renewal is refused, Claude Code wipes the login and the bot is
-# silent until the account holder signs in again (Менни 01.12.2026, Bobby 05.11; every bot about once a month, often
-# at night). The notice says so ahead, while /relogin can still replace the live login without a gap: printed when
-# the end is under 72 hours away and it is 09:00–21:00 in the agent's zone. Exit 1: nothing to say (also for a model
-# reached by an API key or an env token, where no Claude login is used); exit 2: the check itself failed.
+# Claude reports a three-day range. Warn a week before its early edge, in the owner's daytime.
+# Exit 1 means silent (also for key-based access). Exit 2 means the check itself failed.
 login_ending_text() {
     python3 - "$(dirname "${BASH_SOURCE[0]}")/agent_notice_locale.py" "$H" \
         "${CLAUDE_CONFIG_DIR:-$H/.claude}/.credentials.json" "$H/.claude/channels/telegram/.env" "$(date +%s)" \
@@ -369,7 +365,7 @@ login_ending_text() {
 import importlib.util
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -382,7 +378,7 @@ try:
         sys.exit(1)
     ends = login.get("refreshTokenExpiresAt")
     if not (login.get("accessToken") and login.get("refreshToken") and type(ends) in (int, float)
-            and now_ms < ends <= now_ms + 72 * 3600 * 1000):
+            and now_ms < ends <= now_ms + 10 * 86_400_000):
         sys.exit(1)
     spec = importlib.util.spec_from_file_location("agent_notice_locale", helper)
     locale = importlib.util.module_from_spec(spec)
@@ -396,12 +392,34 @@ try:
     if locale.api_key_access(home) is not False or any(
             line.startswith(("CLAUDE_CODE_OAUTH_TOKEN=", "ANTHROPIC_API_KEY=")) for line in env_lines):
         sys.exit(1)
-    if not 9 <= datetime.fromtimestamp(now_ms / 1000, ZoneInfo(locale.agent_time_zone(home))).hour < 21:
+    zone = ZoneInfo(locale.agent_time_zone(home))
+    now = datetime.fromtimestamp(now_ms / 1000, zone)
+    if not 9 <= now.hour < 21:
         sys.exit(1)
-    when = locale.reset_time_text(home, int(ends), now_ms, locale.owner_notice_locale(home))
-    print(locale.notice_text("health.login_ending", "Мій вхід у Claude діє до {when}. Потім я замовкну, доки власник "
-          "акаунта Claude не увійде знову. Щоб не було перерви, напиши мені /relogin заздалегідь і увійди за посиланням "
-          "у той самий акаунт: поки не завершиш, працює поточний вхід.", home=home).format(when=when), end="")
+    # The stored end is the upper bound. Recommend the last full local day before the range.
+    day = 86_400_000
+    earliest = ends - 3 * day
+    by = datetime.fromtimestamp(earliest / 1000, zone).date() - timedelta(days=1)
+    try:
+        last = int((home / "logs/cash-alert-login-ending.ts").read_text().strip()) * 1000
+    except (OSError, ValueError):
+        last = 0
+    # After an early notice, follow up only on that last full day. The normal 47-hour cooldown
+    # skips a follow-up too close to a delayed first send. Never catch up after the deadline.
+    if ends - 10 * day <= last <= now_ms:
+        if now.date() != by or datetime.fromtimestamp(last / 1000, zone).date() == by:
+            sys.exit(1)
+    if by <= now.date():
+        text = locale.notice_text("health.login_today",
+            "Привіт! Щоб ми могли працювати без перерви, краще увійти в Claude знову вже сьогодні.\n\n"
+            "Коли буде зручно, натисни /relogin. Я надішлю посилання. Увійди в той самий акаунт Claude і надішли мені код зі сторінки.", home=home)
+    else:
+        lang = locale.owner_notice_locale(home)
+        when = f"{by.day} {locale.MONTHS[lang][by.month - 1]}"
+        text = locale.notice_text("health.login_ending",
+            "Привіт! Приблизно раз на місяць Claude просить увійти знову. Цього разу раджу зробити це не пізніше {when}, щоб ми могли працювати без перерви.\n\n"
+            "Коли буде зручно, натисни /relogin. Я надішлю посилання. Увійди в той самий акаунт Claude і надішли мені код зі сторінки.", home=home).format(when=when)
+    print(text, end="")
 except Exception:
     sys.exit(2)
 PY
@@ -643,8 +661,7 @@ alert() {
     # learned it from a stopped broadcast).
     # whatsapp-offline: the server is still linked, but its bridge has had no WhatsApp for a quarter of an hour and
     # did not come back by itself (Арти, 06–07.11.2026: 13.5 hours, nobody told).
-    # login-ending: the Claude login reaches its fixed end within three days; only the account holder can sign in
-    # again, and doing it before the end keeps the bot answering (Менни, 01.12.2026: silent from 06:22 local).
+    # login-ending is actionable by the account holder before the first possible expiry.
     case "$key" in browser-down|crash-loop|low-disk|service-down|stuck-escalate|corporate-paused|corporate-unavailable|limit-detector-silent|api-error-turns|answered-unsettled|malformed-tool|vault-sync-failing|login-ending|whatsapp-unlinked|whatsapp-offline) ;; *) return 0 ;; esac
     if [ -n "$scope" ] && ! [[ "$scope" =~ ^-?[0-9]+_[0-9]+$ ]]; then
         return 0
@@ -976,7 +993,7 @@ if printf '%s' "$AUTH_STATUS" | grep -Fq '"loggedIn": true'; then
     # A live login ends the outage its automatic link belonged to, however it came back
     # (link, /relogin, Novsky): the next outage gets a link of its own (AALL, Лилу 03.10).
     rm -f "$H/.claude/auth-rescue-auto-attempts"
-    # 47 hours apart: told about three days ahead, and once more on the last day if nobody signed in again.
+    # Keep a gap even if the first notice was only just delivered.
     LOGIN_ENDING=$(login_ending_text)
     case $? in
         0) alert "login-ending" "$LOGIN_ENDING" 169200 ;;

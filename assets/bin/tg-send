@@ -1620,6 +1620,31 @@ def quiet_main(arguments):
         os.close(lock)
 
 
+def finish_install_welcome(bot_token, chat_id, text, sent_ids):
+    # Released Novsky clients call tg-send without a dedicated welcome flag.
+    # Only their verification greeting hands /start back to the receiver.
+    if chat_id.startswith("-") or not text.rpartition("! ")[2].startswith((
+            "Я новий AI-агент. Надішли мені тестове завдання.",
+            "Я твій новий AI-агент. Надішли мені перше завдання ",
+            "Я твой новый ИИ-агент. Пришли мне первую задачу ",
+            "Jestem Twoim nowym agentem AI. Wyślij mi pierwsze zadanie ",
+            "I’m your new AI agent. Send me your first task ")):
+        return
+    marker = Path.home() / ".novsky-welcome"
+    try:
+        bot_id = bot_token.partition(":")[0]
+        if not bot_id.isdecimal() or marker.read_text().strip() != bot_id:
+            return
+        if not sent_ids:  # Telegram may require this person to press Start first.
+            marker.unlink()
+            return
+        with tempfile.NamedTemporaryFile(dir=marker.parent, mode="w", delete=False) as receipt:
+            receipt.write(f"{bot_id}:{chat_id}:{sent_ids[0]}")
+        os.replace(receipt.name, marker)
+    except OSError:
+        pass
+
+
 def main(argv):
     # ATARAX_SUPPRESS_TELEGRAM=1 marks a claude session that must not touch Telegram
     # (nested claude -p workers, cron sessions). The persona's silent-fallback rule
@@ -1715,6 +1740,9 @@ def main(argv):
             reason = ""
             if definite_bot_api_rejection(payload):
                 words = str(payload.get("description", ""))
+                if (not watchdog_credit and not sent_ids and payload["error_code"] == 400
+                        and words.strip().lower() == "bad request: chat not found"):
+                    finish_install_welcome(bot_token, chat_id, text, sent_ids)
                 for secret in (bot_token, bot_token.split(":", 1)[-1]):
                     if secret:
                         words = words.replace(secret, "***")
@@ -1723,6 +1751,8 @@ def main(argv):
             sys.exit("delivery state unknown: Telegram did not prove the requested destination; do not retry "
                      "acknowledged parts" + reason + note)
         sent_ids.append(payload["result"]["message_id"])
+        if not watchdog_credit and len(starts) == 1 and not chat_id.startswith("-"):
+            finish_install_welcome(bot_token, chat_id, text, sent_ids)
         if watchdog_credit:
             part_context = (context if index == len(starts) - 1 else
                             {**context, "phase": "progress", "task_id": None, "intermediate": True})

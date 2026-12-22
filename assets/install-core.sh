@@ -876,7 +876,19 @@ if [ ! -x "$H/.local/bin/bun" ]; then
   runuser -u "$AGENT_USER" -- "$KIT/assets/lib/install-env" "$H" \
     npm install -g --prefix "$H/.local" bun >/dev/null
 fi
+# A pre-provisioned account may still have the CLI from an older image.
+# Only a new agent taking the default model needs this version check.
+install_claude=0
 if [ ! -x "$H/.local/bin/claude" ]; then
+  install_claude=1
+elif [ "$NEW_AGENT" = 1 ] && [ "$CLAUDE_UPDATE_MAINTENANCE" != 1 ] && [ ! -e "$H/.claude/settings.json" ]; then
+  installed_cli=$(runuser -u "$AGENT_USER" -- "$KIT/assets/lib/install-env" "$H" \
+    "$H/.local/bin/claude" --version | awk 'NR == 1 {print $1}') || installed_cli=""
+  if [[ ! "$installed_cli" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || dpkg --compare-versions "$installed_cli" lt 2.1.354; then
+    install_claude=1
+  fi
+fi
+if [ "$install_claude" = 1 ]; then
   echo "  встановлюю Claude Code CLI"
   runuser -u "$AGENT_USER" -- "$KIT/assets/lib/install-env" "$H" \
     npm install -g --prefix "$H/.local" @anthropic-ai/claude-code >/dev/null
@@ -1417,6 +1429,19 @@ fi
 rm -f "$MANAGED_CHANNEL_ENV" "$CHANNEL_PREVIOUS"
 "${AGENT_HOME_WRITE[@]}" copy 600 "$CHANNEL_MERGED" "$CHANNEL_ENV" || { rm -f "$CHANNEL_MERGED"; exit 1; }
 rm -f "$CHANNEL_MERGED"
+
+# BEGIN Novsky welcome
+# Only a new Novsky deployment has a final verification stage that greets the tester.
+if [ "$NEW_AGENT" = 1 ] && [ "$CLAUDE_UPDATE_MAINTENANCE" != 1 ] && [ -n "${NOVSKY_DEPLOYMENT_ID:-}" ]; then
+  welcome_id="${TELEGRAM_BOT_TOKEN%%:*}"
+  if [[ "$welcome_id" =~ ^[1-9][0-9]*$ ]]; then
+    welcome="$(mktemp)"
+    printf '%s' "$welcome_id" > "$welcome"
+    "${AGENT_HOME_WRITE[@]}" copy 600 "$welcome" "$H/.novsky-welcome" || { rm -f "$welcome"; exit 1; }
+    rm -f "$welcome"
+  fi
+fi
+# END Novsky welcome
 
 # BEGIN semantic memory default
 # Owner, 14.11.2026: with an OpenAI key the agent has, semantic (vector) memory is on, on install and on update, and

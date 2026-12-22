@@ -24,10 +24,10 @@ RUSSIAN_NOTICES = {
     "backup.history-unverifiable": "Копирование остановлено: не удалось проверить всю историю Git.",
     "backup.error": "Резервное копирование не выполнено.",
     "reminder.memory_backup": (
-        "🔐 Напоминание: автоматическое резервное копирование ещё не подключено. "
-        "Если с сервером что-то случится, память, навыки и настройки агента не восстановятся автоматически. "
-        "Напиши «Настроить резервную копию» — я помогу создать приватный репозиторий GitHub и подключить его. "
-        "Чтобы больше не напоминать, напиши: не напоминай о настройке."
+        "Привет! Хочешь, чтобы у тебя была ещё одна копия моей памяти? Я могу каждый день сохранять её в твоём приватном хранилище на GitHub.\n\n"
+        "GitHub похож на Google Диск для разработчиков. Если с сервером что-то случится, из копии можно будет восстановить мои знания, правила и настройки.\n\n"
+        "Напиши «Настроить резервную копию». Я помогу создать аккаунт, если его ещё нет, и всё настрою.\n\n"
+        "Больше не напоминать? Напиши «не напоминай о настройке»."
     ),
     "queue.restarted": (
         "Процесс агента перезапущен после подтверждённого лимита Claude. "
@@ -152,10 +152,10 @@ POLISH_NOTICES = {
     "backup.history-unverifiable": "Kopiowanie zatrzymane: nie udało się sprawdzić całej historii Git.",
     "backup.error": "Kopia zapasowa nie została wykonana.",
     "reminder.memory_backup": (
-        "🔐 Przypomnienie: automatyczna kopia zapasowa nie jest jeszcze podłączona. "
-        "Jeśli coś stanie się z serwerem, pamięć, umiejętności i ustawienia agenta nie wrócą automatycznie. "
-        "Napisz «Skonfiguruj kopię zapasową» — pomogę utworzyć prywatne repozytorium GitHub i je podłączyć. "
-        "Żebym więcej nie przypominał, napisz: nie przypominaj o konfiguracji."
+        "Cześć! Czy chcesz mieć dodatkową kopię mojej pamięci? Mogę ją codziennie zapisywać w prywatnym folderze na Twoim koncie GitHub.\n\n"
+        "GitHub działa trochę jak Dysk Google dla programistów. Gdyby serwer uległ awarii, z kopii będzie można odzyskać moją wiedzę, zasady i ustawienia.\n\n"
+        "Napisz „Skonfiguruj kopię zapasową”. Jeśli nie masz jeszcze konta, pomogę Ci je założyć i wszystko skonfiguruję.\n\n"
+        "Nie chcesz więcej przypomnień? Napisz „nie przypominaj o konfiguracji”."
     ),
     "queue.restarted": (
         "Proces agenta został uruchomiony ponownie po potwierdzonym limicie Claude. "
@@ -276,10 +276,10 @@ ENGLISH_NOTICES = {
     "backup.history-unverifiable": "Backup stopped: the whole Git history could not be checked.",
     "backup.error": "Backup failed.",
     "reminder.memory_backup": (
-        "🔐 Reminder: automatic backup is not connected yet. "
-        "If something happens to the server, the agent's memory, skills and settings will not come back automatically. "
-        "Write «Set up backup» and I will help you create a private GitHub repository and connect it. "
-        "To stop these reminders, write: don't remind me about the setup."
+        "Hi! Would you like an extra copy of my memory? I can save one every day in a private space in your GitHub account.\n\n"
+        "GitHub is a bit like Google Drive for developers. If something happens to the server, you can restore my knowledge, rules and settings from the backup.\n\n"
+        "Send me “Set up backup”. I’ll help you create an account if you need one and set everything up.\n\n"
+        "Want to stop these reminders? Say “don't remind me about the setup”."
     ),
     "queue.restarted": (
         "The agent process was restarted after a confirmed Claude limit. "
@@ -392,7 +392,7 @@ ENGLISH_NOTICES = {
 }
 # The login rescue (claude-auth-rescue) speaks through the same catalog.
 RUSSIAN_NOTICES.update({
-    'auth.link': '🔐 Срок действия моей авторизации Claude истёк. Восстанови её за минуту, без SSH:\n1) Открой ссылку ниже и войди в свой аккаунт Claude.\n2) Скопируй код со страницы.\n3) Пришли мне сюда код ОДНИМ сообщением (только код, без слов).\n\n{url}\n\n⏳ Жду код 10 минут. Если не успеешь или ссылка перестанет работать — просто напиши мне /relogin, и я сразу пришлю новую (сколько угодно раз).',
+    'auth.link': "🔐 Привет! Чтобы мы могли продолжить работу, войди в Claude по этой ссылке.\n\n{url}\n\nСкопируй код со страницы и пришли его сюда одним сообщением без других слов. Подожду 10 минут. Если нужно больше времени, нажми /relogin, и я пришлю новую ссылку.",
     'auth.switch_link': '🔐 Переключаю аккаунт Claude по твоей команде. Текущий вход{current} работает, пока не завершишь новый:\n1) Открой ссылку ниже и войди в НУЖНЫЙ аккаунт Claude.\n2) Скопируй код со страницы.\n3) Пришли мне сюда код ОДНИМ сообщением (только код, без слов).\n\n{url}\n\n⏳ Жду код 10 минут. Передумал — ничего не присылай, всё останется как есть. Новая ссылка — командой /relogin.',
     'auth.hidden': 'скрыто',
     'auth.new_login': 'новый вход',
@@ -410,11 +410,11 @@ RUSSIAN_NOTICES.update({
     'auth.transport_failed': '⚠️ Авторизация Claude восстановлена, но Telegram-канал не запустился после двух безопасных перезапусков. Восстановление не отмечено завершённым — нужна проверка канала.',
     'auth.code_rejected': '❌ Код не подошёл (или прислан с лишним текстом). Напиши /relogin — пришлю новую ссылку, попробуем ещё раз.',
     'auth.code_rejected_switch': '❌ Код не подошёл (или прислан с лишним текстом). Остаюсь на {who}. Напиши /relogin — пришлю новую ссылку, попробуем ещё раз.',
-    'auth.renew_link': '🔐 Обновляю мой вход в Claude. Текущий вход{current} действует до {when} и до тех пор работает:\n1) Открой ссылку ниже и войди в ТОТ ЖЕ аккаунт Claude.\n2) Скопируй код со страницы.\n3) Пришли мне сюда код ОДНИМ сообщением (только код, без слов).\n\n{url}\n\n⏳ Жду код 10 минут. Не успеешь — напиши /relogin, пришлю свежую ссылку.',
-    'auth.renewed': '✅ Вход в Claude обновлён: теперь действует до {when}. ',
+    'auth.renew_link': "🔐 Чтобы продолжить работу, войди в тот же аккаунт Claude{current}. Другой выбирай, только если хочешь сменить аккаунт.\n\n{url}\n\nСкопируй код со страницы и пришли его сюда одним сообщением без других слов. Подожду 10 минут. Если нужно больше времени, нажми /relogin, и я пришлю новую ссылку.",
+    'auth.renewed': "✅ Вход в Claude обновлён. ",
 })
 POLISH_NOTICES.update({
-    'auth.link': '🔐 Moje logowanie do Claude wygasło. Przywróć je w minutę, bez SSH:\n1) Otwórz link poniżej i zaloguj się do swojego konta Claude.\n2) Skopiuj kod ze strony.\n3) Wyślij mi tutaj kod JEDNĄ wiadomością (tylko kod, bez słów).\n\n{url}\n\n⏳ Czekam na kod 10 minut. Jeśli nie zdążysz albo link przestanie działać — po prostu napisz mi /relogin, a od razu wyślę nowy (dowolną liczbę razy).',
+    'auth.link': "🔐 Cześć! Zaloguj się ponownie do Claude, korzystając z tego linku. Wtedy możemy wrócić do pracy.\n\n{url}\n\nSkopiuj kod ze strony i wyślij mi sam kod w jednej wiadomości. Poczekam 10 minut. Jeśli potrzebujesz więcej czasu, kliknij /relogin, a wyślę Ci nowy link.",
     'auth.switch_link': '🔐 Przełączam konto Claude na twoje polecenie. Obecne logowanie{current} działa, dopóki nie dokończysz nowego:\n1) Otwórz link poniżej i zaloguj się do WŁAŚCIWEGO konta Claude.\n2) Skopiuj kod ze strony.\n3) Wyślij mi tutaj kod JEDNĄ wiadomością (tylko kod, bez słów).\n\n{url}\n\n⏳ Czekam na kod 10 minut. Zmieniłeś zdanie — nic nie wysyłaj, wszystko zostanie bez zmian. Nowy link — komendą /relogin.',
     'auth.hidden': 'ukryte',
     'auth.new_login': 'nowe logowanie',
@@ -432,11 +432,11 @@ POLISH_NOTICES.update({
     'auth.transport_failed': '⚠️ Logowanie do Claude przywrócone, ale kanał Telegram nie uruchomił się po dwóch bezpiecznych restartach. Przywrócenia nie oznaczono jako zakończonego — trzeba sprawdzić kanał.',
     'auth.code_rejected': '❌ Kod nie pasuje (albo wysłano go z dodatkowym tekstem). Napisz /relogin — wyślę nowy link, spróbujemy jeszcze raz.',
     'auth.code_rejected_switch': '❌ Kod nie pasuje (albo wysłano go z dodatkowym tekstem). Zostaję przy {who}. Napisz /relogin — wyślę nowy link, spróbujemy jeszcze raz.',
-    'auth.renew_link': '🔐 Odnawiam moje logowanie do Claude. Obecne logowanie{current} jest ważne do {when} i do tego czasu działa:\n1) Otwórz link poniżej i zaloguj się do TEGO SAMEGO konta Claude.\n2) Skopiuj kod ze strony.\n3) Wyślij mi tutaj kod JEDNĄ wiadomością (tylko kod, bez słów).\n\n{url}\n\n⏳ Czekam na kod 10 minut. Nie zdążysz — napisz /relogin, wyślę nowy link.',
-    'auth.renewed': '✅ Logowanie do Claude odnowione: teraz ważne do {when}. ',
+    'auth.renew_link': "🔐 Zaloguj się na to samo konto Claude{current}. Wybierz inne konto tylko wtedy, gdy chcesz je zmienić.\n\n{url}\n\nSkopiuj kod ze strony i wyślij mi sam kod w jednej wiadomości. Poczekam 10 minut. Jeśli potrzebujesz więcej czasu, kliknij /relogin, a wyślę Ci nowy link.",
+    'auth.renewed': "✅ Logowanie do Claude odnowione. ",
 })
 ENGLISH_NOTICES.update({
-    'auth.link': "🔐 My Claude login has expired. Restore it in a minute, no SSH needed:\n1) Open the link below and sign in to your Claude account.\n2) Copy the code from the page.\n3) Send me the code here in ONE message (just the code, no words).\n\n{url}\n\n⏳ I'll wait 10 minutes for the code. If you miss it or the link stops working, just write /relogin and I'll send a fresh one right away (as many times as needed).",
+    'auth.link': "🔐 Hi! Sign in to Claude again using this link so we can get back to work.\n\n{url}\n\nCopy the code from the page and send just the code here in one message. I’ll wait 10 minutes. If you need longer, tap /relogin and I’ll send a new link.",
     'auth.switch_link': "🔐 Switching the Claude account at your command. The current login{current} keeps working until you finish the new one:\n1) Open the link below and sign in to the RIGHT Claude account.\n2) Copy the code from the page.\n3) Send me the code here in ONE message (just the code, no words).\n\n{url}\n\n⏳ I'll wait 10 minutes for the code. Changed your mind? Send nothing and everything stays as it is. A fresh link: /relogin.",
     'auth.hidden': 'hidden',
     'auth.new_login': 'the new login',
@@ -454,8 +454,8 @@ ENGLISH_NOTICES.update({
     'auth.transport_failed': '⚠️ The Claude login is restored, but the Telegram channel did not start after two safe restarts. The recovery is not marked complete — the channel needs a check.',
     'auth.code_rejected': "❌ The code did not work (or came with extra text). Write /relogin and I'll send a fresh link; we'll try again.",
     'auth.code_rejected_switch': "❌ The code did not work (or came with extra text). I stay on {who}. Write /relogin and I'll send a fresh link; we'll try again.",
-    'auth.renew_link': "🔐 Renewing my Claude sign-in. The current sign-in{current} is valid until {when} and keeps working until then:\n1) Open the link below and sign in to the SAME Claude account.\n2) Copy the code from the page.\n3) Send me the code here in ONE message (just the code, no words).\n\n{url}\n\n⏳ I'll wait 10 minutes for the code. Not in time? Send /relogin and I'll send a fresh link.",
-    'auth.renewed': '✅ Claude sign-in renewed: now valid until {when}. ',
+    'auth.renew_link': "🔐 Sign in to the same Claude account{current}. Choose a different one only if you want to switch accounts.\n\n{url}\n\nCopy the code from the page and send just the code here in one message. I’ll wait 10 minutes. If you need longer, tap /relogin and I’ll send a new link.",
+    'auth.renewed': "✅ You’re signed in to Claude again. ",
 })
 # The status a chat sees while the native session compacts (tg-compaction-notice). AALL's Polish team
 # had the kit text translated by hand on 25.09.2026; the profile now says it.
@@ -567,15 +567,13 @@ _LATER_NOTICES = {
         "Zostałem wylogowany — potrzebne jest ponowne logowanie. Napisz /relogin, a wyślę link.",
         "I've been signed out — a new sign-in is needed. Send /relogin and I'll send a link."),
     "health.login_ending": (
-        "Мой вход в Claude действует до {when}. Потом я замолчу, пока владелец аккаунта Claude не войдёт снова. Чтобы "
-        "не было перерыва, напиши мне /relogin заранее и войди по ссылке в тот же аккаунт: пока не закончишь, работает "
-        "текущий вход.",
-        "Moje logowanie do Claude jest ważne do {when}. Potem zamilknę, dopóki właściciel konta Claude nie zaloguje się "
-        "ponownie. Żeby nie było przerwy, napisz mi wcześniej /relogin i zaloguj się przez link do tego samego konta: "
-        "dopóki nie skończysz, działa obecne logowanie.",
-        "My Claude sign-in is valid until {when}. After that I'll go quiet until the Claude account owner signs in "
-        "again. To avoid a gap, send me /relogin in advance and sign in through the link to the same account: the "
-        "current sign-in keeps working until you finish."),
+        "Привет! Примерно раз в месяц Claude просит войти заново. В этот раз лучше сделать это не позднее {when}, чтобы мы могли работать без перерыва.\n\nКогда будет удобно, нажми /relogin. Я пришлю ссылку. Войди в тот же аккаунт Claude и отправь мне код со страницы.",
+        "Cześć! Mniej więcej raz w miesiącu Claude prosi o ponowne logowanie. Tym razem zaloguj się najpóźniej {when}, żebyśmy mogli pracować bez przerwy.\n\nGdy masz chwilę, kliknij /relogin. Wyślę Ci link. Zaloguj się na to samo konto Claude i prześlij mi kod ze strony.",
+        "Hi! Claude asks you to sign in again about once a month. This time, please sign in by {when} so we can keep working without a break.\n\nWhen you have a moment, tap /relogin. I’ll send you a link. Sign in to the same Claude account and send me the code from the page."),
+    "health.login_today": (
+        "Привет! Чтобы мы могли работать без перерыва, лучше снова войти в Claude уже сегодня.\n\nКогда будет удобно, нажми /relogin. Я пришлю ссылку. Войди в тот же аккаунт Claude и отправь мне код со страницы.",
+        "Cześć! Zaloguj się ponownie do Claude najlepiej już dzisiaj, żebyśmy mogli pracować bez przerwy.\n\nGdy masz chwilę, kliknij /relogin. Wyślę Ci link. Zaloguj się na to samo konto Claude i prześlij mi kod ze strony.",
+        "Hi! Please sign in to Claude again today so we can keep working without a break.\n\nWhen you have a moment, tap /relogin. I’ll send you a link. Sign in to the same Claude account and send me the code from the page."),
     "health.anthropic_down": (
         "Это сбой на стороне Anthropic, не у меня: модели отвечают ошибкой. Я вернусь сам, когда их починят — статус "
         "на status.anthropic.com.",

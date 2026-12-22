@@ -28,10 +28,12 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "1c33bb3875bb500f62f62d6cfee700ccfd542f5b3e366715afa22f0dda9daaaa"
+    "1fcbff6d58738e38940db921d1c1cc62396f12ec912a915a043c275ea621f129"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # The golden before the single Novsky welcome at final verification.
+        "1c33bb3875bb500f62f62d6cfee700ccfd542f5b3e366715afa22f0dda9daaaa",
         # The golden before a read dialed the cloud services again.
         "f1e49955669dba45d01672b496876d55f46cde59e6a39843660c27bbfff8fabd",
         # The golden before keeping service reads responsive during queued browser refreshes.

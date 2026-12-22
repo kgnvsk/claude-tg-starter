@@ -1151,6 +1151,40 @@ ASK_HISTORY = re.compile(r"\b(?:о ч[её]м|что|про що|що|когда
                          r"писа[лв]\w*|написа[лв]\w*|проси[лв]\w*|отве[тч]\w*|сказа[лв]\w*|обещал\w*|agree|decide|say|promise|write)\b"
                          r"|\b(?:посмотри|проверь|прочитай|проверьте|загляни|передивись|перевір|check|read)\s+"
                          r"(?:\w+\s+){0,3}(?:переписк\w*|листуванн\w*|чат\w*|messages?|chat|mail|email|письм\w*)\b", re.I)
+
+
+# Require a declarative continuation. Missing punctuation is common in voice messages.
+STORY_CONTINUATION = re.compile(
+    r"\s*(?:там|тут|тогда|тоді|я|мы|ми|они|вони|у нас|вс[еёі]|ещ[её]|ще|уже|вже|это|це|"
+    r"был[оаи]?|була|бул[ои]|був|i|we|they|there|it)\s+\w", re.I)
+RECALL_CUE = re.compile(
+    r"\b(?:(?:напомн|нагада|уточн|скаж|подскаж|підкаж|провер|перевір|вспомн|згада|помни|пам[’']ята|"
+    r"покаж|найд|откро(?:й|ешь|ете)|знайд|відкри(?:й|єш|єте)|посмотр|прочита|заглян|передив|как|як|котор|котр)\w*|"
+    r"что|що|сколько|скільки|где|де|кто|хто|кого|кому|кем|ким|куд[аи]|почему|чому|зачем|навіщо|или|чи|"
+    r"tell|remind|check|remember|which|where|how|who|why|whom|whose|what|show|find|open|read|or)\b", re.I)
+GENERIC_OBJECT = re.compile(r"\b(?:то,\s+что ты написал[аи]?|те,\s+що ти написа(?:в|ла))[.!…]?$", re.I)
+
+
+def asks_history(prompt):
+    """Distinguish a temporal clause inside a story from a request for a date."""
+    if not ASK_HISTORY.search(prompt):
+        return False
+    sentences = re.split(r"(?<=[.!?…])\s+", prompt)
+    # An elliptical follow-up ("How many?") can refer back to the temporal clause.
+    if "?" in prompt or any(RECALL_CUE.match(s.lstrip()) for s in sentences):
+        return True
+    for sentence in sentences:
+        for hit in ASK_HISTORY.finditer(sentence):
+            before, after = sentence[:hit.start()].strip(), sentence[hit.end():]
+            if (re.match(r"(?:когда|коли|when)\b(?!\s+did\b)", hit[0], re.I)
+                    and (not before or before.endswith(","))
+                    and STORY_CONTINUATION.match(after.partition(",")[2])
+                    and not RECALL_CUE.search(sentence)):
+                continue
+            return True
+    return False
+
+
 # In "edit what he wrote" the relative clause is the object of an edit.
 # Match its own verb locally. Another clause can still ask about history.
 EDIT_OBJECT = (r"\b(?:то|того|те)\s*,?\s*(?:что|що)\s+(?:он[аи]?|він|вона|вони)\s+"
@@ -1198,7 +1232,7 @@ def current_request(line, prompt):
     match = re.match(r"(?i)^(?:ты просил[аи]?|ти проси[вл]а?|you asked)\s+(.+)", line)
     if not match or not prompt or "?" in prompt:
         return False
-    if any(rx.search(value) for rx in (PROHIBIT, ONLY, EXCEPT, HISTORY_CONTEXT, ASK_HISTORY)
+    if any(asks_history(value) or any(rx.search(value) for rx in (PROHIBIT, ONLY, EXCEPT, HISTORY_CONTEXT))
            for value in (prompt, line)):
         return False
     # Compare complete wording, not a bag of matching stems. Allow imperative + reported infinitive.
@@ -1218,6 +1252,41 @@ TRANSLATED_EVENTS = tuple(re.compile(rf"\b(?:{words})\b", re.I) for words in (
     r"достав\w*|deliver\w*", r"встреч\w*|зустріч\w*|meeting|appointment",
     r"визит\w*|візит\w*|visit", r"звон\w*|дзвін\w*|call",
 ))
+
+
+LETTER_OPENS = re.compile(r"(?im)^[ \t*_>]*(?:(?:dear|hi|hello|ol[áa]|car[oa]|bom dia|boa (?:tarde|noite)|prezad[oa]|exm[oa]|"
+                          r"уважаем\w*|шановн\w*|здравствуйте|добрый день|добрий день|вітаю)\b|"
+                          r"\W{0,4}(?:перевод|переклад|translation)\W{0,4}$)")
+LETTER_CLOSES = re.compile(r"(?im)^[ \t*_>]*(?:(?:best |kind )?regards|sincerely|(?:com os melhores )?cumprimentos|atenciosamente|"
+                           r"с уважением|з повагою)\b[^\n]*")
+SIGNATURE = re.compile(r"\n([^\n(.,:;!?]{1,40}\.?)$", re.M)  # a name, not a sentence and not the next greeting
+TRANSLATION = re.compile(r"\s{0,9}\W{0,4}(?:перевод|переклад|translation)\W{0,4}$", re.I | re.M)
+ASIDE = re.compile(r"\s*\((?:[^()]|\([^()]*\))*\)")
+
+
+def without_letters(text):
+    """The answer with letters for other people and their translations blanked out, every position kept: what a letter
+    says («the plan we sent you») is addressed to its reader and reports nothing the agent did. A letter runs from the
+    nearest greeting to its sign-off; one without a sign-off stays checked, as does an answer that is itself signed."""
+    at = 0
+    while finish := LETTER_CLOSES.search(text, at):
+        opens = list(LETTER_OPENS.finditer(text, at, finish.start()))
+        at = finish.end()
+        if not opens:
+            continue
+        start = opens[-1].start()
+        name = SIGNATURE.match(text, at)
+        if name and not any(rx.search(name[1]) for rx in (DONE_CLAIM, LAUNCH_CLAIM, CANT_CLAIM)):
+            at = name.end()
+        aside = ASIDE.match(text, at)
+        cyrillic = lambda part: len(re.findall(r"[а-яіїєґ]", part, re.I)) * 2 > len(re.findall(r"[^\W\d_]", part))
+        # A translation is in the other script and about as long; anything else is a remark of the agent's own.
+        if aside and 2 * len(aside[0].strip()) > at - start and cyrillic(aside[0]) != cyrillic(text[start:at]):
+            at = aside.end()
+        elif not text[:start].strip() and not TRANSLATION.match(text, at):
+            continue
+        text = text[:start] + re.sub(r"[^\n]", " ", text[start:at]) + text[at:]
+    return text
 
 
 def dictated_appointment(prompt, text, line, received):
@@ -1315,7 +1384,7 @@ def source_claims(text, prompt, received=None):
     format_references = 0
     if FORMAT_ONLY.search(prompt) and not SUMMARY_REQUEST.search(prompt):
         prompt, format_references = NO_RETYPE.subn(" ", prompt)
-    asked = ASK_HISTORY.search(prompt)
+    asked = asks_history(prompt)
     history_text = REQUEST_CLAUSE.sub(" ", prompt)
     history = HISTORY_CONTEXT.search(history_text) or AGREEMENT.search(history_text)
     heading = set()
@@ -1340,7 +1409,9 @@ def source_claims(text, prompt, received=None):
         # A footer can also describe the file just created or a new send. Those are checked by the
         # action check, not by opening somebody else's mailbox.
         footer = checked and re.match(r"(?:чем|чим)\s+", plain, re.I)
-        decision = AGREEMENT.search(plain) or REPORT.search(plain)
+        # A bare object ("what you wrote") supplies no content. Keep independent claims and explicit questions.
+        claim = GENERIC_OBJECT.sub(" ", plain) if GENERIC_OBJECT.search(line) else plain
+        decision = AGREEMENT.search(claim) or REPORT.search(plain)
         if (edit_references or format_references) and not decision:
             decision = ATTRIBUTION.search(plain)
         if heading and not (decision or checked):
@@ -1707,7 +1778,7 @@ def supported(line, rows, prompt):
     words = anchors(line)
     exact = {w for w in words if detail_kind(w)}
     topic = words - exact
-    if not topic and ASK_HISTORY.search(prompt):
+    if not topic and asks_history(prompt):
         topic = {w for w in anchors(prompt) if not detail_kind(w)}
     if not (topic or exact):
         return False
@@ -1951,6 +2022,8 @@ def text_checks(data: dict, inp: dict, edit: bool, chat: str, text: str, once: d
     if source_only or body.startswith(ACK):
         return None, {}
     short = len(body) < MIN_CHARS
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    text = without_letters(text)
     claims = [] if off("done") else claim_matches(DONE_CLAIM, text, earlier_ok=True)
     # A previous turn's work can explain a general status update, not a new send or a short task confirmation.
     action = next((m for m in claims if EXTERNAL_ACTION.search(m.group())), None)
@@ -1978,7 +2051,6 @@ def text_checks(data: dict, inp: dict, edit: bool, chat: str, text: str, once: d
                                  inp.get("message_id") if edit else None)
     if not key:
         return None, {"request": "unknown"}
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
     if key in once:  # this request has had its hold: everything passes, and the first send after it is on record
         record = once[key]
         if record.get("done"):
