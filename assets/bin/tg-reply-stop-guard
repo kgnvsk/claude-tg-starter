@@ -441,11 +441,11 @@ def terminal_result_predicate(
     if ('response_turn_id' not in columns
             or not {'delivery_id', 'turn_id', 'chat_id', 'thread_id', 'stamp', 'source'} <= receipt_columns):
         return direct, (session_id,)
-    # The exact reply receipt of this request; complete supplies "final".
+    # The exact receipt of this request, by reply or a shell sender; complete supplies "final".
     response = (f"(r.response_turn_id={latest} AND (r.state='no_reply' OR (r.state='complete' "
                 'AND EXISTS (SELECT 1 FROM delivery_receipts c WHERE c.delivery_id=r.delivery_id '
                 'AND c.turn_id=r.turn_id AND c.chat_id=r.chat_id AND c.thread_id IS r.thread_id '
-                "AND c.stamp=r.stamp AND c.source='reply'))))")
+                "AND c.stamp=r.stamp AND c.source IN ('reply','shell')))))")
     return f'({direct} OR {response})', (session_id, session_id)
 
 
@@ -1245,7 +1245,7 @@ def shell_sender_origin(command: str, depth: int = 0) -> tuple[str, str | None, 
         key, value = tokens[sender_index].split("=", 1)
         if key == "TG_DELIVERY_ID":
             explicit_id = value
-        else:
+        elif (key, value) != ("TG_DELIVERY_PHASE", "final"):  # final is the senders' default: it changes nothing
             return None  # PATH, suppression and sender-origin overrides change what Bash proves.
         sender_index += 1
     if sender_index + 2 < len(tokens) and tokens[sender_index] in {
@@ -2277,14 +2277,16 @@ def callback_task_owner(hook: dict, task_ids: list[str]) -> tuple[str | None, tu
     return (next(iter(owners)) if owners else None), (), False
 
 
-def late_notice_after_completed_run(conn: sqlite3.Connection, session: str, stamp: str,
-                                    task_id: str, observed_at: int) -> bool:
-    """An extra end with no binding cannot revive an already answered run.
+def late_notice_run(conn: sqlite3.Connection, session: str, stamp: str,
+                    task_id: str, observed_at: int) -> tuple[str | None, int, int] | None:
+    """The recorded end (request, time, occurrence) of the run an extra end with no binding belongs to.
 
     Use the launch history at the notice's time, not the mutable task owner: the
-    same task can have been resumed again since then. An unreturned launch, an
-    ambiguous origin or an answer delivered only after the notice proves nothing.
-    No request is rebound or marked complete here.
+    same task can have been resumed again since then. An unreturned launch or an
+    ambiguous origin belongs to no run. No request is rebound here: an extra end
+    asks for nothing that its run's own end does not. A rule of its own, an answer
+    given before the notice, could never be met once the notice came while the answer
+    was being written (22.12: 17 refusals in 74 s, and the person got it twice).
     """
     launches = conn.execute(
         'SELECT created_at,resolved_at,state FROM delivery_task_launches '
@@ -2295,24 +2297,14 @@ def late_notice_after_completed_run(conn: sqlite3.Connection, session: str, stam
     if (not launches or launches[0][2] != 'resolved' or launches[0][1] is None
             or launches[0][1] > observed_at
             or len(launches) > 1 and launches[0][0] == launches[1][0]):
-        return False
-    returned = conn.execute(
-        'SELECT delivery_id,occurrence,max(observed_at) FROM delivery_task_returns '
-        'WHERE session_id=? AND stamp=? AND task_id=? AND observed_at>=? AND observed_at<? '
-        'AND delivery_id IS NOT NULL AND occurrence IS NOT NULL GROUP BY delivery_id,occurrence',
+        return None
+    runs = conn.execute(
+        'SELECT delivery_id,min(observed_at),occurrence FROM delivery_task_returns '
+        'WHERE session_id=? AND stamp=? AND task_id=? AND observed_at BETWEEN ? AND ? '
+        'AND occurrence IS NOT NULL GROUP BY delivery_id,occurrence',
         (session, stamp, task_id, launches[0][1], observed_at),
     ).fetchall()
-    if len(returned) != 1:
-        return False
-    delivery, _, returned_at = returned[0]
-    return conn.execute(
-        'SELECT 1 FROM delivery_results r JOIN delivery_receipts c ON c.delivery_id=r.delivery_id '
-        'AND c.turn_id=r.turn_id AND c.chat_id=r.chat_id AND c.thread_id IS r.thread_id AND c.stamp=r.stamp '
-        "WHERE r.delivery_id=? AND r.session_id=? AND r.stamp=? AND r.state='complete' "
-        'AND r.acknowledged_at IS NOT NULL AND r.request_payload IS NOT NULL '
-        "AND r.finished_at BETWEEN ? AND ? AND c.source='reply' AND c.created_at BETWEEN ? AND ? LIMIT 1",
-        (delivery, session, stamp, returned_at, observed_at, returned_at, observed_at),
-    ).fetchone() is not None
+    return runs[0] if len(runs) == 1 else None
 
 
 def completed_visible_callbacks(
@@ -2371,6 +2363,10 @@ def completed_visible_callbacks(
             ).fetchall()
             if not current and not returns:
                 return True
+            for index, (task_id, prompt_hash, delivery_id, observed_at, occurrence) in enumerate(returns):
+                if (obligations and delivery_id is None and occurrence is None and (task_id, prompt_hash) in late_notices
+                        and (run := late_notice_run(conn, session, stamp, task_id, observed_at))):
+                    returns[index] = (task_id, prompt_hash, *run)
             # A refused Stop can keep one ledger turn open across several CLI
             # carriers. Older callbacks then leave the visible ancestry, while
             # their immutable returns and exact final receipts remain. Every
@@ -2393,8 +2389,8 @@ def completed_visible_callbacks(
                 return False
             for index, (task_id, prompt_hash, delivery_id, observed_at, occurrence) in enumerate(returns):
                 callback = visible.get(index)
-                if callback is not None and not delivery_id and occurrence is not None:
-                    continue  # A request-less worker returned: nothing is owed once it is read.
+                if not delivery_id and occurrence is not None:
+                    continue  # A request-less worker returned: nothing is owed.
                 if callback is not None and not callback['external'] and not delivery_id:
                     continue  # This turn's own native launch was read above.
                 if not delivery_id:
@@ -2404,9 +2400,6 @@ def completed_visible_callbacks(
                     if callback is not None and obligations and conn.execute(
                             "SELECT 1 FROM delivery_task_owners WHERE session_id=? AND stamp=? AND task_id=? "
                             "AND delivery_id IS NULL AND state='unowned'", (session, stamp, task_id)).fetchone():
-                        continue
-                    if (obligations and (task_id, prompt_hash) in late_notices
-                            and late_notice_after_completed_run(conn, session, stamp, task_id, observed_at)):
                         continue
                     return False
                 result = conn.execute(
@@ -2424,9 +2417,9 @@ def completed_visible_callbacks(
                     return False
                 receipt = conn.execute(
                     'SELECT 1 FROM delivery_receipts WHERE delivery_id=? AND turn_id=? '
-                    'AND chat_id=? AND thread_id IS ? AND stamp=? AND source=? '
-                    'AND created_at>=? LIMIT 1',
-                    (delivery_id, result[0], result[1], result[2], stamp, 'reply', observed_at),
+                    'AND chat_id=? AND thread_id IS ? AND stamp=? '
+                    "AND source IN ('reply','shell') AND created_at>=? LIMIT 1",
+                    (delivery_id, result[0], result[1], result[2], stamp, observed_at),
                 ).fetchone()
                 if receipt is None:
                     return False
@@ -2437,8 +2430,8 @@ def completed_visible_callbacks(
                     result[5] == turn[0] or (result[9] is not None and result[9] >= observed_at))
                 # A progress receipt after the callback defers the request to a task
                 # launched after it, or to another of its obligations still running.
-                successor = (callback is not None and result[3] == 'deferred' and result[6] >= observed_at
-                             and (pending_launches.get(result[4], -1) > callback['index']
+                successor = (result[3] == 'deferred' and result[6] >= observed_at
+                             and (callback is not None and pending_launches.get(result[4], -1) > callback['index']
                                   or (obligations and conn.execute(
                                       "SELECT 1 FROM delivery_task_owners WHERE session_id=? AND stamp=? "
                                       "AND task_id=? AND delivery_id=? AND state='owned'",
@@ -2503,7 +2496,7 @@ def recorded_callbacks_have_final_receipts(hook: dict) -> bool:
                     'WHERE r.delivery_id=? AND r.session_id=? AND r.stamp=? '
                     "AND r.state='complete' AND r.response_turn_id=? "
                     'AND r.acknowledged_at IS NOT NULL AND r.request_payload IS NOT NULL '
-                    "AND c.source='reply' AND c.created_at>=? LIMIT 1",
+                    "AND c.source IN ('reply','shell') AND c.created_at>=? LIMIT 1",
                     (delivery_id, session, stamp, turn, observed_at),
                 ).fetchone()
                 if final is None:

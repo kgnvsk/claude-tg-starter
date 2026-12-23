@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "382e0ea04587976ddef409d04e2410f66539c5df",
+  "sourceRevision": "999b5e4202e934c48dbf1f905dab4d6c8c58760a",
   "sourceDirty": false,
   "features": [
     "browser"
@@ -81,7 +81,7 @@
     "assets/bin/agent_notice_locale.py": "cf414b9b6cf8cc36d5a0acbd5cb37e2e36391fc6198e497a835d437e56c76579",
     "assets/bin/browser-pdf.mjs": "8c5ef5cfe0f4110401353bb4e07196ea3c9b30e61b0a81ae70b27341337a3552",
     "assets/bin/gh": "eb68b88e4a852b27ac6554b6913f4165fefcf0588133dcc7746b239552623d3e",
-    "assets/bin/learning-review": "7a310889c7c6b5bf465825f66086467e1f5f84090d45373371c5d24812be46c3",
+    "assets/bin/learning-review": "9ed59dd18fae3bd8e2a3783b71de21a74f0e84e6a506c404b8130a55431c963a",
     "assets/bin/memory-doctor": "3a9101415cb72ece601a8117d79682999ff7f55417948695213ae7caf4d9845e",
     "assets/bin/memory-embeddings-config": "a77ccd866a1cb82103f01806bfba1d11fcc494cd5c4ae89967f0e9251d71ee8b",
     "assets/bin/memory-index": "43228033d0c45095a77c0d357812f659c5b66c0be6fda124b53f8feef74a1174",
@@ -208,7 +208,7 @@
     "home/bin/agent_notice_locale.py": "cf414b9b6cf8cc36d5a0acbd5cb37e2e36391fc6198e497a835d437e56c76579",
     "home/bin/browser-pdf.mjs": "8c5ef5cfe0f4110401353bb4e07196ea3c9b30e61b0a81ae70b27341337a3552",
     "home/bin/gh": "eb68b88e4a852b27ac6554b6913f4165fefcf0588133dcc7746b239552623d3e",
-    "home/bin/learning-review": "7a310889c7c6b5bf465825f66086467e1f5f84090d45373371c5d24812be46c3",
+    "home/bin/learning-review": "9ed59dd18fae3bd8e2a3783b71de21a74f0e84e6a506c404b8130a55431c963a",
     "home/bin/memory-doctor": "3a9101415cb72ece601a8117d79682999ff7f55417948695213ae7caf4d9845e",
     "home/bin/memory-embeddings-config": "a77ccd866a1cb82103f01806bfba1d11fcc494cd5c4ae89967f0e9251d71ee8b",
     "home/bin/memory-index": "43228033d0c45095a77c0d357812f659c5b66c0be6fda124b53f8feef74a1174",

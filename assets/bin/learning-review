@@ -1036,7 +1036,8 @@ def digest(arguments: argparse.Namespace) -> dict:
             raise ValueError("tg-send недоступний")
         try:
             completed = subprocess.run(
-                [str(sender), admins[0], message],
+                # A notice of its own: run inside a session, it must not count as the answer to an open request.
+                [str(sender), "--no-watchdog-credit", admins[0], message],
                 cwd=HOME,
                 env=os.environ.copy(),
                 capture_output=True,
