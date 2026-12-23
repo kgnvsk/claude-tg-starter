@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-23.d700c0615cf0`
+- Реліз: `2026-12-23.382e0ea04587`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `d700c0615cf0e4592cfb5b9fa19a1aaed39bf360`
+- Ревізія вихідного комплекту: `382e0ea04587976ddef409d04e2410f66539c5df`
 - Дата релізу: `2026-12-23`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,8 +19,7 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Name no client in the launcher's comments
-    Recognize a second managed receiver with the bounded compaction fix (#730)
+    owner-send: his word counts while the helper launched for it works (#731)
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не
