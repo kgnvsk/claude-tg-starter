@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
+import time
 
 
 class LegacySession(Exception):
@@ -43,6 +44,32 @@ def proven_current(connection: sqlite3.Connection, session: str) -> bool:
         return False
 
 
+def repeated_owner_timeout(connection: sqlite3.Connection, session: str) -> bool:
+    """A hook can claim a request even when Claude never echoes it. Keep the delivery
+    ledger intact, but stop resuming the same stuck session on the next service start."""
+    if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_submissions'").fetchone():
+        return False
+    rows = connection.execute(
+        "SELECT delivery_id,session_id,stamp,state,deadline_at,echoed_at,settled_at "
+        "FROM owner_submissions ORDER BY written_at DESC, rowid DESC LIMIT 2"
+    ).fetchall()
+    if len(rows) != 2:
+        return False
+    current, previous = rows
+    now = time.time_ns() // 1_000_000
+    if (current[0] != previous[0] or current[2] == previous[2]
+            or current[3] not in ('submitted', 'accepted') or previous[3] != 'accepted'):
+        return False
+    for _, sid, stamp, _, deadline, echoed, settled in rows:
+        if (sid != session or not stamp or echoed is not None or not isinstance(deadline, int)
+                or not 0 < deadline <= (settled if settled is not None else now) <= now):
+            return False
+    return connection.execute(
+        "SELECT 1 FROM pending_inbound_deliveries WHERE delivery_id=? AND state IN ('started','recovering')",
+        (current[0],),
+    ).fetchone() is not None
+
+
 def select_session(config: Path, state: Path, workspace: Path, *, receiver: bool = False) -> str | None:
     connection = sqlite3.connect(f'file:{state / "messages.db"}?mode=ro', uri=True, timeout=3)
     try:
@@ -57,6 +84,8 @@ def select_session(config: Path, state: Path, workspace: Path, *, receiver: bool
         # agents to the receiver, owner 01.11.2026).
         if receiver and row and isinstance(row[0], str) and not proven_current(connection, row[0]):
             raise LegacySession
+        if receiver and row and repeated_owner_timeout(connection, row[0]):
+            return None
     finally:
         connection.close()
     if not row or not isinstance(row[0], str) or not re.fullmatch(

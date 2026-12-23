@@ -51,16 +51,12 @@ fi
 export BUN_INSTALL="$HOME/.bun"
 export PATH="$HOME/.local/bin:$BUN_INSTALL/bin:$HOME/bin:/usr/local/bin:/usr/bin:/bin"
 # Native Claude clamps this window to the model's supported context. With a 1M
-# model and the output reserve, 850K at 90% compacts around 747K. Keep ordinary
+# model and the output reserve, 900K at 90% compacts around 790K. Keep ordinary
 # conversation history; native background workers own lengthy intermediate work.
-# A Pro plan counts every step's whole history against its 5-hour limit, so it
-# compacts around 450K (owner, 03.10.2026: Арти read 283M-447M tokens a day at
-# ~747K and ran out within hours). Explicit operator overrides remain authoritative.
-if [ -z "${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-}" ] \
-  && grep -q '"subscriptionType" *: *"pro"' "$CLAUDE_CONFIG_ROOT/.credentials.json" 2>/dev/null; then
-  CLAUDE_CODE_AUTO_COMPACT_WINDOW=500000
-fi
-export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-850000}"
+# Every plan gets it (owner, 23.12.2026: at 500K a busy evening compacted every
+# 11-20 minutes); a Pro plan's limit lasts by its Sonnet model, set below.
+# Explicit operator overrides remain authoritative.
+export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-900000}"
 export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE="${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-90}"
 # Claude Code reminds a silent main loop «The user hasn't heard from you in a while — say in a few words
 # what you're doing». The person here reads only Telegram replies, so every reminder became a status
@@ -194,6 +190,59 @@ json.dump(settings, open(path, "w"), indent=2)
 PYMODE
 fi
 
+# Owner, 23.12.2026: an agent on a Pro plan works on Sonnet 5.6, so its limits last longer. Once per Pro spell: the kit's
+# Opus default becomes Sonnet and the mark remembers it, so a model chosen later (Novsky) stays; when the person moves up
+# from Pro, the Opus comes back. The plan is the CLI's own account record, refreshed at each of its starts: the login file
+# keeps the plan of the login day (Oksana Roma and five more agents, on Max for weeks, still said pro).
+AGENT_PLAN=""
+if [ -f "$SETTINGS" ]; then
+  AGENT_PLAN=$(python3 - "$SETTINGS" "$CJ" "$CLAUDE_CONFIG_ROOT/.pro-plan-model" <<'PYPLAN'
+import json, os, pathlib, re, stat, sys, tempfile
+
+path, account, mark = map(pathlib.Path, sys.argv[1:4])
+try:
+    plan = json.loads(account.read_text(encoding="utf-8"))["oauthAccount"]["organizationType"]
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    model = settings.get("model") or "opus"
+    if not isinstance(plan, str) or not isinstance(model, str):
+        sys.exit(0)
+except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    sys.exit(0)
+print(plan)
+sonnet, wanted = "claude-sonnet-5-6", None
+if plan == "claude_pro" and not mark.exists():
+    wanted = sonnet if re.fullmatch(r"(claude-)?opus(-[0-9]+)*(\[1m\])?", model) else model
+elif plan != "claude_pro" and mark.exists():
+    before = mark.read_text(encoding="utf-8").strip()
+    wanted = before if before and model == sonnet else model
+if wanted is None:
+    sys.exit(0)
+if wanted != model:
+    info = path.lstat()
+    # A settings file that is not the agent's own (Арти's belongs to root) stays as its operator left it.
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+        print(f"telegram launcher: plan {plan}, but settings.json is not this agent's own: the model stays {model}", file=sys.stderr)
+        sys.exit(0)
+    settings["model"] = wanted
+    fd, raw_tmp = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), stat.S_IMODE(info.st_mode))
+            json.dump(settings, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(raw_tmp, path)
+    finally:
+        pathlib.Path(raw_tmp).unlink(missing_ok=True)
+if plan == "claude_pro":
+    mark.write_text(model if wanted != model else "", encoding="utf-8")
+else:
+    mark.unlink()
+PYPLAN
+) || AGENT_PLAN=""
+fi
+
 # A noninteractive auth probe can cache the local Telegram MCP as
 # "needs-auth". The next interactive --channels launch then trusts that cache
 # and skips the poller even though both Claude and the bot token are valid.
@@ -293,6 +342,11 @@ except Exception:
 if isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:\-\[\]]{0,79}", model):
     print(model)
 ' "$SETTINGS" 2>/dev/null) || AGENT_MODEL=""
+# On a Pro plan the helpers follow Sonnet: their own definitions say opus and would spend the limit it saves (a third of
+# a day's use on Volchenko, 11.11.2026). An operator's own value wins.
+if [ -z "${CLAUDE_CODE_SUBAGENT_MODEL:-}" ] && [ "$AGENT_PLAN" = claude_pro ] && [[ "$AGENT_MODEL" == *sonnet* ]]; then
+  export CLAUDE_CODE_SUBAGENT_MODEL="$AGENT_MODEL" CLAUDE_CODE_SUBAGENT_MODEL_FORCE="${CLAUDE_CODE_SUBAGENT_MODEL_FORCE:-1}"
+fi
 PERMISSION_MODE=""
 if [ "$(id -u)" -ne 0 ]; then
   PERMISSION_MODE="--permission-mode bypassPermissions"

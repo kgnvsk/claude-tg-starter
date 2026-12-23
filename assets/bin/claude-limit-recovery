@@ -1569,22 +1569,28 @@ def _decode_jsonl(
         if len(line) > MAX_NON_TOOL_RESULT_LINE_BYTES:
             message = record.get("message")
             content = message.get("content") if isinstance(message, dict) else None
+            # Claude can replay many tool results with a short text block in an API request.
+            # Only tool payloads get extra room. Count every other byte against the ordinary cap.
+            request_blob = record.get("type") == "api-request-blob"
             if not (
-                record.get("type") == "user"
+                (record.get("type") == "user" or request_blob)
                 and isinstance(message, dict)
                 and message.get("role") == "user"
                 and isinstance(content, list)
                 and content
                 and all(
-                    isinstance(block, dict) and block.get("type") == "tool_result"
+                    isinstance(block, dict) and (block.get("type") == "tool_result"
+                        or (request_blob and block.get("type") == "text" and isinstance(block.get("text"), str)))
                     for block in content
                 )
+                and any(block.get("type") == "tool_result" for block in content)
             ):
                 raise StateError("transcript row exceeds size limit")
             metadata = dict(record)
             metadata["message"] = dict(message)
             metadata["message"]["content"] = [
-                {**block, "content": None} for block in content
+                {**block, "content": None} if block["type"] == "tool_result" else block
+                for block in content
             ]
             metadata_size = len(
                 json.dumps(metadata, separators=(",", ":")).encode("utf-8")

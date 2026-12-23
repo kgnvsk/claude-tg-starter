@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "96b9e5e1ce5ab9c6c1b1255d06fc89d24314ad39",
+  "sourceRevision": "2ce11ea0686595fd0dd29016a6fa15d483ec62a4",
   "sourceDirty": false,
   "features": [
     "browser"
@@ -167,9 +167,9 @@
     "modules/telegram-corporate/resource-meta-accounts.ts": "92b5678d28236f65c5d68fc5638b97c88a0cda401a86cebfa3abe345c2e5c5a0",
     "modules/telegram-corporate/resource-sheets.ts": "079155f75d48f2aed3d74d8be79a821aac3d976ac05781990b9d72afbbe5c881",
     "modules/telegram-corporate/resource-telegram-groups.ts": "e74423465ed08faa80182266d5d45c73b44f769395f35d3147785a4b7e15d098",
-    "modules/telegram-corporate/runtime.ts": "6166ddd71b7fff688bfe0a638e282f6c60cc46480383ee70e655f01ec7841fbd",
+    "modules/telegram-corporate/runtime.ts": "0d6780998be385b32e960627c48972c46d28e15d6fe7baabdc6b784235ec8e98",
     "modules/telegram-corporate/settings-access.ts": "344ef31374db78cb7f9b900ca27579d3e8f0f01beff710f920058d0598d096b8",
-    "modules/telegram-corporate/store.ts": "a71011097ba0dd2e2524d2ecc55d48fc3a5b7dc157ee49d1992525c29b0b5e88",
+    "modules/telegram-corporate/store.ts": "35575f9b8c76a106d874b463236194b3d991be0a7cbe46b3d336ff5639ffbd64",
     "modules/telegram-corporate/task-schedules.ts": "12cdd121406502e80a4485f22df7f3ccc4c6659fd11cef1da9efeec6bb877d55",
     "modules/telegram-corporate/team-access.ts": "f0b2d4bb089d3ace90cd701ccd81b8ee11b8ad9a6543e90405b03b0baa381651",
     "modules/telegram-corporate/tests/helpers.ts": "b7e0034b7a7b0e3d5052ea5514b2f7e7c4fb1235bfa5f8279a6f6cb8bc4c0007",

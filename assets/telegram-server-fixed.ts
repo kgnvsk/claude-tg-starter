@@ -8930,15 +8930,34 @@ function ownerObserve(message: any): void {
         + (Number(usage.cache_creation_input_tokens) || 0)
       ownerContextSeen++
     }
+  } else if (message.type === 'system' && message.subtype === 'status') {
+    if (message.status === 'compacting') ownerDeadlineFromNow(Math.max(OWNER_IDLE_COMPACT_LIMIT_MS, OWNER_ACCEPT_MS))
+    else if (message.compact_result) ownerDeadlineFromNow(OWNER_ACCEPT_MS)
   } else if (message.type === 'system' && message.subtype === 'compact_boundary') {
     ownerContextTokens = Number(message.compact_metadata?.post_tokens) || 0
     ownerContextSeen++
     if (ownerCompacting) ownerCompacting.boundarySeen = true
+    ownerDeadlineFromNow(OWNER_ACCEPT_MS)
   } else if (message.type === 'user' && message.isReplay === true && ownerCompacting && message.uuid === ownerCompacting.uuid) {
     ownerCompacting.replaySeen = true
   } else if (message.type === 'result' && ownerCompacting?.replaySeen && !ownerCompacting.fenced) {
     // A fenced life keeps the hold to its end: an end it reports while dying hands it nothing.
     ownerCompactionEnd(`${message.subtype ?? 'no subtype'}${message.is_error ? ', error' : ''}`)
+  }
+}
+
+// A message that finds the conversation at its automatic-compaction size is echoed only after that compaction, about two
+// minutes on 430K tokens. Oksana Roma's agent, 23.12.2026: fenced at the 120 s deadline 15 times in a row, each life began
+// the same compaction again, and for 80 minutes she got the compaction notice instead of answers. The CLI names it on its
+// stream (status compacting, then compact_result; CLI 2.1.354): the message it holds gets the time a compaction may take,
+// then the ordinary time again. In the ledger, so a restart in between is no missed echo to tg-resume-session; a deadline
+// already passed stays passed.
+function ownerDeadlineFromNow(ms: number): void {
+  try {
+    MSG_DB.query(`UPDATE owner_submissions SET deadline_at=? WHERE state='submitted' AND stamp=? AND echoed_at IS NULL AND deadline_at>?`)
+      .run(Date.now() + ms, DELIVERY_STAMP, Date.now())
+  } catch (error) {
+    process.stderr.write(`telegram channel: acceptance deadline not moved: ${error}\n`)
   }
 }
 

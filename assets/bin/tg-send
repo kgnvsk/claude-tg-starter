@@ -1645,6 +1645,60 @@ def finish_install_welcome(bot_token, chat_id, text, sent_ids):
         pass
 
 
+def owner_contact(chat_id, bot_token):
+    """Only direct outreach from the current owner's private Claude turn, never a cron notice."""
+    owner = os.environ.get("OWNER_CHAT_ID", "")
+    stamp = os.environ.get("TG_DELIVERY_STAMP")
+    bot = bot_token.partition(":")[0]
+    if (os.environ.get("TG_CORPORATE_SESSIONS") != "1" or not stamp
+            or not all(re.fullmatch(r"[1-9][0-9]{0,15}", v) for v in (owner, chat_id, bot))
+            or owner == chat_id):
+        return None
+    state = Path(os.environ.get("TELEGRAM_STATE_DIR") or Path.home() / ".claude/channels/telegram")
+    try:
+        access = json.loads((state / "access.json").read_text())
+        generation = access.get("admissionNarrowings", {}).get("user:" + chat_id, 0)
+        if type(generation) is not int or generation < 0:
+            return None
+        uri = (state / "messages.db").as_uri()
+        db = sqlite3.connect(uri + "?mode=ro", uri=True, timeout=1)
+        try:
+            active = db.execute("""
+                SELECT 1 FROM delivery_turns t JOIN delivery_sessions s USING(session_id)
+                JOIN delivery_turn_messages m USING(turn_id)
+                WHERE s.stamp=? AND t.closed_at IS NULL AND m.closed_at IS NULL
+                  AND m.chat_id=? AND m.thread_id IS NULL LIMIT 1
+            """, (stamp, owner)).fetchone()
+            if active:
+                return uri, bot, owner, chat_id, generation
+        finally:
+            db.close()
+    except (OSError, ValueError, AttributeError, sqlite3.Error):
+        pass
+    return None
+
+
+def remember_contact(contact, text, message_id, ask):
+    # This is context for one DM. A messages row would incorrectly settle its watchdog.
+    uri, bot, owner, chat, generation = contact
+    now = time.time_ns() // 1_000_000
+    db = sqlite3.connect(uri + "?mode=rw", uri=True, timeout=2)
+    try:
+        with db:
+            db.execute("""CREATE TABLE IF NOT EXISTS corporate_owner_contact (
+                bot TEXT, owner TEXT, chat TEXT, generation INTEGER, sent_at INTEGER, message_id INTEGER,
+                body TEXT NOT NULL, ask INTEGER NOT NULL, claimed_by TEXT,
+                PRIMARY KEY(bot,owner,chat,ask))""")
+            db.execute("DELETE FROM corporate_owner_contact WHERE sent_at<=?", (now - 86400000,))
+            db.execute("""INSERT INTO corporate_owner_contact VALUES(?,?,?,?,?,?,?,?,NULL)
+                ON CONFLICT(bot,owner,chat,ask) DO UPDATE SET generation=excluded.generation,
+                sent_at=excluded.sent_at, message_id=excluded.message_id, body=excluded.body, claimed_by=NULL
+                WHERE excluded.message_id>coalesce(corporate_owner_contact.message_id,0)""",
+                       (bot, owner, chat, generation, now, message_id, text, int(ask)))
+    finally:
+        db.close()
+
+
 def main(argv):
     # ATARAX_SUPPRESS_TELEGRAM=1 marks a claude session that must not touch Telegram
     # (nested claude -p workers, cron sessions). The persona's silent-fallback rule
@@ -1671,6 +1725,9 @@ def main(argv):
         )
         sys.exit(0)
     arguments = argv[1:]
+    ask = arguments[:1] == ["--ask-for-owner"]
+    if ask:
+        arguments = ["--no-watchdog-credit", *arguments[1:]]
     if arguments[:1] == ["--record-confirmed-outbound"]:
         if len(arguments) not in (4, 5):
             sys.exit(2)
@@ -1687,6 +1744,9 @@ def main(argv):
         sys.exit('tg-send: --no-watchdog-credit cannot bind to an inbound delivery')
     bot_token = token()
     ensure_destination(chat_id, thread_id, general_topic, bot_token)
+    contact = owner_contact(chat_id, bot_token) if not watchdog_credit and len(text) <= 4000 else None
+    if ask and not contact:
+        sys.exit("tg-send: asking for a reply needs an active private owner request and one direct corporate message")
     try:
         context = capture_delivery(chat_id, thread_id) if watchdog_credit else None
     except ValueError as error:
@@ -1753,6 +1813,11 @@ def main(argv):
         sent_ids.append(payload["result"]["message_id"])
         if not watchdog_credit and len(starts) == 1 and not chat_id.startswith("-"):
             finish_install_welcome(bot_token, chat_id, text, sent_ids)
+        if contact:
+            try:
+                remember_contact(contact, text, sent_ids[0], ask)
+            except (OSError, sqlite3.Error):
+                print("tg-send: delivered but contact not recorded. Do not resend.", file=sys.stderr)
         if watchdog_credit:
             part_context = (context if index == len(starts) - 1 else
                             {**context, "phase": "progress", "task_id": None, "intermediate": True})
