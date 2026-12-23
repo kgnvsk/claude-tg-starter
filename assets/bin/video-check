@@ -5,6 +5,7 @@ This tool reads the whole file to catch problems that frame sampling can miss.
 
 - every cut and every flash or jerk shorter than a third of a second (all frames, not a sample);
 - black frames, frozen picture, loudness, peaks and silences;
+- a voice cut off by the edit: at speech level right up to a change of picture and gone right after it;
 - the face of the main shot on every analysed frame (15 per second for short videos, 10 for long): cut by the frame
   edge, lost in the middle of a shot, off-centre in a vertical video. A face in a picture-in-picture inset is not
   checked: the person moves there and the inset is not cut again (owner, 04.11.2026);
@@ -19,8 +20,10 @@ report as an incomplete check, and the result folder is replaced only by a finis
 from __future__ import annotations
 
 import argparse
+from array import array
 import glob
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -50,6 +53,10 @@ BLIP = 0.2                # a face finding shorter than this is the detector, no
 LOST = 0.4                # a face missing this long in the middle of a face shot left the frame
 CENTRE = (0.3, 0.7)       # where the face centre stays in a vertical video
 MERGE = 0.5               # findings of one kind closer than this are one finding
+RATE = 8000               # samples per second the voice is measured at
+VOICE = 18                # dB under the video's own loudness: still speech, not the end of a phrase fading out
+CUT_OFF = 18              # dB the level falls by when the edit cuts the voice off
+AT_ONCE = 6               # dB of that are gone in the first 0.05 s: a phrase that ends by itself just after the cut is not
 SHEET_PIXELS = 1_150_000  # a sheet the model reads without shrinking it
 MARK = ".video-check"     # names a result folder as this tool's own
 OWN = re.compile(r"\.video-check|report\.(?:md|json)|(?:findings|scenes)-\d+\.jpg")
@@ -139,6 +146,16 @@ def sound(video: Path, duration: float) -> dict:
             "silences": [(a, ends[i] if i < len(ends) else None) for i, a in enumerate(starts)]}
 
 
+def voice(video: Path, duration: float) -> array | None:
+    result = run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(video), "-vn", "-ac", "1", "-af",
+                  f"aresample={RATE}:async=1:first_pts=0",  # a track that starts late keeps its place against the picture
+                  "-f", "s16le", "-"], timeout=budget(duration), text=False)
+    if result.returncode:
+        return None
+    pcm = array("h"); pcm.frombytes(result.stdout[:len(result.stdout) // 2 * 2])
+    return pcm
+
+
 # ---------------------------------------------------------------- findings
 
 def finding(kind: str, start: float, end: float | None, what: str) -> dict:
@@ -181,6 +198,22 @@ def sound_findings(heard: dict, duration: float) -> list[dict]:
         end = b if b is not None else duration
         if a > 1.0 and end < duration - 1.0:
             out.append(finding("silence", a, end, f"тишина {end - a:.1f} с посреди ролика"))
+    return out
+
+
+def level(pcm: array, start: float, end: float) -> float:
+    part = pcm[max(0, int(start * RATE)):max(0, int(end * RATE))]
+    return 10 * math.log10(sum(v * v for v in part) / len(part) / 32768 ** 2 + 1e-12) if part else -120.0
+
+
+def voice_findings(pcm: array, cuts: list[float], loudness: float) -> list[dict]:
+    """A phrase that was let finish fades before the cut, and a voice under an insert is still there after it."""
+    out = []
+    for t in cuts:
+        before, at_once, after = level(pcm, t - 0.06, t - 0.01), level(pcm, t + 0.01, t + 0.06), level(pcm, t + 0.06, t + 0.25)
+        if before > loudness - VOICE and at_once < before - AT_ONCE and after < before - CUT_OFF:
+            out.append(finding("voice_cut", t, t, f"голос срезан склейкой: {before:.0f} дБ вплотную до неё, {after:.0f} дБ сразу после, а живая "
+                                                  "фраза затихает плавно. В расшифровке слово выглядит целым; сдвинь склейку в паузу после фразы"))
     return out
 
 
@@ -550,6 +583,9 @@ def check(args) -> int:
         else:
             if heard["loudness"] is None: gaps.append("громкость не измерена: ffmpeg не дал итог")
             found += sound_findings(heard, info["duration"])
+            pcm = voice(video, info["duration"])
+            if pcm is None: gaps.append("голос на склейках не проверен: звук не прочитан")
+            elif heard["loudness"] is not None: found += voice_findings(pcm, scanned["cuts"], heard["loudness"])
     if args.ass:
         found += text_findings(read_ass(args.ass), sample, info["duration"])
     if cv2 is None:
