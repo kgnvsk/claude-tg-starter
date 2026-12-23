@@ -28,10 +28,16 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "2f26649ac7aae4d49c47e5d610b3e5be61649952709d90f80633ed1e531cca62"
+    "0b033925918eb30b18ed254ccad66c1855a919c45ceb45d3018f8264a659f98c"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # The a17e131f1af4 receiver with only the bounded automatic-compaction wait backported.
+        "37db7a3848588ec95977822560c23236dd5236486f51b471b0b56d1170e8cea4",
+        # Same bounded wait on the a2834af640af receiver.
+        "6fc025713b4152cb958889634d8de19c663f3b4354c106cfaf98a88ae683e75f",
+        # The golden before duplicate compaction statuses stopped extending the same wait.
+        "2f26649ac7aae4d49c47e5d610b3e5be61649952709d90f80633ed1e531cca62",
         # The golden before the acceptance deadline waited for the CLI's own compaction.
         "1fcbff6d58738e38940db921d1c1cc62396f12ec912a915a043c275ea621f129",
         # The golden before the single Novsky welcome at final verification.

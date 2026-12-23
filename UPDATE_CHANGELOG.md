@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-23.2ce11ea06865`
+- Реліз: `2026-12-23.d700c0615cf0`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `2ce11ea0686595fd0dd29016a6fa15d483ec62a4`
+- Ревізія вихідного комплекту: `d700c0615cf0e4592cfb5b9fa19a1aaed39bf360`
 - Дата релізу: `2026-12-23`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,7 +19,8 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Wait out a compaction before a new message; 900K window; Sonnet 5.6 on Pro (#728)
+    Name no client in the launcher's comments
+    Recognize a second managed receiver with the bounded compaction fix (#730)
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

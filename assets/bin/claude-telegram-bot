@@ -193,7 +193,7 @@ fi
 # Owner, 23.12.2026: an agent on a Pro plan works on Sonnet 5.6, so its limits last longer. Once per Pro spell: the kit's
 # Opus default becomes Sonnet and the mark remembers it, so a model chosen later (Novsky) stays; when the person moves up
 # from Pro, the Opus comes back. The plan is the CLI's own account record, refreshed at each of its starts: the login file
-# keeps the plan of the login day (Oksana Roma and five more agents, on Max for weeks, still said pro).
+# keeps the plan of the login day (23.12.2026: six agents on Max for weeks still said pro).
 AGENT_PLAN=""
 if [ -f "$SETTINGS" ]; then
   AGENT_PLAN=$(python3 - "$SETTINGS" "$CJ" "$CLAUDE_CONFIG_ROOT/.pro-plan-model" <<'PYPLAN'
@@ -219,7 +219,7 @@ if wanted is None:
     sys.exit(0)
 if wanted != model:
     info = path.lstat()
-    # A settings file that is not the agent's own (Арти's belongs to root) stays as its operator left it.
+    # A settings file that is not the agent's own (root's, for one) stays as its operator left it.
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
         print(f"telegram launcher: plan {plan}, but settings.json is not this agent's own: the model stays {model}", file=sys.stderr)
         sys.exit(0)
@@ -343,7 +343,7 @@ if isinstance(model, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:\-\[\]]{0,7
     print(model)
 ' "$SETTINGS" 2>/dev/null) || AGENT_MODEL=""
 # On a Pro plan the helpers follow Sonnet: their own definitions say opus and would spend the limit it saves (a third of
-# a day's use on Volchenko, 11.11.2026). An operator's own value wins.
+# a day's use on one agent, 11.11.2026). An operator's own value wins.
 if [ -z "${CLAUDE_CODE_SUBAGENT_MODEL:-}" ] && [ "$AGENT_PLAN" = claude_pro ] && [[ "$AGENT_MODEL" == *sonnet* ]]; then
   export CLAUDE_CODE_SUBAGENT_MODEL="$AGENT_MODEL" CLAUDE_CODE_SUBAGENT_MODEL_FORCE="${CLAUDE_CODE_SUBAGENT_MODEL_FORCE:-1}"
 fi
