@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "a6f12a7d69736ce0438216f04db3ca7bc130b2bc",
+  "sourceRevision": "977f7a1be0ac88dca3307e5878cc161978aef931",
   "sourceDirty": false,
   "features": [
     "browser"
@@ -78,7 +78,7 @@
     "assets/bin/agent-nightly-github-backup": "830e627cd7289fa644b4a7a2de58085c2f54bff6fbb21e32e02c81f5a4577c51",
     "assets/bin/agent-provider-run": "b0d5700a1a356231b9d5f264db1c08794ad5cc5e30b32b9f83eaed4d030660e2",
     "assets/bin/agent_connections.py": "83bc42d8140c5f4a0f623b8ae4e1eae2318a3134726f5c50fda202cce0b78296",
-    "assets/bin/agent_notice_locale.py": "cf414b9b6cf8cc36d5a0acbd5cb37e2e36391fc6198e497a835d437e56c76579",
+    "assets/bin/agent_notice_locale.py": "dad96d1d296004e4d74bdcc2eab45cf53a0311fa700ba20a844326fd8a2a9ca5",
     "assets/bin/browser-pdf.mjs": "8c5ef5cfe0f4110401353bb4e07196ea3c9b30e61b0a81ae70b27341337a3552",
     "assets/bin/gh": "eb68b88e4a852b27ac6554b6913f4165fefcf0588133dcc7746b239552623d3e",
     "assets/bin/learning-review": "9ed59dd18fae3bd8e2a3783b71de21a74f0e84e6a506c404b8130a55431c963a",
@@ -205,7 +205,7 @@
     "home/bin/agent-nightly-github-backup": "830e627cd7289fa644b4a7a2de58085c2f54bff6fbb21e32e02c81f5a4577c51",
     "home/bin/agent-provider-run": "b0d5700a1a356231b9d5f264db1c08794ad5cc5e30b32b9f83eaed4d030660e2",
     "home/bin/agent_connections.py": "83bc42d8140c5f4a0f623b8ae4e1eae2318a3134726f5c50fda202cce0b78296",
-    "home/bin/agent_notice_locale.py": "cf414b9b6cf8cc36d5a0acbd5cb37e2e36391fc6198e497a835d437e56c76579",
+    "home/bin/agent_notice_locale.py": "dad96d1d296004e4d74bdcc2eab45cf53a0311fa700ba20a844326fd8a2a9ca5",
     "home/bin/browser-pdf.mjs": "8c5ef5cfe0f4110401353bb4e07196ea3c9b30e61b0a81ae70b27341337a3552",
     "home/bin/gh": "eb68b88e4a852b27ac6554b6913f4165fefcf0588133dcc7746b239552623d3e",
     "home/bin/learning-review": "9ed59dd18fae3bd8e2a3783b71de21a74f0e84e6a506c404b8130a55431c963a",

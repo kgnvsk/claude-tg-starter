@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-24.a6f12a7d6973`
+- Реліз: `2026-12-24.977f7a1be0ac`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `a6f12a7d69736ce0438216f04db3ca7bc130b2bc`
+- Ревізія вихідного комплекту: `977f7a1be0ac88dca3307e5878cc161978aef931`
 - Дата релізу: `2026-12-24`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,8 +19,7 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Four defects a partner reported: second recognition, stopped service, memory notice, Instagram permissions (#734)
-    The guide's CLI test follows the tested Claude Code version
+    One answer for a post and the voice note after it (#735)
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

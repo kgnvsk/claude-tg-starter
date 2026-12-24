@@ -18,10 +18,11 @@ on two live agents (their own reply-send-lock):
   giveup  «не можу / не могу / I can't / не вийшло…» with no attempt since the request (nor in the 10 minutes before
           it), or after repeated identical failures or one or two tries by one route with no look at the error, no repair and no second route; and
           «у мене немає X — підключи / надішли» with no attempt and no exact step (a link or a command);
-  lock    a newer message from the same person waits in the receiver's queue: the reply goes back with it, once. The
-          message stays queued and comes as a request of its own; the hold says so, and that it gets its answer and
-          its work there, not in this turn (Арти 02.12.2026: told it would come again and to close it with a line, the
-          model started a helper for it here, the helper could not be bound to it, and the owner got three fillers).
+  lock    a newer message from the same person waits in the receiver's queue: the reply goes back with it, once. A
+          person who sends a post and then a voice note about it expects one answer. The reply that answers both names
+          the newer message in `covers`, and the receiver closes it with that reply; a message about something else is
+          left out and comes as a request of its own. The hook only reads the queue (24.12.2026: answered here and
+          offered again, such a message got a second, empty line, 52 of 57 in two weeks on one agent).
           A press of the confirm button is no such message: it is a request of its own and is never shown.
 
 Claims are matched in Ukrainian, Russian and English whatever the agent's language; the reply that goes back is in the
@@ -73,6 +74,8 @@ PREV_SECONDS = 600  # what the agent did this long before the request counts for
 TAIL = 8_000_000  # how much of the session record's end is read
 KEEP_SECONDS = 2 * 86400
 MAX_HOLDS, HOLD_WINDOW = 3, 600
+# The owner's words that open project work, as the receiver reads them (PROJECT_WORK there): registered when offered.
+PROJECT_WORK = re.compile(r"\s*(?:(?:в|у)\s+(?:рамках|межах)\s+(?:проекта|проекту|проєкту)|(?:для|по)\s+(?:проекта|проекту|проєкту)|(?:for|within|in)\s+(?:the\s+)?project)\s+", re.I)
 BOOK_TOOLS = {"ToolSearch", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"}
 READ_TOOLS = {"Read", "Grep", "Glob", "BashOutput", "TaskOutput", "Monitor"}
 INTERPRETERS = {"python3", "python", "bash", "sh", "node", "timeout", "nice", "env", "exec", "sudo", "cd", "export"}
@@ -268,10 +271,13 @@ HOLD = {
                  "навичку чи програму підключення цього сервісу, стан підключення), і або підключи сам, або дай один точний "
                  "крок — посилання чи команду, яку ти щойно отримав, і що буде після нього. Потім надішли відповідь ще раз."),
     "lock": ("answer.lock",
-             "Відповідь не надіслана: поки ти її готував, від цієї ж людини в цей чат прийшло нове (нижче повністю, по "
-             "черзі). Ці повідомлення прийдуть тобі окремим запитом після цього ходу, і відповіси на них там. Тут на них "
-             "не відповідай і не починай для них роботи (ні помічників, ні фонових задач). Якщо вони змінюють чи "
-             "скасовують те, що ти збирався надіслати на поточний запит, виправ відповідь; інакше надішли її як є."),
+             "Відповідь ще не надіслана: поки ти її готував, ця сама людина написала ще (нижче повністю, по черзі). Вона "
+             "чекає на одну відповідь на все, що надіслала поспіль. Якщо нове стосується того самого (коментар до "
+             "пересланого чи фото, продовження думки, уточнення), врахуй його зараз: почни потрібну роботу в цьому ході, "
+             "дай одну відповідь на все й передай у reply параметр covers із записами цих повідомлень з останнього рядка, "
+             "без змін. Більше вони не прийдуть. Усе інше прийде окремим запитом одразу після цього ходу: інша справа, "
+             "дія, якій потрібен власний запит людини (надіслати від її імені, доступ, постійне правило), і те, чого "
+             "немає в останньому рядку. Там на нього відповіси, там і почнеш роботу."),
 }
 WHO = {"owner": ("answer.who.owner", "власник"),
        "other": ("answer.who.other", "інша людина в цьому чаті, не власник"),
@@ -1034,14 +1040,17 @@ def payload_of(payload: str) -> tuple:
         return {}, ""
 
 
-def render(meta: dict, content: str) -> str:
+def render(meta: dict, content: str, entry: str = "") -> str:
     sent = str(meta.get("ts") or "")[11:19]
     kind = str(meta.get("transcribed_from") or meta.get("attachment_kind") or "")
     head = ", ".join(x for x in (sent and sent + " UTC", kind,
-                                 meta.get("attachment_name") and f"«{meta['attachment_name']}»") if x)
+                                 meta.get("attachment_name") and f"«{meta['attachment_name']}»",
+                                 meta.get("forward_from") and f"forward_from: {meta['forward_from']}", entry) if x)
     extra = [f"image_path: {meta.get('image_paths') or meta.get('image_path')}"] if meta.get("image_paths") or meta.get("image_path") else []
     if meta.get("attachment_file_id") and not meta.get("transcribed_from"):
-        extra.append(f"attachment_file_id={meta['attachment_file_id']} (download_attachment)")
+        many = meta.get("attachment_file_ids")
+        extra.append(f"attachment_file_ids={many} ({meta.get('attachment_names') or ''}; download_attachment each)" if many
+                     else f"attachment_file_id={meta['attachment_file_id']} (download_attachment)")
     return "\n".join(["— " + head + ":", content.strip() or "—", *extra])
 
 
@@ -1065,17 +1074,27 @@ def send_lock(db, inp: dict, chat: str, now: float, shown: dict, held: dict, bas
         sender = str(meta.get("user_id") or "")
         if (user and sender and sender != user) or (not user and chat.startswith("-")):
             continue
-        fresh.append((delivery_id, meta, content))
+        fresh.append((delivery_id, meta, content, payload))
     if not fresh:
         return None
     key = delivery or chat
     if len(held.get(key, [])) >= MAX_HOLDS:
         base["lock"] = "cap"
         return None
-    for delivery_id, _, _ in fresh:
+    for delivery_id, *_ in fresh:
         shown[delivery_id] = now
     held[key] = held.get(key, []) + [now]
-    return localized(*HOLD["lock"]) + "\n\n" + "\n\n".join(render(meta, content) for _, meta, content in fresh)
+    # An entry names the message as it is shown here: edited or joined by a photo since, it is not closed unseen. What
+    # the receiver keeps for a turn of its own (closeCovered) gets no entry, so no work is started for it here.
+    own_turn = lambda meta, text: (meta.get("recovery_attempt") is not None or meta.get("addressed") == "false"
+                                   or "nooman" in (meta.get("kind"), current.get("kind"))
+                                   or current.get("kind") == "confirm_press" or chat == owner_id() and PROJECT_WORK.match(text))
+    entries = ["" if own_turn(meta, content) else f"{d}#{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:8]}"
+               for d, meta, content, payload in fresh]
+    named = [d for d in inp.get("covers") if isinstance(d, str)] if isinstance(inp.get("covers"), list) else []
+    return "\n\n".join([localized(*HOLD["lock"]),
+                        *(render(meta, content, entry) for (_, meta, content, _), entry in zip(fresh, entries)),
+                        "covers: " + json.dumps(list(dict.fromkeys([*named, *filter(None, entries)])))])
 
 
 # A status read and a conversation are not interchangeable. Look at successful, paired tool results in

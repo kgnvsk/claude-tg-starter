@@ -1539,7 +1539,7 @@ def receipted_elsewhere(result: dict, chat_id: str, delivery_id: str) -> bool:
     if isinstance(content, list):
         content = "".join(part["text"] for part in content
                           if isinstance(part, dict) and isinstance(part.get("text"), str))
-    sent = re.fullmatch(r"sent (?:\(id: |[0-9]+ parts \(ids: )([0-9]+(?:, [0-9]+)*)\)",
+    sent = re.fullmatch(r"sent (?:\(id: |[0-9]+ parts \(ids: )([0-9]+(?:, [0-9]+)*)\)(?:; not closed by this reply: .*)?",
                         content.strip()) if isinstance(content, str) else None
     if sent is None:
         return False

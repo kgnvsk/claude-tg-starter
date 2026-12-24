@@ -28,10 +28,14 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "0b033925918eb30b18ed254ccad66c1855a919c45ceb45d3018f8264a659f98c"
+    "3b0d247f2212e1c046c8c8b99e7eb80475dbbb335f7e27ae3cab17629ae77e51"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # The 7b957a7822bb receiver with only this closing of answered messages backported.
+        "aca4dabd85d244b72d0bd64c20f402c708ce99b8dc92359f04cd955c3e7dc75a",
+        # The golden before a reply closes the newer messages it answers.
+        "0b033925918eb30b18ed254ccad66c1855a919c45ceb45d3018f8264a659f98c",
         # The a17e131f1af4 receiver with only the bounded automatic-compaction wait backported.
         "37db7a3848588ec95977822560c23236dd5236486f51b471b0b56d1170e8cea4",
         # Same bounded wait on the a2834af640af receiver.

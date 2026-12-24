@@ -2892,7 +2892,7 @@ const replyPausedUntil = new Map<string, number>()
 // turn that permission into an automatic replay. The continuation completes
 // the same notice, so a progress notice's task is registered with its ACK (B0-a).
 const partialFileContinuations = new Map<string, {
-  messageId: number; phase: ResultDelivery['phase']; task_id: string | null
+  messageId: number; phase: ResultDelivery['phase']; task_id: string | null; covers: string[]
 }>()
 
 type ScopedRequest = {
@@ -3996,6 +3996,61 @@ function settleAcksOfEndedStamps(): void {
   }
 }
 
+// What the same person sent while a reply was being prepared is shown to the agent with that reply (tg-answer-check).
+// The reply that answers it too names it in `covers` and closes it here, after the whole reply is delivered and on
+// record: the person gets one answer instead of one and an empty line (24.12.2026: a forwarded post and the owner's
+// voice note about it 9 s later; 52 of 57 such notes in two weeks). Only a message still waiting just as it was shown
+// is closed: an entry is `<delivery_id>#<start of the sha256 of its queued payload>`, so an edit, a late photo or a
+// neighbour folded into it since keeps it waiting. A press of the button, a message from the app, a recovered request,
+// the owner's project work and group talk not addressed to the bot keep their own turns, and so does anything the agent
+// did not name. An acknowledgement closes them only while its request is unfinished; if that request is offered again or
+// given up, they come back (reopenCovered). Returns the entries it closed.
+const coveredBy = (delivery_id: string): string => `covered by ${delivery_id}`
+function closeCovered(delivery: ResultDelivery, covers: string[]): string[] {
+  const target = delivery.targets[0]
+  if (!target) return []
+  return covers.filter(entry => {
+    const [id, shown] = entry.split('#') as [string, string]
+    try {
+      return MSG_DB.transaction(() => {
+        const waiting = MSG_DB.query(`SELECT p.payload, a.request_payload AS answered FROM pending_inbound_deliveries p
+          JOIN delivery_results r ON r.delivery_id=p.delivery_id
+          JOIN delivery_results a ON a.delivery_id=? AND a.turn_id=? AND (a.state='complete')=? AND a.state IN ('pending','deferred','complete')
+          WHERE p.delivery_id=? AND p.state='queued' AND p.attempts=0 AND r.state='queued' AND r.turn_id=0
+            AND r.chat_id=? AND r.thread_id IS ?`)
+          .get(target.delivery_id, target.turn_id, delivery.phase === 'final' ? 1 : 0, id, delivery.chat_id,
+            delivery.thread_id) as { payload: string; answered: string } | null
+        if (!waiting || !createHash('sha256').update(waiting.payload).digest('hex').startsWith(shown)) return false
+        const { content, meta } = (JSON.parse(waiting.payload) as InboundNotification).params
+        const answered = (JSON.parse(waiting.answered) as InboundNotification).params.meta
+        if (meta.user_id !== answered.user_id || meta.sender_chat_id || answered.sender_chat_id || meta.recovery_attempt
+          || meta.addressed === 'false'
+          || [meta.kind, answered.kind].some(kind => kind === 'confirm_press' || kind === 'nooman')
+          || delivery.chat_id === OWNER_CHAT_ID && PROJECT_WORK.test(content)) return false
+        const now = Date.now()
+        MSG_DB.query(`UPDATE delivery_results SET state='complete', recovery_reason=?, acknowledged_at=?, finished_at=?, updated_at=?
+          WHERE delivery_id=?`).run(coveredBy(target.delivery_id), now, now, now, id)
+        MSG_DB.query(`DELETE FROM pending_inbound_deliveries WHERE delivery_id=?`).run(id)
+        process.stderr.write(`telegram channel: ${id} closed by the reply to ${target.delivery_id}\n`)
+        return true
+      }).immediate()
+    } catch (error) {
+      process.stderr.write(`telegram channel: ${id} not closed with the reply; it keeps its own turn: ${error}\n`)
+      return false
+    }
+  })
+}
+
+// In the caller's transaction: what the acknowledgement of this request closed goes back to the queue as requests of
+// their own. The work for those messages was part of this request.
+function reopenCovered(delivery_id: string, now: number): void {
+  MSG_DB.query(`INSERT OR IGNORE INTO pending_inbound_deliveries (delivery_id,payload,created_at,state)
+    SELECT delivery_id,request_payload,created_at,'queued' FROM delivery_results WHERE state='complete' AND recovery_reason=?`)
+    .run(coveredBy(delivery_id))
+  MSG_DB.query(`UPDATE delivery_results SET state='queued', recovery_reason=NULL, acknowledged_at=NULL, finished_at=NULL,
+    updated_at=? WHERE state='complete' AND recovery_reason=?`).run(now, coveredBy(delivery_id))
+}
+
 function recordResult(delivery: ResultDelivery, atomic = false): void {
   try {
     const boundReply = (delivery.targets.length > 0 || delivery.offered_id != null)
@@ -4211,7 +4266,7 @@ async function projectChatNotification(notification: ClaudeChannelNotification):
   if (notification.method !== 'notifications/claude/channel') return notification
   const { content, meta } = notification.params
   if (!OWNER_CHAT_ID || meta.chat_id !== OWNER_CHAT_ID || meta.user_id !== OWNER_CHAT_ID || meta.conversation_key !== `user:${OWNER_CHAT_ID}`) return notification
-  if (!/^\s*(?:(?:в|у)\s+(?:рамках|межах)\s+(?:проекта|проекту|проєкту)|(?:для|по)\s+(?:проекта|проекту|проєкту)|(?:for|within|in)\s+(?:the\s+)?project)\s+/iu.test(content)) return notification
+  if (!PROJECT_WORK.test(content)) return notification
   if (!/^-?\d+$/.test(meta.chat_id ?? '') || !/^\d+$/.test(meta.message_id ?? '')) return notification
   const sourceKey = `telegram:${meta.chat_id}:${meta.message_id}`
   const work: any = await new Promise(resolve => {
@@ -4231,6 +4286,7 @@ async function projectChatNotification(notification: ClaudeChannelNotification):
     ...(work.ok && work.bound ? { novsky_project_id: work.projectId, novsky_project_task_id: work.task.id } : {}),
   } } }
 }
+const PROJECT_WORK = /^\s*(?:(?:в|у)\s+(?:рамках|межах)\s+(?:проекта|проекту|проєкту)|(?:для|по)\s+(?:проекта|проекту|проєкту)|(?:for|within|in)\s+(?:the\s+)?project)\s+/iu
 
 // ── turn ledger settlement (added 2026-09-19) ────────────────────────────────
 // The hooks record what they see: a turn opened, a delivery taken, a turn
@@ -4882,6 +4938,7 @@ function reofferRequest(result: DurableResult, now: number): boolean {
       ON CONFLICT(delivery_id) DO UPDATE SET payload=excluded.payload,state='queued',attempts=0,next_attempt_at=0,started_at=0
       WHERE pending_inbound_deliveries.state='recovering'`)
       .run(result.delivery_id, JSON.stringify(notification), result.created_at)
+    reopenCovered(result.delivery_id, now)
     return true
   })()
 }
@@ -5217,6 +5274,7 @@ function failHungRequest(result: DurableResult): void {
     MSG_DB.query(`DELETE FROM pending_inbound_deliveries WHERE delivery_id=?`).run(result.delivery_id)
     MSG_DB.query(`UPDATE delivery_turn_messages SET closed_by='failed', closed_at=?
       WHERE delivery_id=? AND closed_at IS NULL`).run(now, result.delivery_id)
+    reopenCovered(result.delivery_id, now)
     process.stderr.write(`telegram channel: ${result.delivery_id} hung ${HUNG_REOFFERS + 1} times; `
       + 'closed as failed, not offered again\n')
   })()
@@ -7107,6 +7165,10 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
             description: 'Exact delivery_id from the inbound notification. Always pass it for a background result or when several requests share a turn. Must match its persisted offered/started chat, message and topic; never copy a different turn or infer the queue head. Routing evidence only, not an access grant.' },
           task_id: { type: 'string',
             description: 'For progress only: exact ID returned by the background Agent or shell task performing this request. Allows the CLI to serve other messages while this result remains pending. Never invent an ID or reuse another request\'s task.' },
+          covers: {
+            type: 'array', items: { type: 'string' },
+            description: 'Newer messages that a held reply showed you and this reply answers too: their entries from its last line, unchanged. The person gets one answer, these do not come to you again, and the work they ask for belongs to this request. Leave out a message about something else, or one whose action needs the person\'s own request (sending as them, access, a lasting rule): it comes to you right after this turn.',
+          },
           thread_id: {
             type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
             description: 'Forum topic ID from inbound thread_id. Preserve it for every reply and attachment, even without reply_to.',
@@ -7903,6 +7965,8 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
         const partialFile = partialFileKey && args.delivery_id === completion.targets[0].delivery_id
           && !chunks.length && files.length ? partialFileContinuations.get(partialFileKey) : undefined
         const partialReceiptId = partialFile?.messageId
+        const covers = partialFile?.covers ?? (args.covers == null ? [] : [...new Set([args.covers].flat().filter((id): id is string =>
+          typeof id === 'string' && /^-?\d+:\d+#[0-9a-f]{8}$/.test(id)))].slice(0, MAX_COALESCED_INBOUND_MESSAGES))
         let outboundArmed = false
         let armedAt: number | undefined
         const beginOutbound = (): void => {
@@ -8096,7 +8160,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
               .get(acknowledgedTextId, chat_id, completion.thread_id, DELIVERY_STAMP,
                 completion.targets[0].delivery_id)
           if (canContinueFile) partialFileContinuations.set(partialFileKey!, {
-            messageId: acknowledgedTextId!, phase: completion.phase, task_id: completion.task_id,
+            messageId: acknowledgedTextId!, phase: completion.phase, task_id: completion.task_id, covers,
           })
           else if (outboundArmed && !rejectedOutright && completion.phase === 'final') quarantineUncertainFinal(completion)
           // Under the receiver a progress notice short of its whole acknowledgement
@@ -8126,10 +8190,13 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
         if (partialFile?.task_id) completion.task_id = partialFile.task_id
         recordResult(completion)
 
+        const closed = covers.length ? closeCovered(completion, covers) : []
+        const left = covers.filter(entry => !closed.includes(entry))
         const result =
-          sentIds.length === 1
+          (sentIds.length === 1
             ? `sent (id: ${sentIds[0]})`
-            : `sent ${sentIds.length} parts (ids: ${sentIds.join(', ')})`
+            : `sent ${sentIds.length} parts (ids: ${sentIds.join(', ')})`)
+          + (left.length ? `; not closed by this reply: ${left.join(', ')}. One still waiting comes to you as a request of its own` : '')
         return { content: [{ type: 'text', text: result }] }
       }
       case 'no_reply': {

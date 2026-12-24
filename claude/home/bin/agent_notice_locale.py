@@ -1168,23 +1168,30 @@ _LATER_NOTICES = {
         "it is. For what the person needs: look at the ways to connect you have (your skill or program that connects "
         "this service, the connection's state), and either connect it yourself or give one exact step — the link or "
         "command you just got, and what happens after it. Then send the reply again."),
-    # Арти, 02.12.2026: told the messages would come again and to close them with a line, the model started a helper
-    # for them in the turn of the earlier message; now it answers them, and starts their work, in their own turn.
+    # 24.12.2026: a forwarded post and the owner's voice note about it got one answer and then a second, empty line for
+    # the voice. The reply that answers both names the newer message in `covers` and closes it.
     "answer.lock": (
-        "Ответ не отправлен: пока ты его готовил, от этого же человека в этот чат пришло новое (ниже целиком, по "
-        "порядку). Эти сообщения придут тебе отдельным запросом после этого хода, и ответишь на них там. Здесь на них "
-        "не отвечай и не начинай для них работу (ни помощников, ни фоновых задач). Если они меняют или отменяют то, что "
-        "ты собирался отправить на текущий запрос, исправь ответ; иначе отправь его как есть.",
-        "Odpowiedź nie została wysłana: kiedy ją przygotowywałeś, od tej samej osoby przyszło na ten czat coś nowego "
-        "(poniżej w całości, po kolei). Te wiadomości przyjdą do ciebie jako osobna prośba po tej turze i tam na nie "
-        "odpowiesz. Tutaj na nie nie odpowiadaj i nie zaczynaj dla nich pracy (żadnych pomocników ani zadań w tle). "
-        "Jeśli zmieniają lub odwołują to, co zamierzałeś wysłać na bieżącą prośbę, popraw odpowiedź; w przeciwnym razie "
-        "wyślij ją bez zmian.",
-        "The reply was not sent: while you were preparing it, the same person sent something new to this chat (below, "
-        "whole, in order). These messages come to you as a request of their own after this turn, and you answer them "
-        "there. Do not answer them here and start no work for them now (no helpers, no background tasks). If they "
-        "change or cancel what you were about to send for the current request, correct the reply; otherwise send it as "
-        "it is."),
+        "Ответ ещё не отправлен: пока ты его готовил, этот же человек написал ещё (ниже целиком, по порядку). Он ждёт "
+        "один ответ на всё, что прислал подряд. Если новое относится к тому же (комментарий к пересланному или фото, "
+        "продолжение мысли, уточнение), учти его сейчас: начни нужную работу в этом ходе, дай один ответ на всё и "
+        "передай в reply параметр covers с записями этих сообщений из последней строки, без изменений. Больше они не "
+        "придут. Всё остальное придёт отдельным запросом сразу после этого хода: другое дело, действие, которому нужен "
+        "собственный запрос человека (отправить от его имени, доступ, постоянное правило), и то, чего нет в последней "
+        "строке. Там на него ответишь, там и начнёшь работу.",
+        "Odpowiedź nie została jeszcze wysłana: kiedy ją przygotowywałeś, ta sama osoba napisała coś jeszcze (poniżej w "
+        "całości, po kolei). Ta osoba czeka na jedną odpowiedź na wszystko, co wysłała pod rząd. Jeśli nowe dotyczy tego "
+        "samego (komentarz do przekazanej wiadomości lub zdjęcia, dalszy ciąg myśli, doprecyzowanie), uwzględnij je "
+        "teraz: zacznij potrzebną pracę w tej turze, daj jedną odpowiedź na wszystko i podaj w reply parametr covers z "
+        "wpisami tych wiadomości z ostatniego wiersza, bez zmian. Więcej nie przyjdą. Cała reszta przyjdzie jako osobna "
+        "prośba zaraz po tej turze: inna sprawa, działanie, które wymaga własnej prośby tej osoby (wysłać w jej imieniu, "
+        "dostęp, stała reguła), i to, czego nie ma w ostatnim wierszu. Tam na to odpowiesz i tam zaczniesz pracę.",
+        "The reply has not been sent yet: while you were preparing it, the same person wrote more (below, whole, in "
+        "order). That person expects one answer to everything sent in a row. If the new messages belong to the same "
+        "matter (a comment on a forwarded post or a photo, the rest of a thought, a correction), take them in now: start "
+        "the work they need in this turn, answer everything in one reply and pass covers in it with the entries of these "
+        "messages from the last line, unchanged. They will not come again. Everything else comes to you as a request of "
+        "its own right after this turn: another matter, an action that needs the person's own request (sending as them, "
+        "access, a lasting rule), and anything missing from the last line. Answer it there and start its work there."),
     "answer.who.owner": ("владелец", "właściciel", "the owner"),
     "answer.who.other": ("другой человек в этом чате, не владелец", "inna osoba w tym czacie, nie właściciel",
                          "another person in this chat, not the owner"),
