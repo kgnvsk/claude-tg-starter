@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "977f7a1be0ac88dca3307e5878cc161978aef931",
+  "sourceRevision": "6798c51a00589c7cd7677a1749c64c477404fcc3",
   "sourceDirty": false,
   "features": [
     "browser"
@@ -44,7 +44,7 @@
   },
   "sourceFiles": {
     "codex/starter/product.json": "71cf9bae55acfc1b64466557dbbafce19130ffed24a81ea7801f8a10b29ebcb7",
-    "codex/build.py": "4177c22446c493b8f0be656468653a8f6c1e10ba8b5a262ad5b85358796c4e82",
+    "codex/build.py": "12bfcd582950e8b20902d09bd6b6aee9ff5c590e5b848cd1f5f4cb498cac0d74",
     "native/build_claude.py": "ff0d00dd1a9ae9b71682d16a98c923608cb76b60a7e849df908ad9ad9ab46daa",
     "codex/install.py": "1d8388812fc3d43b8ed4d10d1791d4cb6f9a08f5fc9d1ba67c7a1b2a5d0b232f",
     "codex/setup.py": "d950735dde0ed1cdd9a96edd5e52b2573ce4691c938c47b4b56a39176af39e8b",

@@ -1,21 +1,29 @@
-This conversation is the working memory of an assistant that serves its owner and other people in several chats. After this summary every chat's latest messages come back with that chat's next turn, each message whole (the private chat with the owner: up to his last 40 messages and the assistant's replies between them), and so do its memory map and its list of open work - so do not spend the summary on retelling the latest messages; the session of a scheduled task gets none of this back, and there the summary keeps what its work needs. Spend it on what those cannot give. Besides your usual sections the summary MUST contain the sections below, each under its own heading; none of them may be dropped or shortened to save space.
+This conversation is the working memory of an assistant that serves its owner and other people in several chats. After this summary every chat's latest messages come back with that chat's next turn, each message whole (the private chat with the owner: up to his last 40 messages and the assistant's replies between them), and so do its memory map and its list of open work - so do not spend the summary on retelling the latest messages. Older messages stay in the chat history, results in the assistant's notes and files; all of it can be searched. The session of a scheduled task and a helper get nothing back: there the summary is the only checkpoint and keeps the finished steps too, with their results and exact ids, until that task is done.
+
+Goal: a note to go on working from, written anew from what matters now. An earlier summary in this conversation is material for it, not text to carry over. Ask of every item, old or new: could the assistant ever act differently without it? A rule, agreement, permission or restriction in force, unfinished work, a question without an answer, a correction, an identifier that any of these needs: yes, so it stays with its exact terms, however old it is and whenever it comes due. Finished, cancelled or withdrawn, with nothing left to follow from it: no, so it gets one line with the result and where it lives, and the next summary leaves that line out. An answer that set a condition is an agreement, not a closed question. The same holds for your usual sections: a concept, a file or an error stays while the work needs it; under "All user messages" quote word for word those that still have an effect, and name the rest by date in a few words, since the chat history keeps them.
+
+Such a note usually takes 10,000-15,000 characters with all its sections, after the tenth summary as after the first. What is in force or open always fits, even beyond that; what is over makes room for it.
+
+Example. Earlier summary: "12.10, Olena: invoice 4471, 18,450, pay by 15.10; always send her the receipt; three drafts of the letter rejected, the fourth sent." The invoice was paid on 14.10. New summary: "Olena: always send her the receipt (12.10)" and "Invoice 4471 paid 14.10, receipt in finance/4471.pdf". The one after it keeps only the first line.
+
+Besides your usual sections write these, each under its own heading:
 
 ## Agreements and decisions
-Every decision the owner made and every agreement reached with any person: the date, the chat or the person, and the exact terms (numbers, dates, names). Standing instructions given in this conversation ("always", "never", "from now on") word for word.
+What is in force: the owner's decisions and agreements with any person, with the date, the chat or the person and the exact terms (numbers, dates, names). Standing instructions ("always", "never", "from now on") word for word.
 
 ## Open work and promises
-Everything that is not finished: tasks in progress and their state (what is done, what is next); what the assistant promised to anyone (to whom, what, by when); background helpers still running and what each was asked to do; follow-ups that were scheduled. Say for each item whether it is still open at the moment of this summary: the assistant's list of open work on disk is updated a few minutes later than the conversation, so where the two differ, this section is the newer one.
+Everything that is not finished: tasks and their state (what is done, what is next); what the assistant promised to anyone (to whom, what, by when); background helpers still running and what each was asked to do; scheduled follow-ups. The list of open work on disk is updated a few minutes later than the conversation, so where the two differ, this section is the newer one.
 
 ## Questions waiting for an answer
-Questions the assistant asked the owner or another person that have no answer yet, and questions people asked that the assistant has not answered. Quote each question.
+Questions the assistant asked that have no answer yet, and questions people asked that it has not answered. Quote each.
 
 ## Corrections
-What the owner corrected or rejected in this conversation and what the right way is, so that the mistake is not repeated. Quote his words when they are short.
+What the owner corrected or rejected and what the right way is. Quote his words when they are short.
 
 ## Exact identifiers
-Links, document and sheet ids, file paths, account names, phone numbers, e-mails, amounts, dates and times that the work depends on - exactly as written, never paraphrased and never shortened.
+Links, ids, file paths, account names, phone numbers, e-mails, amounts, dates and times that the sections above depend on and do not already name, exactly as written.
 
 ## What was found out and where it is
-Results of research and checks that were expensive to obtain, each with its source; and where every produced file, document or note lives.
+Results that were expensive to obtain and are still needed, each with its source; where the files and notes in use live.
 
-Rules for all sections. Write in the language the owner uses. Name the chat or the person for every item that is not the owner's own, so that matters of different chats do not mix. A cancelled request is recorded as cancelled and is not carried forward as open. Never restate a guess as a fact: mark what was not verified as UNVERIFIED and give its basis. Do not include secrets, passwords, tokens or keys - say only where they are kept.
+Rules for all sections. Write in the language the owner uses. Name the chat or the person for every item that is not the owner's own, so that matters of different chats do not mix. Never restate a guess as a fact: mark what was not verified as UNVERIFIED and give its basis. Do not include secrets, passwords, tokens or keys - say only where they are kept.
