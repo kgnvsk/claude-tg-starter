@@ -2,6 +2,7 @@
 """Transcribe a Telegram attachment and persist it into message history."""
 
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import sqlite3
@@ -34,6 +35,32 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def saved_transcript(db: Path, chat_id: str, message_id: int, audio: Path) -> str | None:
+    """The transcript this program stored for this very recording, while the row still holds it. The same column can
+    hold a caption or a placeholder, so only a row it has marked counts; one with an unreliable piece is listened to
+    again."""
+    if not db.is_file() or not audio.is_file():
+        return None
+    with sqlite3.connect(db, timeout=5) as conn:
+        try:
+            row = conn.execute(
+                "SELECT m.text, t.text_sha256, t.audio_sha256, t.lead FROM transcribed_recordings t JOIN messages m "
+                "ON m.chat_id=t.chat_id AND m.message_id=t.message_id AND m.direction='in' "
+                "WHERE t.chat_id=? AND t.message_id=?",
+                (chat_id, message_id),
+            ).fetchone()
+        except sqlite3.OperationalError:  # the table comes with the first transcript
+            return None
+    text = (row[0] or "") if row else ""
+    if not text or "[Увага:" in text or (digest(text.encode()), digest(audio.read_bytes())) != row[1:3]:
+        return None
+    return text[row[3]:]
+
+
 def main() -> int:
     args = parse_args()
     home = Path.home()
@@ -42,6 +69,11 @@ def main() -> int:
         os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude"
     ) / "channels/telegram"
     db = Path(state) / "messages.db"
+    known = saved_transcript(db, args.chat_id, args.message_id, args.audio)
+    if known is not None:
+        print(f"already recognised; to listen again: ~/bin/transcribe-full {args.audio}", file=sys.stderr)
+        print(known)
+        return 0
     # One request loses the middle and the end of a long voice; transcribe-full cuts it at pauses and checks each
     # piece. The Codex payload carries no transcribe-full (owner, 23.10.2026: Codex agents unchanged).
     transcribe = home / "bin/transcribe-full"
@@ -92,6 +124,16 @@ def main() -> int:
         if changed == 0:
             print("matching Telegram history row not found", file=sys.stderr)
             return 1
+    try:  # the transcript is stored; without this mark the next call only listens again
+        with sqlite3.connect(db, timeout=5) as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS transcribed_recordings (chat_id TEXT NOT NULL, message_id INTEGER "
+                         "NOT NULL, text_sha256 TEXT NOT NULL, audio_sha256 TEXT NOT NULL, lead INTEGER NOT NULL, "
+                         "PRIMARY KEY (chat_id, message_id))")
+            conn.execute("INSERT OR REPLACE INTO transcribed_recordings VALUES (?,?,?,?,?)",
+                         (args.chat_id, args.message_id, digest((lead + transcript).encode()),
+                          digest(args.audio.read_bytes()), len(lead)))
+    except (OSError, sqlite3.Error):
+        pass
 
     print(transcript)
     return 0

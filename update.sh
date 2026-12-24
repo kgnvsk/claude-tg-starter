@@ -531,6 +531,22 @@ if [ -n "$principal_saved" ]; then
   fi
 fi
 # END principal preflight
+# BEGIN semantic memory notice
+# install-core switches semantic memory on wherever the agent has an OpenAI key and its owner has not refused (owner,
+# 14.11.2026). Unless it is on already, say so while nothing has changed yet: notes and chats will go to OpenAI. The key
+# is not looked for here: it may come from the saved settings, and asking the provider store can write to it.
+memory_channel="$H/.claude/channels/telegram"
+memory_live=""
+if [ -f "$memory_channel/.env" ] && [ ! -L "$memory_channel/.env" ]; then
+  memory_live="$(python3 "$KIT/assets/lib/merge-env.py" --value "$memory_channel/.env" MEMORY_EMBEDDINGS_OPENAI)" || memory_live=""
+fi
+if [ "$memory_live" != enabled ] && [ ! -e "$memory_channel/memory-embeddings-refused" ] \
+    && [ ! -L "$memory_channel/memory-embeddings-refused" ] && [ ! -f "$H/.claude/nooman-models" ] \
+    && [ "$(python3 "$KIT/assets/lib/product-config.py" --file "$KIT/assets/product/runtime.json" get productId)" != starter ]; then
+  echo "УВАГА: якщо в агента є ключ OpenAI, це оновлення ввімкне семантичну пам’ять: фрагменти нотаток та історії Telegram надходитимуть до OpenAI."
+  echo "       Спитай власника до оновлення. Якщо він проти, від імені агента: touch ~/.claude/channels/telegram/memory-embeddings-refused"
+fi
+# END semantic memory notice
 if [ "${1:-}" = --license-preflight ]; then
   exit 0
 fi

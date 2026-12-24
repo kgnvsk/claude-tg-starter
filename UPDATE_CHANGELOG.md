@@ -1,9 +1,9 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-23.2934d9c21ebe`
+- Реліз: `2026-12-24.a6f12a7d6973`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `2934d9c21ebe8d5393c07a8e6018bac0ff21e58c`
-- Дата релізу: `2026-12-23`
+- Ревізія вихідного комплекту: `a6f12a7d69736ce0438216f04db3ca7bc130b2bc`
+- Дата релізу: `2026-12-24`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
 
@@ -19,7 +19,8 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    video-check: find a voice cut off by the edit (#733)
+    Four defects a partner reported: second recognition, stopped service, memory notice, Instagram permissions (#734)
+    The guide's CLI test follows the tested Claude Code version
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "2934d9c21ebe8d5393c07a8e6018bac0ff21e58c",
+  "sourceRevision": "a6f12a7d69736ce0438216f04db3ca7bc130b2bc",
   "sourceDirty": false,
   "features": [
     "browser"
@@ -95,7 +95,7 @@
     "assets/bin/telegram-backup-chat.ts": "58535d74c28734a4ac3df6d586eddfdbd2edce35c9e6d68609e7b5e57c0e14e1",
     "assets/bin/tg-send-file": "3aeb3929a8f99e78e630e66b101c773ad583d0ee6881448633f4a917c63c5b01",
     "assets/bin/transcribe": "f00e95b7e6639141f538f38979689e09bd3defcd2e2a079dbc87b7a8db3e2922",
-    "assets/bin/transcribe-telegram": "2a5f3c09dadff5b3e26326093adf2df7eb9520246ec2a2409736c8649b05ec3b",
+    "assets/bin/transcribe-telegram": "b2a2bf5e3271e89312b60f7d8ac2ffcff25c8de155d1ee674fab3e8947906ad9",
     "assets/bin/ukargparse.py": "50bae922beaa0173a070b5d27aefefa73f64bcd89bb18223f4c3a29ca3e28ecc",
     "assets/bin/vault-sync": "071a71046acffb6cdc7e8d51e94297b0e1f04e198d896880d7f31742957597dc",
     "native/access.ts": "328057c8565cf24a40d6bc81f5e29272c9a002d4fe8a86ecd0a75d577a9df1b6",
@@ -223,7 +223,7 @@
     "home/bin/telegram-backup-chat.ts": "58535d74c28734a4ac3df6d586eddfdbd2edce35c9e6d68609e7b5e57c0e14e1",
     "home/bin/tg-send-file": "3aeb3929a8f99e78e630e66b101c773ad583d0ee6881448633f4a917c63c5b01",
     "home/bin/transcribe": "f00e95b7e6639141f538f38979689e09bd3defcd2e2a079dbc87b7a8db3e2922",
-    "home/bin/transcribe-telegram": "2a5f3c09dadff5b3e26326093adf2df7eb9520246ec2a2409736c8649b05ec3b",
+    "home/bin/transcribe-telegram": "b2a2bf5e3271e89312b60f7d8ac2ffcff25c8de155d1ee674fab3e8947906ad9",
     "home/bin/ukargparse.py": "50bae922beaa0173a070b5d27aefefa73f64bcd89bb18223f4c3a29ca3e28ecc",
     "home/bin/vault-sync": "071a71046acffb6cdc7e8d51e94297b0e1f04e198d896880d7f31742957597dc",
     "installer/agent_license.py": "ded29f9234967fefa0dc661fe55f25852da20dce9abc5392fa92044b15e69ae3",

@@ -187,14 +187,16 @@ wait_receiver_start() {  # <t0 ms>: contract 6 and a fresh start mark within 180
 }
 
 status() {
-  local auth engines session
+  local auth engines session service
   auth=$(authority_line "$ENVF" || true)
   engines="owner=$(env_value "$ENVF" OWNER_ENGINE || true) company=$(env_value "$ENVF" CORPORATE_ENGINE || true)"
-  session=$(resumed_session)
+  service=$(systemctl is-active "$SVC" 2>/dev/null || true)
+  # A stopped service has no processes to read a session from; the rest of the answer does not need it.
+  session=""; [ "$service" != active ] || session=$(resumed_session)
   echo "authority: ${auth:-unset (guard)}"
   echo "live engines: $engines marker=$([ -e "$MARKER" ] && echo yes || echo no)"
   echo "session: ${session:-fresh or live host}$(legacy "$session" && echo ' (legacy: the receiver refuses its background work)' || true)"
-  echo "service: $(systemctl is-active "$SVC" 2>/dev/null || true)"
+  echo "service: $service"
 }
 
 stopped=0; flipped=0; AUTH0=""; TARGET=""; FRESH=0
