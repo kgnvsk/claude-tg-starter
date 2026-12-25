@@ -54,10 +54,10 @@ REVIEW_MIN_OWNER = 10      # owner messages that make a review due
 REVIEW_MIN_OTHERS = 20     # ... or this many messages of the agent's own in other chats
 REVIEW_STALE_HOURS = 6     # ... or one message that has waited this long
 REVIEW_FIRST_HOURS = 48    # the first review looks this far back
-REVIEW_CAP = 150_000       # characters of one batch: two looks a day take a busy agent's day (up to ~260 000 seen)
+REVIEW_CAP = 240_000       # characters of one batch: two looks a day take a busy agent's day (up to ~420 000 seen)
 CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
 HELPER_VERSIONS = 30       # copies kept of each helper of the agent's own
-HELPER_LONG = 12_000       # characters past which a helper is named as long: merge what repeats, drop no rule
+HELPER_LONG = 12_000       # characters past which a helper is named as long: merge what repeats
 HELPER_TIDY_DAYS = 7       # the tidy-up of the helpers' rules
 HANDOFF_FIRST_DAYS = 7     # no hand-off older than this is counted
 HANDOFF_TITLES = 30        # titles shown of the work that went to no helper of its own
@@ -274,8 +274,8 @@ def helper_problems(helpers: list[Path], texts: dict) -> list[str]:
         if SECRET.search(text):
             found.append(f"{who}: holds what looks like a key or a password - take it out, say where it is kept")
         if len(text) > HELPER_LONG:
-            found.append(f"{who}: long ({len(text)} characters) - merge what says the same thing; drop no rule "
-                         "of the owner to make room")
+            found.append(f"{who}: long ({len(text)} characters) - merge what says the same thing, take out "
+                         "what step 5(f) says; his standing rules stay")
         for rule in rules(text):  # each whole and as written: a path or a name may differ by its case or spaces alone
             if rule in said:
                 # Twice in one helper is a repeat. In two helpers it may be meant for both: the review checks.
