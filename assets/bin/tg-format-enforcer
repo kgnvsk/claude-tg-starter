@@ -96,7 +96,8 @@ def has_double_escape(text: str) -> tuple[bool, str]:
     # Считаем \X где X — reserved char для MarkdownV2 (исключая bold/italic/code маркеры
     # потому что \* и \_ могут быть осознанным escape литеральной звёздочки).
     pattern = r"\\[\-\.\(\)\+\=\!\|\{\}\#\>\~]"
-    hits = re.findall(pattern, text)
+    # У коді зворотні слеші — частина змісту (регулярний вираз, шлях Windows).
+    hits = re.findall(pattern, re.sub(r"```.*?```|`[^`\n]*`", " ", text, flags=re.S))
     if len(hits) >= 3:
         return True, f"{len(hits)} ручних escape-послідовностей (\\. \\- \\( ...)"
     return False, ""
@@ -108,8 +109,9 @@ def letters(text: str) -> tuple[int, int]:
     return len(re.findall(r"[\u0400-\u04FF]", prose)), len(re.findall(r"[A-Za-z]", prose))
 
 
-def answered_request(data: dict, tool_input: dict) -> tuple[str, str]:
-    """(delivery id, the person's text) of the request this reply answers, when that is certain; else ('', '').
+def answered_request(data: dict, tool_input: dict) -> tuple[str, str, str]:
+    """(delivery id, the person's text, what went to this chat after it) of the request this reply answers, when that
+    is certain; else ('', '', '').
 
     Certain means: the reply names it, or it is the only request the session's open turn holds in this chat and
     topic, with no result of an earlier turn waiting there. A newer message that is only queued, or one of another
@@ -136,14 +138,16 @@ def answered_request(data: dict, tool_input: dict) -> tuple[str, str]:
                 delivery = held[0][0] if len(held) == 1 and not earlier else ""
             message = delivery.rsplit(":", 1)[-1]
             if not delivery or not message.isdigit():
-                return "", ""
-            row = archive.execute("SELECT text FROM messages WHERE chat_id=? AND direction='in' AND message_id=? "
+                return "", "", ""
+            row = archive.execute("SELECT text, ts, thread_id FROM messages WHERE chat_id=? AND direction='in' AND message_id=? "
                                   "ORDER BY ts DESC LIMIT 1", (chat, int(message))).fetchone()
+            said = archive.execute("SELECT text FROM messages WHERE chat_id=? AND thread_id IS ? AND direction='out' "
+                                   "AND ts>=?", (chat, row[2], row[1])).fetchall() if row else []
         finally:
             archive.close()
     except (sqlite3.Error, OSError):
-        return "", ""
-    return (delivery, row[0]) if row and isinstance(row[0], str) else ("", "")
+        return "", "", ""
+    return (delivery, row[0], "\n".join(t for (t,) in said if t)) if row and isinstance(row[0], str) else ("", "", "")
 
 
 def other_script(asked: str, text: str) -> str:
@@ -234,9 +238,7 @@ def main() -> None:
             f"це значення за замовчуванням). Tool сам коректно виконає екранування ОДИН раз.\n"
             f"\n"
             f"Якщо зворотні слеші — частина змісту (регулярний вираз, шлях Windows), "
-            f"надішли з format='text': там нічого не екранується.\n"
-            f"\n"
-            f"Правило в ~/CLAUDE.md, розділ 'КОРЕНЕВЕ РІШЕННЯ' (updated 2026-06-23)."
+            f"надішли з format='text': там нічого не екранується."
         )
         print(json.dumps({"decision": "block", "reason": msg}))
         sys.exit(0)
@@ -264,9 +266,12 @@ def main() -> None:
         sys.exit(0)
 
     # ПРОВЕРКА C: ответ целиком не на языке сообщения, на которое отвечают; одно предупреждение на запрос.
-    delivery, asked = answered_request(data, tool_input)
-    script = other_script(asked, text) if delivery else ""
-    if script and first_warning(delivery):
+    delivery, asked, said = answered_request(data, tool_input)
+    # Текст для іншої людини йде її мовою: чернетка з кнопкою або після слів мовою того, хто просив (один агент,
+    # 25.12.2026: із 16 зупинок 14 були такими текстами, і той самий текст пішов з другої спроби).
+    draft = tool_input.get("confirm_button") and not tool_input.get("files")  # з файлами кнопки не буде
+    script = other_script(asked, text) if delivery and not draft else ""
+    if script and letters(said)[script == "латиницею"] < 4 and first_warning(delivery):
         log(f"BLOCK language: person wrote {script} len={len(text)} request={delivery}")
         msg = (
             f"❌ МОВА: людина написала {script}, а у відповіді немає жодного слова цією мовою.\n"

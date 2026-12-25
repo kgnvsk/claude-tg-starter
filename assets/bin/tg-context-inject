@@ -2115,7 +2115,8 @@ def main() -> None:
         if hook_event == "SessionStart" and skip_msg_id:
             try:
                 with sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=1.0) as conn:
-                    row = conn.execute("SELECT thread_id FROM messages WHERE chat_id=? AND message_id=? AND direction='in'",
+                    # Either direction: the turn of a pressed button is named by the bot's own question.
+                    row = conn.execute("SELECT thread_id FROM messages WHERE chat_id=? AND message_id=?",
                                        (chat_id, int(skip_msg_id))).fetchone()
                     thread_id = str(row[0]) if row and row[0] is not None else None
             except sqlite3.Error:

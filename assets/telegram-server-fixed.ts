@@ -1940,21 +1940,28 @@ function assertAllowedChat(chat_id: string): void {
   if (access.allowFrom.includes(chat_id)) return
   if (chat_id in access.groups) return
   // An addressed request from the exact primary owner admits its origin for
-  // replies without adding the other participants to the access policy.
+  // replies without adding the other participants to the access policy. A press
+  // of a button is not one: it must not bring a removed group back.
   if (/^-[1-9]\d*$/.test(chat_id) && OWNER_CHAT_ID && MSG_DB.query(`
     SELECT 1 FROM pending_inbound_deliveries WHERE json_valid(payload)
       AND json_extract(payload,'$.params.meta.chat_id')=?
       AND json_extract(payload,'$.params.meta.user_id')=?
       AND COALESCE(json_extract(payload,'$.params.meta.addressed'),'true')!='false'
       AND json_extract(payload,'$.params.meta.sender_chat_id') IS NULL
+      AND json_extract(payload,'$.params.meta.kind') IS NOT 'confirm_press'
     UNION ALL
     SELECT 1 FROM delivery_results WHERE json_valid(request_payload)
       AND json_extract(request_payload,'$.params.meta.chat_id')=?
       AND json_extract(request_payload,'$.params.meta.user_id')=?
       AND COALESCE(json_extract(request_payload,'$.params.meta.addressed'),'true')!='false'
       AND json_extract(request_payload,'$.params.meta.sender_chat_id') IS NULL
+      AND json_extract(request_payload,'$.params.meta.kind') IS NOT 'confirm_press'
     LIMIT 1`).get(chat_id, OWNER_CHAT_ID, chat_id, OWNER_CHAT_ID)) return
   throw new Error(`chat ${chat_id} is not allowlisted — add via /telegram:access`)
+}
+
+function mayAnswer(chat_id: string): boolean {
+  try { assertAllowedChat(chat_id); return true } catch { return false }
 }
 
 // Company answers render like the owner's (owner, 05.10.2026: «в корпоративном режиме в чатах он не форматирует»):
@@ -7193,9 +7200,9 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
           },
           confirm_button: {
             type: 'boolean',
-            // Under the receiver the owner's press in his private chat is a request of its own (queueConfirmPress).
+            // Under the receiver the owner's press is a request of its own (queueConfirmPress).
             description: DELIVERY_AUTHORITY === 'receiver' && process.env.TG_TRANSPORT !== 'daemon'
-              ? 'Set true to add one inline «yes» button under the message, worded in the owner\'s notice language («✅ Так», «✅ Да», «✅ Tak» or «✅ Yes»). A press is recorded as that person\'s ✅ reaction on the message. The owner\'s press in the owner\'s private chat comes to you as a request of its own with the message\'s text, after the turn running at that moment ends; any other person\'s press, and in a group (where only the owner\'s press counts) the owner\'s too, reaches the session that sent the message with that session\'s next incoming message. A press is a «yes» to the message, not the owner\'s own words: it never authorises a lasting rule, access or settings, a backup or a message sent as the owner. Ignored when the reply carries files.'
+              ? 'Set true to add one inline «yes» button under the message, worded in the owner\'s notice language («✅ Так», «✅ Да», «✅ Tak» or «✅ Yes»). A press is recorded as that person\'s ✅ reaction on the message. The owner\'s press, in the owner\'s private chat or in a group or topic (there only the owner\'s press counts), comes to you as a request of its own with the message\'s text, after the turn running at that moment ends; another person\'s press in a private chat, and any press in a group with company mode on, reaches the session that sent the message with that session\'s next incoming message. A press is a «yes» to the message, not the owner\'s own words: it never authorises a lasting rule, access or settings, a backup or a message sent as the owner. Ignored when the reply carries files.'
               : 'Set true to add one inline «yes» button under the message, worded in the owner\'s notice language («✅ Так», «✅ Да», «✅ Tak» or «✅ Yes»). A press is recorded as that person\'s ✅ reaction on the message and reaches the session that sent the message with that session\'s next incoming message; in a group only the owner\'s press counts. Ignored when the reply carries files.',
           },
           format: {
@@ -9779,7 +9786,7 @@ function keepsCorporateActionCard(result: { ok: boolean; reason?: string }): boo
   return !result.ok && (result.reason === 'busy' || result.reason === 'retry')
 }
 
-// Under the receiver's authority the owner's ✅ under a question in his private chat is a request of its own,
+// Under the receiver's authority the owner's ✅ under a question is a request of its own,
 // «chat:question» (Арти 02.12.2026: «Нажми — начинаю», the press at 15:49 reached the agent with his next message at
 // 16:52). kind confirm_press: never his own words, so no check that lets his words change access, settings, rules, his
 // backup or send as him takes it, nor a turn that holds it; never folded with his messages (coalesceInboundBurst);
@@ -9817,9 +9824,9 @@ function queueConfirmPress(chat: string, messageId: number, username: string | u
         + `\n<confirmed-message chat_id="${chat}" message_id="${messageId}">\n${questionText}\n</confirmed-message>`,
       meta: { chat_id: chat, delivery_id: deliveryId, message_id: String(messageId),
         ...(ids ? { confirmed_message_ids: ids } : {}),
-        conversation_key: thread == null ? `user:${chat}` : `topic:${chat}:${thread}`,
+        conversation_key: thread == null ? `${chat.startsWith('-') ? 'group' : 'user'}:${chat}` : `topic:${chat}:${thread}`,
         ...(thread == null ? {} : { thread_id: String(thread) }),
-        user: username ?? chat, user_id: chat, ts: new Date().toISOString(), kind: 'confirm_press' },
+        user: username ?? OWNER_CHAT_ID, user_id: OWNER_CHAT_ID, ts: new Date().toISOString(), kind: 'confirm_press' },
     },
   })
 }
@@ -10007,10 +10014,13 @@ bot.on('callback_query:data', async ctx => {
   }
 
   // The button under a reply sent with confirm_button (owner, 10.11.2026). A press is that person's ✅ reaction
-  // on the message, the row a real reaction leaves. Under the receiver the owner's press in his own private chat is
-  // also a request of its own (queueConfirmPress); any other press stays that passive row, which the kit's
-  // tg-confirm-press hook hands to the session that asked with that session's next prompt. The accepted button's
-  // ask:done is answered below like any unknown button.
+  // on the message, the row a real reaction leaves. Under the receiver the owner's press is also a request of its own
+  // (queueConfirmPress), in a group or topic too (one agent, 25.12.2026: drafts of a work topic were sent to the private
+  // chat a second time for the button's sake). Any other press stays that passive row, which the kit's
+  // tg-confirm-press hook hands to the session that asked with that session's next prompt: also one in a group that
+  // has a session of its own (company mode), that is no longer allowed, or under a button from before tokens, whose
+  // question may be the last part of a longer one (Codex, 25.12.2026). The accepted button's ask:done is answered
+  // below like any unknown button.
   const confirm = /^ask:yes(?::([0-9a-f]{16}))?$/.exec(data)
   if (confirm) {
     const message = ctx.callbackQuery.message
@@ -10038,8 +10048,8 @@ bot.on('callback_query:data', async ctx => {
       return
     }
     const chat = String(message.chat.id)
-    const wake = message.chat.type === 'private' && userId === OWNER_CHAT_ID
-      && DELIVERY_AUTHORITY === 'receiver' && process.env.TG_TRANSPORT !== 'daemon'
+    const wake = userId === OWNER_CHAT_ID && DELIVERY_AUTHORITY === 'receiver' && process.env.TG_TRANSPORT !== 'daemon'
+      && (message.chat.type === 'private' || !!token && mayAnswer(chat) && !(CORPORATE_ENABLED || readCorporateIsolationActivated()))
     try {
       // Not logReaction(), which swallows a failed insert: a press that was not saved must not look accepted. The
       // press and its request are saved together before Telegram hears of either, so a refusal of one keeps the

@@ -28,10 +28,15 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "3b0d247f2212e1c046c8c8b99e7eb80475dbbb335f7e27ae3cab17629ae77e51"
+    "522dae98a8a61ba18983ff9e5b0af82e155da0e21e66bb79518a1b2300b26835"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # The 0e415e0af843 receiver with the fixes one agent got by hand by 21.12.2026, and the same with this press.
+        "544c82e8bc2f53690f421e78dca3cd43e982adddfc599468c911eb8aed050229",
+        "5757212b40189403186b3b03958c118f0d91664143be821b3956d8eb9917b695",
+        # The golden before the owner's press in a group or topic became a request there (25.12.2026).
+        "3b0d247f2212e1c046c8c8b99e7eb80475dbbb335f7e27ae3cab17629ae77e51",
         # The 7b957a7822bb receiver with only this closing of answered messages backported.
         "aca4dabd85d244b72d0bd64c20f402c708ce99b8dc92359f04cd955c3e7dc75a",
         # The golden before a reply closes the newer messages it answers.
