@@ -33,6 +33,30 @@ SHELL_MUTATION_RE = re.compile(
 )
 
 
+WORD = r"""(?:"[^"$`\\]*"|'[^']*'|[^\s"'$`\\<>()&]+)"""
+PLACE = WORD.replace("()&]", "()&*?{}\\[\\]]")  # a target the shell would expand is not a plain one
+COPY_OUT = re.compile(rf"\s*cp(?:\s+-[aprvfnidRLPHu]+)*(?:\s+(?!-){WORD})+?\s+((?!-){PLACE})\s*")
+READS = re.compile(r"""\s*(?:cat|e?grep|head|tail|wc|diff|cmp|ls|stat|sha256sum|md5sum|sed\s+-n\s+["']?[\d,;p$]+["']?)\s""")
+
+
+def without_reads(command: str, path: str) -> str:
+    """The command less the parts that plainly leave `path` (a pattern) alone: one that only reads it, less its redirects,
+    and a `cp` of it to another place. What is left gets the old broad question, a writing word next to the path, so a
+    form not known here is refused as before (one agent, 25.12.2026: of 26 refusals in three weeks one was a write)."""
+    if re.search(r"\b(?:xargs|parallel|read)\b", command):  # the names go on to another program
+        return command
+
+    def rest(part: str) -> str:
+        if re.search(r"[`\\]|[$<>]\(|(?<!>)&(?!>)", part):  # something runs inside or beside
+            return part
+        copy = COPY_OUT.fullmatch(part)
+        if copy:
+            return part if re.search(path, copy[1]) else ""
+        return " ".join(re.findall(r">[>|]?\s*\S+", part)) if READS.match(part) else part
+
+    return "\n".join(rest(part) for part in re.split(r"&&|\|\||;|(?<!>)\||\n", command))
+
+
 def normalize_path(value: object) -> Path | None:
     if not isinstance(value, str) or not value:
         return None
@@ -43,7 +67,7 @@ def normalize_path(value: object) -> Path | None:
     )
     try:
         return Path(expanded).expanduser().resolve()
-    except OSError:
+    except (OSError, RuntimeError):  # RuntimeError: a loop of links, before Python 3.13
         return None
 
 
@@ -124,20 +148,10 @@ def main() -> None:
             .replace("$HOME", str(HOME))
             .replace("~", str(HOME))
         )
-        references_memory_dir = re.search(
-            rf"(?<![\w./-]){re.escape(str(MEMORY_DIR))}(?![\w./-])",
-            normalized,
-        )
-        references_core = any(
-            re.search(
-                rf"(?<![\w./-]){re.escape(str(path))}(?![\w./-])",
-                normalized,
-            )
-            for path in CORE_PATHS
-        )
-        if (references_memory_dir or references_core) and SHELL_MUTATION_RE.search(
-            normalized
-        ):
+        named = "|".join(re.escape(str(path)) for path in (MEMORY_DIR, *sorted(CORE_PATHS)))
+        path = rf"(?<![\w./-])(?:{named})(?![\w./-])"
+        rest = without_reads(normalized, path) if re.search(path, normalized) else ""
+        if re.search(path, rest) and SHELL_MUTATION_RE.search(rest):
             refuse("A shell may not change the memory directory: edit USER.md or MEMORY.md with Edit or Write, "
                    "within the file's limit.")
         return

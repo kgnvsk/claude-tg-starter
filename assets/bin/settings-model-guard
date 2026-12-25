@@ -5,6 +5,7 @@ from pathlib import Path
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,12 @@ SHELL_MUTATION_RE = re.compile(
 )
 
 
+# The provider or the CLI says that this model is the trouble. Any other failure (a spent limit, a sign-in, a busy or
+# silent service) says nothing about it.
+REJECTED = re.compile(r"issue with the selected model|not supported|not[_ ]found|does not exist|may not exist|"
+                      r"(?:invalid|unknown|unsupported) model", re.IGNORECASE)
+
+
 def normalize_path(value: object) -> Path | None:
     if not isinstance(value, str) or not value:
         return None
@@ -38,7 +45,7 @@ def normalize_path(value: object) -> Path | None:
     )
     try:
         return Path(expanded).expanduser().resolve()
-    except OSError:
+    except (OSError, RuntimeError):  # RuntimeError: a loop of links, before Python 3.13
         return None
 
 
@@ -53,10 +60,11 @@ def claude_binary() -> str | None:
     return shutil.which("claude")
 
 
-def probe(model: str) -> tuple[bool, str]:
+def probe(model: str) -> tuple[bool | None, str]:
+    """True: accepted; False: the model was refused; None: it could not be checked."""
     binary = claude_binary()
     if binary is None:
-        return False, "the Claude CLI binary was not found"
+        return None, "the Claude CLI binary is missing"
     env = {**os.environ, "HOME": str(HOME), PROBE_ENV_INERT: "1"}
     try:
         run = subprocess.run(
@@ -67,17 +75,17 @@ def probe(model: str) -> tuple[bool, str]:
             timeout=PROBE_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
-        return False, f"the probe did not answer within {PROBE_TIMEOUT_SECONDS}s"
+        return None, f"the probe did not answer within {PROBE_TIMEOUT_SECONDS}s"
     except OSError as error:
-        return False, f"the probe could not start: {error}"
+        return None, f"the probe could not start: {error}"
     if run.returncode == 0:
         return True, ""
     # The CLI answers on stdout, an error result included, so its answer is read last. Its stderr
     # comes before it, less the warning about a sign-in near its end: that one names no cause.
     errors = "\n".join(
         line for line in run.stderr.splitlines() if not line.startswith("Warning: this sign-in "))
-    detail = " ".join(f"{errors}\n{run.stdout}".split())[-240:]
-    return False, detail or f"exit {run.returncode}"
+    detail = " ".join(f"{errors}\n{run.stdout}".split())
+    return False if REJECTED.search(detail) else None, detail[-240:] or f"exit {run.returncode}"
 
 
 def proposed_text(tool_name: str, tool_input: dict, current: str) -> str | None:
@@ -128,11 +136,15 @@ def main() -> None:
             .replace("$HOME", str(HOME))
             .replace("~", str(HOME))
         )
-        references_settings = any(
-            normalize_path(token) == SETTINGS_PATH
-            for token in re.findall(r"[\w./~$-]*\.claude/settings\.json\b", normalized)
-        )
-        if references_settings and SHELL_MUTATION_RE.search(normalized):
+        named = {token for token in re.findall(r"[\w./~$-]*\.claude/settings\.json(?![\w.-])", normalized)
+                 if normalize_path(token) == SETTINGS_PATH}
+        path = rf"(?<![\w./~$-])(?:{'|'.join(map(re.escape, named))})(?![\w.-])"
+        rest = normalized if named else ""
+        try:  # the other guard knows a plain read and a copy to another place; without it every writing word counts
+            rest = rest and runpy.run_path(str(Path(__file__).with_name("memory-budget-guard")))["without_reads"](rest, path)
+        except (OSError, SyntaxError, KeyError):
+            pass
+        if named and re.search(path, rest) and SHELL_MUTATION_RE.search(rest):
             block(
                 "settings.json changes only through the Edit tool: settings-model-guard "
                 "verifies a new model id with the installed Claude CLI before it is "
@@ -165,6 +177,10 @@ def main() -> None:
         return
     ok, detail = probe(new_model)
     if ok:
+        return
+    if ok is None:
+        block(f"Model '{new_model}' could not be checked now: {detail}. That says nothing about the model itself. "
+              f"Keep the current one ({old_model!r}) and make the same change once this is over.")
         return
     block(
         f"The installed Claude CLI does not accept model '{new_model}': {detail}. "

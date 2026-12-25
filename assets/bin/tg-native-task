@@ -417,7 +417,7 @@ HANDOFF_REASON = (
 
 def delivery_command(command: object) -> bool:
     """Let the main session stage and send a finished result. A mention in a search is not a send."""
-    if not isinstance(command, str) or ("tg-" not in command and "telegram-outbox" not in command):
+    if not isinstance(command, str) or not any(w in command for w in ("tg-", "telegram-outbox", "owner-send")):
         return False
     import shlex
 
@@ -450,8 +450,9 @@ def delivery_command(command: object) -> bool:
             args.append(token)
     except ValueError:
         return False
-    if args and Path(args[0]).name in senders:
-        return True
+    if args and (Path(args[0]).name in senders or Path(args[0]).name == "owner-send"
+                 and any(re.fullmatch(r"--confirm(?:=\w+)?", arg) for arg in args)):
+        return True  # the last step of a prepared message; whether it may go is that program's own question
     if len(args) < 3 or Path(args[0]).name not in ("cp", "mv"):
         return False
     dest = args[-1].replace("${HOME}/", "~/").replace("$HOME/", "~/")

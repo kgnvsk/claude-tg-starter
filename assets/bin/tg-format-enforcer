@@ -25,15 +25,10 @@ C) МОВА ВІДПОВІДІ (Манзік, 02.10.2026): після годин
    іншої теми мову не визначає. На один запит — одне попередження: друга спроба проходить
    (запис про попередження живе 30 днів).
    Не вдалося прочитати архів або записати, що попередження вже було, — пропускаємо.
-
-D) ПОСТІЙНІ ДОРУЧЕННЯ. Одне нагадування для особистої розмови з власником. За наявності
-   MIGRATED запис шукаємо в правилах за областю дії та поточним дорученням. Без цього
-   маркера перевіряємо час зміни ~/CLAUDE.md. Скарга не створює правило.
 """
 import fcntl
 import json
 import os
-from pathlib import Path
 import re
 import sqlite3
 import sys
@@ -54,12 +49,6 @@ NOT_PROSE = re.compile(r"```.*?```|`[^`\n]*`|https?://\S+|@\w+|\S+[/\\_.]\S+", r
 REPLY_PROSE_LETTERS = 40
 LANGUAGE_WARNED = os.path.join(AGENT_ROOT, ".claude/state/tg-format-enforcer.language")
 LANGUAGE_WARNING_DAYS = 30  # a request still open after this long may get its warning once more
-DURABLE_WARNED = os.path.join(AGENT_ROOT, ".claude/state/tg-format-enforcer.durable")
-DURABLE = re.compile(
-    r"(?<!\w)(?:всегда|каждый\s+(?:день|раз|вечер|час)|каждое\s+утро|каждую\s+неделю|ежедневно|еженедельно|"
-    r"по\s+утрам|по\s+вечерам|никогда|запомни|возьми\s+за\s+правило|впредь|с\s+этого\s+момента|отныне|"
-    r"завжди|щодня|щоранку|щовечора|щотижня|кожного\s+(?:дня|разу|вечора|ранку)|кожен\s+(?:день|раз)|ніколи|"
-    r"запам['’ʼ]ятай|надалі|відтепер|візьми\s+за\s+правило)(?!\w)", re.I)
 
 
 def log(msg: str) -> None:
@@ -176,13 +165,13 @@ def other_script(asked: str, text: str) -> str:
     return ""
 
 
-def first_warning(delivery: str, path: str = LANGUAGE_WARNED) -> bool:
+def first_warning(delivery: str) -> bool:
     """True when this request has had no warning of this kind within the retention time and the warning is now on
     record. A record that cannot be read or written gives False: a reply is never stopped twice for one request."""
     now = int(time.time())
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "a+") as record:
+        os.makedirs(os.path.dirname(LANGUAGE_WARNED), exist_ok=True)
+        with open(LANGUAGE_WARNED, "a+") as record:
             fcntl.flock(record, fcntl.LOCK_EX)  # two reply hooks at once must not both find «no warning yet»
             record.seek(0)
             lines = record.read().splitlines()
@@ -202,51 +191,6 @@ def first_warning(delivery: str, path: str = LANGUAGE_WARNED) -> bool:
         log("warning skipped: its record cannot be kept")
         return False
     return True
-
-
-def owner_chat() -> str:
-    """The primary owner's private chat, as the agent profile names it; empty when unknown."""
-    try:
-        with open(os.path.join(AGENT_ROOT, ".agent-profile.env"), encoding="utf-8") as profile:
-            for line in profile:
-                if line.startswith("OWNER_CHAT_ID="):
-                    return line.split("=", 1)[1].strip().strip("\"'")
-    except OSError:
-        pass
-    return ""
-
-
-def scoped_directory() -> Path | None:
-    root = Path(os.environ.get("AGENT_RULES_DIR") or Path.home() / ".local/share/agent-rules")
-    marker = root / "MIGRATED"
-    return root if marker.is_file() and not marker.is_symlink() else None
-
-
-def recorded_after(chat: str, delivery: str, scoped: Path | None = None) -> bool:
-    """An owner in private can save company or personal rules. The scoped
-    writer stamps each entry with the delivery that requested the change."""
-    if scoped is not None:
-        for path in (scoped / "company.md", scoped / "person" / f"{chat}.md"):
-            if path.is_file() and not path.is_symlink():
-                with path.open(encoding="utf-8", errors="replace") as rules:
-                    if any(line.startswith("<!-- rule ") and f"source={delivery}" in line.split() for line in rules):
-                        return True
-        return False
-    try:
-        archive = sqlite3.connect(f"file:{os.path.join(TELEGRAM_STATE, 'messages.db')}?mode=ro", uri=True, timeout=1.0)
-        try:
-            row = archive.execute("SELECT ts FROM messages WHERE chat_id=? AND direction='in' AND message_id=? "
-                                  "ORDER BY ts DESC LIMIT 1", (chat, int(delivery.rsplit(":", 1)[-1]))).fetchone()
-        finally:
-            archive.close()
-        arrived = int(row[0]) if row and str(row[0]).isdigit() else None
-        changed = os.stat(os.path.join(AGENT_ROOT, "CLAUDE.md")).st_mtime
-    except (sqlite3.Error, OSError, ValueError):
-        return False
-    if arrived is None:
-        return False
-    # The archive keeps milliseconds; an old row may hold seconds.
-    return changed * (1000 if arrived > 10**11 else 1) >= arrived
 
 
 def main() -> None:
@@ -329,39 +273,6 @@ def main() -> None:
             f"\n"
             f"Відповідай мовою її останнього повідомлення і повтори один раз. Якщо текст іншою мовою — "
             f"саме те, що вона просила (лист, переклад, цитата), додай зверху один рядок її мовою."
-        )
-        print(json.dumps({"decision": "block", "reason": msg}))
-        sys.exit(0)
-
-    # ПРОВЕРКА D: постійне доручення власника записане, а не лише сказане; одне нагадування на запит.
-    owner = owner_chat()
-    # A description of another person's habits is not a new order.
-    durable = None
-    if delivery and owner and str(tool_input.get("chat_id") or "") == owner:
-        for match in DURABLE.finditer(asked):
-            if re.match(r"(?i)всегда|никогда|завжди|ніколи|кажд|кож|щодня|ежедневно", match.group()):
-                prefix = re.split(r"[.!?;:,\n—–]", asked[:match.start()])[-1].strip()
-                command = r"(?i)\b\w+(?:ай|яй|уй|іть|ите|йте)\b"
-                imperative = re.search(command, prefix) or re.match(command, re.sub(r"(?i)^\s*(?:не\s+)?", "", asked[match.end():]))
-                if prefix and not imperative and not re.search(r"(?i)\b(?:и|і|а|прошу|пожалуйста|будь ласка|давай|теперь|тепер|"
-                                            r"нужно|треба|хочу|щоб|чтобы|пиши|отвечай|відповідай|делай|роби)"
-                                            r"(?:\s+(?:ты|ти|ви|вы|мне|мені|щоб|чтобы))*$", prefix):
-                    continue
-            durable = match
-            break
-    scoped = scoped_directory() if durable else None
-    if durable and not recorded_after(owner, delivery, scoped) and first_warning(delivery, DURABLE_WARNED):
-        log(f"BLOCK durable: owner request={delivery} word={durable.group(0)!r}")
-        where = ("Явне постійне правило збережи через ~/bin/agent-rules save, replace або retire у відповідній "
-                 "області з --delivery поточного запиту. " if scoped else
-                 "Явне правило для всіх майбутніх завдань запиши одним рядком у розділ «# Правила власника» в "
-                 "~/CLAUDE.md, з датою. ")
-        msg = (
-            f"📌 ПОСТІЙНЕ ДОРУЧЕННЯ? Власник написав «{durable.group(0)}».\n\n"
-            "Скарга, опис чи вказівка щодо поточного завдання — не правило: нічого не записуй, просто надішли відповідь "
-            f"ще раз. Якщо зміна вже збережена, не дублюй її. {where}Уточнення замінює суперечливу частину старого правила в тій самій області дії, а не "
-            "додає другу версію поряд. Регулярну дію (перевірку, звіт, нагадування) — автозадачею через reminder-task. "
-            "Якщо записав правило чи автозадачу — коротко скажи про це у відповіді."
         )
         print(json.dumps({"decision": "block", "reason": msg}))
         sys.exit(0)
