@@ -70,20 +70,6 @@ case "$CLAUDE_UPDATE_MAINTENANCE" in
     ;;
 esac
 export CLAUDE_UPDATE_MAINTENANCE
-NOVSKY_ALLOW_PINNED_LEGACY_SHARED_CONTEXT="${NOVSKY_ALLOW_PINNED_LEGACY_SHARED_CONTEXT:-0}"
-case "$NOVSKY_ALLOW_PINNED_LEGACY_SHARED_CONTEXT" in
-  0|1) ;;
-  *) echo "FATAL: некоректний режим резервного контексту" >&2; exit 1 ;;
-esac
-legacy_context_args=()
-if [ "$NOVSKY_ALLOW_PINNED_LEGACY_SHARED_CONTEXT" = 1 ]; then
-  if [ "$AGENT_USER" != "claude-8709793308" ]; then
-    echo "FATAL: старий спільний контекст дозволено лише для тестового агента" >&2
-    exit 1
-  fi
-  legacy_context_args+=(--allow-pinned-legacy-shared-context)
-fi
-export NOVSKY_ALLOW_PINNED_LEGACY_SHARED_CONTEXT
 
 UPDATE_ACTION="${1:-}"
 case "${1:-}" in
@@ -95,7 +81,7 @@ esac
 require_primary_service_stopped() {
   local state status=0
   state="$(systemctl is-active "$AGENT_SERVICE" 2>/dev/null)" || status=$?
-  # A stop that ran past its timeout ends «failed»: stopped as well (Арти, 25.11.2026: one process took longer than
+  # A stop that ran past its timeout ends «failed»: stopped as well (one agent, 25.11.2026: one process took longer than
   # 30 s, and the update rolled back a bot that was already down). «activating» and «deactivating» are not stopped.
   if [ "$status" -ne 3 ] || { [ "$state" != inactive ] && [ "$state" != failed ]; }; then
     echo "FATAL: перед оновленням $AGENT_SERVICE має бути зупинено" >&2
@@ -133,7 +119,7 @@ require_valid_restart_hold() {
 }
 
 # Сторонні супервізори клієнта не знають про restart-hold і піднімають службу
-# посеред вікна: у Лери це робив власний bots-supervisor кожні 5 хвилин, і
+# посеред вікна: в одного агента це робив власний bots-supervisor кожні 5 хвилин, і
 # оновлення падало на перевірці зупиненої служби. Умова в drop-in вимикає
 # СТАРТ для всіх однаково, не питаючи нікого: чужий `systemctl start` тихо
 # нічого не робить (rc=0), юніт не падає в failed, тож чужий сторож не здіймає
@@ -467,7 +453,7 @@ preflight_personas_before_stop() (
       local template="$1" output="$2" persona_tmp copy status
       shift 2
       # The agent renders a copy root made: Novsky keeps an old install's previous kit in its root-only
-      # transaction folder, which the agent cannot open (AALL, 11.10.2026). The copy is root's and
+      # transaction folder, which the agent cannot open (one agent, 11.10.2026). The copy is root's and
       # read-only in a root folder, so the agent cannot change what was checked (Codex K255-P1-1).
       persona_tmp="$(mktemp -d)"
       [ -d "$persona_tmp" ] || return 1
@@ -576,7 +562,7 @@ fi
 # existing system-context path untouched. Check before the first updater write.
 require_valid_restart_hold
 python3 -B "$KIT/assets/lib/install-backup-context.py" --check-current \
-  --allow-maintenance-hold "${legacy_context_args[@]}" \
+  --allow-maintenance-hold \
   --home "$H" --user "$AGENT_USER" --unit "$AGENT_SERVICE" --engine claude >/dev/null || {
     echo "FATAL: backup context needs a reviewed migration before kit maintenance" >&2
     exit 2
@@ -705,7 +691,7 @@ elif [ -e "$CORPORATE_DB" ]; then
     else
       # A plugin older than the state column (delivery_id, payload, created_at)
       # keeps a row only while a message is undelivered; the query above made
-      # sqlite fail and the whole update stop on such a box (Buhtych, 03.09).
+      # sqlite fail and the whole update stop on such a box (one agent, 03.09).
       owner_fifo_pending="$(agent_sqlite \
         "SELECT COUNT(*) FROM pending_inbound_deliveries;")"
     fi

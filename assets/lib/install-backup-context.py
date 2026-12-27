@@ -62,12 +62,10 @@ class LocalChanges(ValueError):
 class ConfiguredBackup(ValueError):
     """A configured backup still runs on an old kit's schedule."""
 
-# A temporary, explicit maintenance exception for the two owner canaries on the
+# A temporary, explicit maintenance exception for the Codex canary on the
 # owner's test server. Fresh installs and ordinary fleet updates always require
 # the current shared collector. No customer policy may be added or changed.
 LEGACY_CANARY_IDENTITIES = frozenset({
-    ("/home/claude-8709793308", "claude-8709793308",
-     "claude-telegram@claude-8709793308.service", "claude"),
     ("/home/codex-8865933230", "codex-8865933230",
      "codex-telegram@codex-8865933230.service", "codex"),
 })
@@ -772,7 +770,7 @@ def install(home, user, unit, engine, *, source_dir=None, python_binary=None):
     if python_binary is not None:
         python_binary = agent_python(python_binary, account.pw_uid)
     files = required_files(home, unit, engine)
-    # A move made inside a window must not record the window's own exact hold (Cash, 29.10.2026): the maintenance
+    # A move made inside a window must not record the window's own exact hold (one agent, 29.10.2026): the maintenance
     # check leaves it out, and the collector would miss the file once the window removes it.
     files = [name for name in files if not any(name == str(hold) and exact_window_hold(hold, home)
                                                for hold in window_holds(home, user, unit, engine))]

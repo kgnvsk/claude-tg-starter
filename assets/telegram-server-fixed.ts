@@ -99,7 +99,7 @@ const HELD_UNAVAILABLE: Record<string, string> = {
 // Every file reaches a company chat (owner, 18.10.2026); only a message that is no file and no text is refused.
 const CORPORATE_FILE_INSPECTION_DISABLED =
   '⚠️ Такий тип повідомлення я не відкриваю. Напиши текстом або надішли файлом.'
-// In the owner's notice language (Volchenko, 28.11.2026: a Russian-speaking admin got it in Ukrainian), in the agent's gender.
+// In the owner's notice language (one agent, 28.11.2026: a Russian-speaking admin got it in Ukrainian), in the agent's gender.
 const CORPORATE_VOICE_UNRECOGNIZED: Record<string, readonly [masculine: string, feminine: string]> = {
   uk: ['Не розчув запис. Надішли голосове ще раз або напиши запит текстом — і я відповім.',
     'Не розчула запис. Надішли голосове ще раз або напиши запит текстом — і я відповім.'],
@@ -206,7 +206,7 @@ const PID_FILE = join(STATE_DIR, 'bot.pid')
 // DM the owner through the reply tool. The real channel bot has the env unset.
 //
 // A side session started without that variable (a script's own `claude -p`) took the poller the same way and left the
-// bot deaf for 19 minutes (Knopa, 03.12.2026). Its copy runs inert as well, on what /proc shows: the Claude Code
+// bot deaf for 19 minutes (one agent, 03.12.2026). Its copy runs inert as well, on what /proc shows: the Claude Code
 // process that launched this copy was started without a channel, so its session cannot hear Telegram at all. A Claude
 // Code process that one with a channel started directly is that session's own, unless it runs in print mode: a
 // `claude -p` is a session of its own whoever started it (`exec claude -p` leaves no shell between). Anything else
@@ -968,7 +968,7 @@ const MAX_INBOUND_DELIVERY_ATTEMPTS = 2
 // before a photo reaches the model with it, in a group as in a private chat.
 // The deadline never slides; it counts arrival, not download: a photo of the
 // same person that arrived in time but is still downloading is waited for,
-// up to INBOUND_BURST_MAX_WAIT_MS (Cash, 20.09: text and photo 255 ms apart,
+// up to INBOUND_BURST_MAX_WAIT_MS (one agent, 20.09: text and photo 255 ms apart,
 // «no attachment»).
 // The channel .env may shorten or lengthen both waits. Editing the installed receiver instead blocks upgrades.
 // Each wait stays within its own maximum.
@@ -995,7 +995,7 @@ const inboundArriving = new Map<string, number>()
 // The head the drain is waiting on before its first offer (merge window or a
 // photo still downloading). It keeps its turn while it waits: a request
 // re-queued meanwhile for continuation sorts by its original arrival and was
-// offered in its place, so the waiting message sat behind a re-offer (Rufus
+// offered in its place, so the waiting message sat behind a re-offer (one agent
 // replay, 27.09: the head released at the first Stop, then nothing moved).
 // Once offered it holds the queue like any head until it is taken, so the two
 // never reach one turn together; a provider pause or an open turn ends its
@@ -1294,7 +1294,7 @@ function coalesceInboundBurst(row: PendingInboundRow): PendingInboundRow {
     // One person, one chat, one topic: a group must never merge two people, and
     // a reply that names a different message keeps its own turn.
     if (nextMeta.user_id !== meta.user_id || nextMeta.conversation_key !== meta.conversation_key) break
-    // An album sent as a reply carries that reply on every photo: the same target folds (Arthur, 29.10.2026).
+    // An album sent as a reply carries that reply on every photo: the same target folds (one agent, 29.10.2026).
     if (nextMeta.reply_to_message_id !== undefined && nextMeta.reply_to_message_id !== meta.reply_to_message_id) break
     // Another selected part of that same message is another question: its fragment keeps its own turn.
     if (nextMeta.reply_quote !== undefined && nextMeta.reply_quote !== meta.reply_quote) break
@@ -1304,7 +1304,7 @@ function coalesceInboundBurst(row: PendingInboundRow): PendingInboundRow {
     if (hasTranscripts && isRecording(nextMeta) || recordingAuthors.size > 0 && nextTranscribed) break
     // A comment and the post forwarded with it are one request: «перепиши» and
     // the post 314 ms later were answered apart, «what should I rewrite?»
-    // (Cash, 30.10.2026). A voice or audio is acted on only when it is the
+    // (one agent, 30.10.2026). A voice or audio is acted on only when it is the
     // sender's own, so it never shares a turn with another author's words. In
     // a group a quote and the sender's own words keep turns of their own.
     const author = nextMeta.forward_from ?? ''
@@ -1319,7 +1319,7 @@ function coalesceInboundBurst(row: PendingInboundRow): PendingInboundRow {
     if (images.length + fileIds.length >= MAX_COALESCED_INBOUND_MESSAGES) break
     const words = notification.params.content ?? ''
     const grown = bytes + 1 + Buffer.byteLength(words, 'utf8')
-    // Арти, 10.11.2026: its owner's «translate this and send it» text was longer than Telegram's 4096 characters.
+    // One agent, 10.11.2026: its owner's «translate this and send it» text was longer than Telegram's 4096 characters.
     // His client sent it as two messages 20 ms apart, 4060 and 570 characters; the first nearly filled the byte
     // cap, so it went to the agent without the second, and the agent acted on half a text. What follows the
     // sender's own typed text of a split part's length is the rest of that text, not a burst: it folds whatever
@@ -1968,7 +1968,7 @@ function mayAnswer(chat_id: string): boolean {
 // Markdown through the same tg-escape as the reply tool, and a whole answer wrapped in <rich>…</rich> as a Telegram
 // rich message (tables, headings, lists — Bot API 10.1, as tg-rich). Only Telegram's own refusal (nothing was created)
 // sends that answer once more as plain text; previews with buttons and host notices stay plain.
-// The module keeps a whole <rich> answer as one chunk up to Telegram's rich limit of 32 768 characters (Кирило,
+// The module keeps a whole <rich> answer as one chunk up to Telegram's rich limit of 32 768 characters (one agent,
 // 09.11.2026: a 4 662-character answer cut at 4 096 showed its raw tags), so its plain text may not fit one message.
 const RICH_ANSWER = /^\s*<rich>([\s\S]*)<\/rich>\s*$/
 // A tag's attributes; a quoted value may hold «>».
@@ -2077,7 +2077,7 @@ async function sendCorporateText(
     let escaped = text
     try { escaped = await tgEscape(text) } catch {}
     // Telegram counts its 4 096 characters after parsing the entities, so the escapes never push a module chunk
-    // (at most 4 096 characters) over the limit (Атлас, 09.11.2026: 4 089 characters escaped to 4 174 went out plain,
+    // (at most 4 096 characters) over the limit (one agent, 09.11.2026: 4 089 characters escaped to 4 174 went out plain,
     // its stars showing).
     try { sent = await bot.api.sendMessage(chatId, escaped, { ...common, parse_mode: 'MarkdownV2' }) } catch (error) {
       if (!telegramRefused(error)) throw error
@@ -2360,12 +2360,12 @@ function gate(ctx: Context): GateResult {
 }
 
 // A photo, file or video its author posts within a minute of their own mention in the
-// same topic belongs to that request — the mention simply came first (Mani,
+// same topic belongs to that request — the mention simply came first (one agent,
 // 14.09: «the screenshot never arrived»). It is delivered: the burst folds it
 // into the mention while that turn is still waiting, otherwise it is a turn of
 // its own marked as the mention's continuation. A company conversation folds a
 // burst too since 05.10, so its mentions are noted as well; a document gets ten
-// minutes — finding the file takes longer than a screenshot (Manzik, 01.10:
+// minutes — finding the file takes longer than a screenshot (one agent, 01.10:
 // «Orders.xlsx до мене не дійшов: він надісланий окремим повідомленням без тегу»).
 const CONTINUATION_WINDOW_MS = 60_000
 const DOCUMENT_CONTINUATION_WINDOW_MS = 10 * 60_000
@@ -2481,7 +2481,7 @@ function isMentioned(ctx: Context, extraPatterns?: string[]): boolean {
     if (e.type === 'mention') {
       const mentioned = text.slice(e.offset, e.offset + e.length).toLowerCase()
       // A bot may answer to several names at once, a collectible or a Premium one beside the name from @BotFather
-      // (@RocketbotAI, a client's bot, 04.12.2026): getMe lists them all since Bot API 10.5. Read at start, as the main name is.
+      // (a client's bot, 04.12.2026): getMe lists them all since Bot API 10.5. Read at start, as the main name is.
       const others = (bot.botInfo as { active_usernames?: unknown }).active_usernames
       if ([botUsername, ...(Array.isArray(others) ? others : [])].some(name => typeof name === 'string' && mentioned === `@${name}`.toLowerCase())) return true
     }
@@ -2840,7 +2840,7 @@ if (!SUPPRESS) {
 
 // A copy that Claude Code starts again inside a running session answers that session's tool calls, but the session
 // no longer receives channel messages from it, and nothing tells the plugin so. It happens when the previous copy dies
-// while the model's answer with a plugin tool call is on its way: the call reconnects the plugin. Knopa stayed deaf
+// while the model's answer with a plugin tool call is on its way: the call reconnects the plugin. One agent stayed deaf
 // for 19 minutes with a living poller (03.12.2026; the same on Claude Code 2.1.288 and 2.1.316 on the test server).
 // Such a copy knows itself by its session: the Claude Code process that launched it, started with a channel, is the
 // one an earlier copy finished the MCP handshake with (written down at that handshake). While no turn of a bound
@@ -2911,7 +2911,7 @@ type ScopedRequest = {
 // superseded final may complete its request, only while this list is empty.
 // A worker the owner was told about (silent_notified_at, NOVSKY 27.09) no
 // longer counts: it stops blocking, and its late callback still binds.
-// B0-c (Knopa, 01.10.2026): a request enters its response turn when its worker's
+// B0-c (one agent, 01.10.2026): a request enters its response turn when its worker's
 // return is bound there. What that turn launched before then, for the request it
 // was opened for, is not this request's work; a launch at or after that moment
 // is, and so is every launch of a response turn with no bound return. The moment
@@ -3000,7 +3000,7 @@ function endUnreadWorker(request: ScopedRequest, open: string[], generation: num
   if (!owner) return false
   if (owner.state === 'unowned') {
     // An unregistered worker belongs to the one open request of the turn that launched it (B0-a); a request reopened
-    // into that turn owns only what the turn launched after it entered (B0-c, as scopeWork reads it; Volchenko,
+    // into that turn owns only what the turn launched after it entered (B0-c, as scopeWork reads it; one agent,
     // 16.11.2026: two ends in one prompt left the second one bound to nobody).
     const sole = MSG_DB.query(`SELECT r.delivery_id FROM delivery_results r WHERE r.session_id=?1 AND r.stamp=?2
         AND r.state IN ('pending','deferred') AND (r.turn_id=?3 OR (r.response_turn_id=?3 AND coalesce(
@@ -3501,7 +3501,7 @@ function resultDelivery(chat_id: string, thread_id: string | null, targets: Rece
 // network; shadow records what it would do and sends. After the window a real
 // «still working» update goes through; a final is never held; a progress whose
 // outcome was unknown has no receipt, so its one resend stays as B0-a allows it.
-// Owner 10.10.2026 («почему блокируются ответы бота»): on Арти such refusals held back
+// Owner 10.10.2026 («почему блокируются ответы бота»): on one agent such refusals held back
 // login codes, questions and every part of a report, so the window is off unless set.
 const PROGRESS_REPEAT_WINDOW_MS = envNumber('TG_PROGRESS_REPEAT_WINDOW_MS', 0)
 
@@ -3616,7 +3616,7 @@ function registerBackgroundResult(delivery: ResultDelivery): void {
         WHERE task_id=? AND delivery_id=? LIMIT 1`)
         .get(delivery.task_id, target.delivery_id)
       if (legacySession && !knownSameOwner) {
-        // Knopa, 29.09: a session resumed across the upgrade is refused only where the receiver
+        // One agent, 29.09: a session resumed across the upgrade is refused only where the receiver
         // owns delivery. Under guard and shadow the refusal kept every request in the foreground
         // and held the queue behind it; there the session keeps its background work, as before.
         if (WORKER_GATES) throw new Error('This native session predates callback tracking; start a fresh agent session for background work')
@@ -3624,7 +3624,7 @@ function registerBackgroundResult(delivery: ResultDelivery): void {
           delivery_id: target.delivery_id, turn_id: target.turn_id, detail: `legacy session: ${delivery.task_id}` })
       }
       // An owner of this task ID in another session or service run refuses it, unless this run recorded the
-      // launch its obligation stands on: its callback then binds by that exact launch, never by the ID (Knopa,
+      // launch its obligation stands on: its callback then binds by that exact launch, never by the ID (one agent,
       // 01.10: a SendMessage resume of an agent launched before a restart). A launch record that cannot be read
       // proves nothing, so the earlier owner stands; under guard and shadow that is only observed and never
       // holds the send (Codex 02:49 P0-1).
@@ -3726,7 +3726,7 @@ function recordedLaunch(session: string, task: string): boolean {
     .get(session, DELIVERY_STAMP, task) != null
 }
 
-// Arti, 11.10 (then under the receiver only), and AALL, 31.10.2026 in shadow: a progress named bcvw3dr7k for the
+// One agent, 11.10 (then under the receiver only), and one agent, 31.10.2026 in shadow: a progress named bcvw3dr7k for the
 // background Bash b4qjxx8gk launched a second before. Taken on trust, the guess owned the request, its callback never
 // came, and the answered request held the queue for good. Once the launch hook has recorded a launch in this run, a
 // task with no recorded launch of its own was guessed: in every mode nothing is sent or registered, and the refusal
@@ -3759,7 +3759,7 @@ function unlaunchedTask(task: string, session: { session_id: string; turn_id: nu
     + ' Use the exact task ID its launch returned, or send the progress without task_id; do not guess an ID'
 }
 
-// L-2′ (Knopa, 01.10.2026; Codex 22:26 and 23:20). The task's latest recorded launch in this run returned,
+// L-2′ (one agent, 01.10.2026; Codex 22:26 and 23:20). The task's latest recorded launch in this run returned,
 // exactly, for this request: its owner row is `returned` with that launch and that occurrence, and the
 // return of that occurrence is bound to the request. Only then may a progress that names the task again
 // defer the request to the worker's one more end (it woke on its own background work and will end with
@@ -4447,7 +4447,7 @@ function limitSigns(): { refused?: { session_id: string; closed_at: number }; se
 // The CLI continues by itself once a limit resets («Usage limit reset · Continuing automatically»). A turn that
 // ended normally after the latest sign of the limit, in the session the limit refused, proves the model answers
 // again, so from then on no limit wait holds anything: not the saved pause, not the watcher's reset, not a paused
-// request's own deadline (owner, 11.11.2026: «не надо никаких пауз»; Volchenko continued at 14:41 CT while a
+// request's own deadline (owner, 11.11.2026: «не надо никаких пауз»; one agent continued at 14:41 CT while a
 // 30-minute backoff held the queue to 14:58). The signs are the failures themselves (the refused turn's close, the
 // watcher's event), not the pause row's write time, which settlement and startup repairs move (Codex r1). The request
 // a far limit was tried with (limitProbe) answers for the account in whatever session took it.
@@ -4514,7 +4514,7 @@ function providerHoldsDrain(now = Date.now()): boolean {
 }
 
 // A weekly limit holds for days, and the account may serve again long before its printed reset: a raised cap, bought
-// credits, a reset inside the window (Ікспі, 18.12.2026: refused at 14:16 with a reset on the 22nd; the next day the
+// credits, a reset inside the window (one agent, 18.12.2026: refused at 14:16 with a reset on the 22nd; the next day the
 // week stood at 24% and the queue still waited). The watcher's quota read releases that early only while it can read
 // the quota: an idle host's login expires within hours, and an answer with a field the reader does not know reads as
 // unknown. So while the printed reset is more than five hours away, an hour after the latest sign of the limit and
@@ -4784,7 +4784,7 @@ function stopFailureBackoffMs(result: DurableResult): number {
 }
 
 // A provider's refusal of the conversation itself (400 invalid_request) repeats on every retry in that session,
-// whatever the retry carries: the refused message stays in its history (Clone, 19.12.2026: Opus 5.5's safeguards
+// whatever the retry carries: the refused message stays in its history (one agent, 19.12.2026: Opus 5.5's safeguards
 // refused one recovered request 13 times in 1.5 h, a fresh session answered it at once). The second such refusal of
 // a request in a row asks for a restart into a new session (the launcher's fresh-start flag and the marker the health
 // check restarts on), once per request and at most once an hour; the request waits out that restart, so no attempt
@@ -4978,10 +4978,10 @@ function ownerNotice(key: string, ukrainian: string): Promise<string> {
 // request, and a request paused for a login problem does not wait on the limit.
 const LIMIT_NOTICE_RESET_WAIT_MS = envNumber('TG_LIMIT_NOTICE_RESET_WAIT_MS', 90_000)
 // A conversation that writes again while the limit holds hears the line once more, but only for a
-// message sent at least this long after its last notice (owner, 03.10: Arthur's «Ты тут?» got nothing).
+// message sent at least this long after its last notice (owner, 03.10: one agent's «Ты тут?» got nothing).
 const LIMIT_REMINDER_MS = envNumber('TG_LIMIT_REMINDER_MS', 30 * 60_000)
 
-// Owner, 03.10.2026 (Арти): the person hears that it is the plan's limit and when it resets, in the
+// Owner, 03.10.2026 (one agent): the person hears that it is the plan's limit and when it resets, in the
 // agent's language (agent_notice_locale.LIMIT_REACHED and the corporate runtime say the same).
 const LIMIT_REACHED: Record<string, readonly [later: string, after: string, tag: string]> = {
   uk: ['Уперся в ліміт Claude за тарифом — відповім, щойно він скинеться', 'Уперся в ліміт Claude за тарифом — відповім після', 'uk-UA'],
@@ -5289,7 +5289,7 @@ function failHungRequest(result: DurableResult): void {
 
 // A worker that holds its request is bounded under the receiver (NOVSKY 27.09),
 // whichever comes first: it neither called back nor let its request send a
-// progress notice for this long (DESIGN v6.2; Руфус 10269, 25.09: the worker
+// progress notice for this long (DESIGN v6.2; one agent 10269, 25.09: the worker
 // went quiet at 22:55Z and nothing came after), or three refusals of the
 // request's final named it (countFinalRefusal, silent_notified_at 0). An
 // unresolved launch counts as a worker. The owner hears once, naming the
@@ -5300,7 +5300,7 @@ function failHungRequest(result: DurableResult): void {
 // late callback still binds. A worker of an older service stamp is left to
 // recovery at restart. Guard and shadow change nothing for anyone: the
 // receiver logs the silent worker once per run, and shadow also records the
-// verdict (AALL 1438, 27.09).
+// verdict (one agent 1438, 27.09).
 const OWNED_WORKER_SILENT_MS = envNumber('TG_OWNED_WORKER_SILENT_MS', 30 * 60_000)
 let silentWorkerRetryAt = 0
 const silentWorkersLogged = new Set<string>() // ponytail: per process; a restart may log a worker once more
@@ -5331,7 +5331,7 @@ type HeldWork = { kind: 'task' | 'launch'; key: string; session_id: string; stam
   turn_id: number; chat_id: string; thread_id: string | null; released: number | null; unread: number }
 
 // A worker's own sign of life: the CLI writes an agent's transcript and every task's output file while it works.
-// Knopa's workers of 34 min and 2 h (30.09) sent no progress for over 30 min yet wrote all along (the longest
+// One agent's workers of 34 min and 2 h (30.09) sent no progress for over 30 min yet wrote all along (the longest
 // gap was 21 min); a long task must never fare worse under receipts than under the guard (owner, 01.10).
 function workerActivity(session_id: string, task_id: string): number {
   const paths: string[] = []
@@ -5977,7 +5977,7 @@ function chatsUnderOpenTurn(now = Date.now()): Map<string, number | undefined> {
     live.set(chat_id, thread_id != null && /^[1-9][0-9]*$/.test(thread_id) ? Number(thread_id) : undefined)
   }
   // A company job at work is typing too: employees saw nothing for minutes and wrote again
-  // (Menni, 28.09). Talk that asked nobody stays quiet, as above.
+  // (one agent, 28.09). Talk that asked nobody stays quiet, as above.
   if (corporateJobsTable()) {
     const jobs = MSG_DB.query(`SELECT chat_id, thread_id FROM conversation_jobs
       WHERE state IN ('leased','prompt_submitted') AND coalesce(started_at, created_at) > ?
@@ -7202,7 +7202,7 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
             type: 'boolean',
             // Under the receiver the owner's press is a request of its own (queueConfirmPress).
             description: DELIVERY_AUTHORITY === 'receiver' && process.env.TG_TRANSPORT !== 'daemon'
-              ? 'Set true to add one inline «yes» button under the message, worded in the owner\'s notice language («✅ Так», «✅ Да», «✅ Tak» or «✅ Yes»). A press is recorded as that person\'s ✅ reaction on the message. The owner\'s press, in the owner\'s private chat or in a group or topic (there only the owner\'s press counts), comes to you as a request of its own with the message\'s text, after the turn running at that moment ends; another person\'s press in a private chat, and any press in a group with company mode on, reaches the session that sent the message with that session\'s next incoming message. A press is a «yes» to the message, not the owner\'s own words: it never authorises a lasting rule, access or settings, a backup or a message sent as the owner. Ignored when the reply carries files.'
+              ? 'Set true to add one inline «yes» button under the message, worded in the owner\'s notice language («✅ Так», «✅ Да», «✅ Tak» or «✅ Yes»). A press is recorded as that person\'s ✅ reaction on the message. The owner\'s press, in the owner\'s private chat or in a group or topic (there only the owner\'s press counts), comes to you as a request of its own with the message\'s text, after the turn running at that moment ends; another person\'s press in a private chat, and any press in a group with company mode on, reaches the session that sent the message with that session\'s next incoming message. A press is a «yes» to the message, not the owner\'s own words: it never authorises a lasting rule, access or settings, or a backup. A message or a change as the owner goes by it only when your message shows exactly that: the text and every file name word for word, or the list with its code (owner-send checks). Ignored when the reply carries files.'
               : 'Set true to add one inline «yes» button under the message, worded in the owner\'s notice language («✅ Так», «✅ Да», «✅ Tak» or «✅ Yes»). A press is recorded as that person\'s ✅ reaction on the message and reaches the session that sent the message with that session\'s next incoming message; in a group only the owner\'s press counts. Ignored when the reply carries files.',
           },
           format: {
@@ -7228,7 +7228,7 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
-      // Арти, 04.10.2026: «удалять я не могу», «закрепить не могу — такой кнопки нет». Telegram allows both.
+      // One agent, 04.10.2026: «удалять я не могу», «закрепить не могу — такой кнопки нет». Telegram allows both.
       name: 'delete_message',
       description: 'Delete a Telegram message: your own messages (sent less than 48 hours ago) in any chat, the person\'s messages in a private chat, and any message in a group where you are an administrator allowed to delete. Use it when asked to remove interim, wrong or outdated messages. If Telegram refuses, say exactly what is needed (e.g. admin rights) instead of «I can\'t».',
       inputSchema: {
@@ -7255,7 +7255,7 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
-      // Олексій Вовк, 20.12.2026: Марго admits people to the client's groups; a join request reaches her as an event.
+      // A client, 20.12.2026: one agent admits people to the client's groups; a join request reaches her as an event.
       name: 'approve_join_request',
       description: 'Approve a request to join a group: pass chat_id and the applicant\'s user_id from the join request event. You must be an administrator of the group allowed to add members. If Telegram refuses, say exactly what is needed (e.g. admin rights) instead of «I can\'t».',
       inputSchema: {
@@ -7740,7 +7740,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
           if (ownerMessage != null && !(Number.isSafeInteger(ownerMessage) && ownerMessage > 0)) ownerMessage = null
         }
         const preview = await corporate.previewResource(control, OWNER_CHAT_ID)
-        // Маркетинг, 09.11.2026: a second YouTube channel sent without access was refused with no reason and stayed unregistered.
+        // One agent, 09.11.2026: a second YouTube channel sent without access was refused with no reason and stayed unregistered.
         if (!preview.ok) throw new Error(`corporate resource preview rejected${preview.detail ? `: ${preview.detail}` : ''}`)
         if (ownerMessage != null) {
           // Owner, 10.10.2026: his order in his private chat is the decision; he gets what changed, nothing to press.
@@ -7759,7 +7759,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
           throw new Error('corporate policy controls are unavailable')
         }
         const subject = args.subject
-        // Кристоф QA, 14.11.2026: «разрешаю этому чату отправлять в ту группу» came as a whole list of that one right and
+        // One agent, 14.11.2026: «разрешаю этому чату отправлять в ту группу» came as a whole list of that one right and
         // the chat lost what it had. A change of some rights names only them (addGrants, removeGrants); the whole list
         // (proposedGrants) is a different order, and the two never mix.
         const partial = args.addGrants !== undefined || args.removeGrants !== undefined
@@ -8311,7 +8311,7 @@ let ownerSession: OwnerSession | undefined
 // This life's bridge credential file: removed when the life ends or the service shuts down.
 let ownerMcpConfig: { remove(): void } | undefined
 const ownerControlWaits = new Map<string, (ok: boolean, data?: unknown) => void>()
-// Idle compaction (owner, 15.11.2026: «как у Кнопы»). The interactive CLI compacts a conversation of 200K+ tokens left
+// Idle compaction (owner, 15.11.2026: «как у другого агента»). The interactive CLI compacts a conversation of 200K+ tokens left
 // idle about 54 minutes, before its one-hour prompt cache expires (idleCompaction); a --print session never does, so
 // the owner's conversation grew to ~750K before the automatic compaction. The host asks for the same with `/compact`
 // once the session has been silent that long, its last main-thread request reached the CLI's own threshold
@@ -9255,7 +9255,7 @@ if (STARTED_AGAIN_IN_SESSION) setInterval(() => {
 bot.on('my_chat_member', async ctx => {
   const update = ctx.myChatMember
   const chat = update.chat
-  // A channel is connected like a group once an admin makes the bot its administrator (Bro, 28.09).
+  // A channel is connected like a group once an admin makes the bot its administrator (one agent, 28.09).
   const channel = chat.type === 'channel'
   if (chat.type !== 'group' && chat.type !== 'supergroup' && !channel) return
 
@@ -9272,7 +9272,7 @@ bot.on('my_chat_member', async ctx => {
   }
   // A join connects the chat (again after a removal). A change in place, such as a promotion,
   // connects only a chat that has no policy at all, a join the bot never saw (a backlog dropped
-  // at the first start; Bro, 28.09); a policy the owner turned off stays off.
+  // at the first start; one agent, 28.09); a policy the owner turned off stays off.
   const access = loadAccess()
   if (wasMember && access.groups?.[groupId]) return
 
@@ -9312,7 +9312,7 @@ bot.on('my_chat_member', async ctx => {
     }
     return
   }
-  // Joining is silent (owner, 06.10.2026: Kirill and Ilya did not want «Вітаю! Я — …» posted into their
+  // Joining is silent (owner, 06.10.2026: two clients did not want «Вітаю! Я — …» posted into their
   // chats). The bot speaks in a group when it is mentioned, replied to or asked to introduce itself.
 })
 
@@ -9476,7 +9476,7 @@ bot.command('unstick', async (ctx, next) => {
 // codes via /status, (2) confirm bot presence in non-allowlisted groups, and
 // (3) spam channels the operator never approved.
 
-// The menu and the replies to /start, /help and /status in the owner's notice language. Борис, 31.10.2026: his
+// The menu and the replies to /start, /help and /status in the owner's notice language. One agent, 31.10.2026: his
 // Russian agent answered them in Ukrainian. Ukrainian stays written at each call site; the menu texts are the
 // ones set-tg-commands publishes (agent_notice_locale.py, keys menu.*).
 const BOT_MENU_COMMANDS = ['fix', 'relogin', 'health', 'unstick', 'restart'] as const
@@ -9787,7 +9787,7 @@ function keepsCorporateActionCard(result: { ok: boolean; reason?: string }): boo
 }
 
 // Under the receiver's authority the owner's ✅ under a question is a request of its own,
-// «chat:question» (Арти 02.12.2026: «Нажми — начинаю», the press at 15:49 reached the agent with his next message at
+// «chat:question» (one agent 02.12.2026: «Нажми — начинаю», the press at 15:49 reached the agent with his next message at
 // 16:52). kind confirm_press: never his own words, so no check that lets his words change access, settings, rules, his
 // backup or send as him takes it, nor a turn that holds it; never folded with his messages (coalesceInboundBurst);
 // never shown by the reply lock (tg-answer-check). It waits in the queue like any request, so a turn running at the
@@ -9818,9 +9818,10 @@ function queueConfirmPress(chat: string, messageId: number, username: string | u
     method: 'notifications/claude/channel',
     params: {
       content: `The owner pressed «✅» under your message ${messageId} in this chat: the owner's «yes» to the question in `
-        + 'it. Act on it now and tell the result here in one line. A press is not the owner\'s own words: a lasting rule, '
-        + 'access or settings, a backup or a message sent as the owner still need the owner\'s own request (or that '
-        + 'tool\'s confirmation card); this delivery_id authorises none of them.'
+        + 'it. Act on it now and tell the result here in one line. What that message showed word for word to send or change '
+        + `as the owner goes now: owner-send --confirm ID --request ${deliveryId}. Nothing else rides on a press, it is not the `
+        + 'owner\'s own words: a lasting rule, access or settings, a backup or another message as the owner still need the '
+        + 'owner\'s own request (or that tool\'s confirmation card).'
         + `\n<confirmed-message chat_id="${chat}" message_id="${messageId}">\n${questionText}\n</confirmed-message>`,
       meta: { chat_id: chat, delivery_id: deliveryId, message_id: String(messageId),
         ...(ids ? { confirmed_message_ids: ids } : {}),
@@ -9864,7 +9865,7 @@ bot.on('callback_query:data', async ctx => {
     }
     const action = held[1] as 'run' | 'done' | 'close' | 'grant' | 'deny'
     const corporate = CORPORATE_ENABLED || readCorporateIsolationActivated() ? await corporateRuntimeReady() : null
-    // Owner, 10.11.2026 (Cash): «Так» / «Ні» under an access request. The module decides and words the answer. «Так»
+    // Owner, 10.11.2026 (one agent): «Так» / «Ні» under an access request. The module decides and words the answer. «Так»
     // opens nothing here: the module's order becomes one turn of the owner's own session, named by the card, the way
     // queueOwnerBackgroundStop hands over his /stop. A queue that cannot take it throws, and the module decides nothing.
     const access = action === 'grant' || action === 'deny'
@@ -10447,7 +10448,7 @@ bot.on('edited_message', async ctx => {
 // a turn. That is what "the bot reads the channel" means in practice — ask it
 // afterwards and the post is in its history. The channel still has to be
 // registered in access.json, exactly like a group.
-// A chat that was never connected leaves one line per process instead of vanishing (Bro, 28.09).
+// A chat that was never connected leaves one line per process instead of vanishing (one agent, 28.09).
 const unconnectedLogged = new Set<string>() // ponytail: per process; a restart logs a chat once more
 function logUnconnectedChat(type: string, chatId: string): void {
   if (unconnectedLogged.has(chatId)) return
@@ -10508,7 +10509,7 @@ bot.on('message_reaction', ctx => {
   catch (e) { process.stderr.write(`telegram channel: reaction: ${e}\n`) }
 })
 
-// A request to join a group that admits by approval (Олексій Вовк, 20.12.2026: Марго is an admin allowed to add
+// A request to join a group that admits by approval (one agent, 20.12.2026: one agent is an admin allowed to add
 // members, yet the requests never reached her). Telegram sends it only to an administrator with that right. Every
 // request the agent takes is keyed by a real Telegram message (chat:message), and a join request has none, so the
 // receiver first posts a short card to the owner's private chat and hands the request to the agent under that card,
@@ -10617,7 +10618,7 @@ function repliedAttachment(message: Context['message']): AttachmentMeta | undefi
 }
 
 // The part of the answered message a person selected (Telegram's quote): what they reply to, not the whole message
-// (Cash, 12.11.2026: an answer to «3. Василь…» of an 11-lead summary left the group session asking which lead).
+// (one agent, 12.11.2026: an answer to «3. Василь…» of an 11-lead summary left the group session asking which lead).
 function replyQuote(message: Context['message']): string | undefined {
   const quote = (message as { quote?: { text?: unknown } } | undefined)?.quote?.text
   return typeof quote === 'string' && quote.trim() ? quote.replace(GITHUB_TOKEN, '(токен GitHub приховано)') : undefined
@@ -10691,7 +10692,7 @@ async function downloadCorporateImageFile(api: Context['api'], attachment: Attac
   return downloadCorporateDocumentFile(api, attachment.kind === 'photo' ? { ...attachment, name: 'photo.jpg' } : attachment)
 }
 
-// A video or a round video opens like a document of its container type (Арти, 09.10.2026: «видео в этот чат не
+// A video or a round video opens like a document of its container type (one agent, 09.10.2026: «видео в этот чат не
 // проходят»); the corporate module still checks its container and size before a worker sees it.
 function corporateVideoFile(attachment: AttachmentMeta): AttachmentMeta {
   const mime = attachment.mime ?? 'video/mp4'
@@ -10738,11 +10739,11 @@ async function downloadCorporateDocumentFile(api: Context['api'], attachment: At
 // ── late-bound group documents, photos and voice (2026-09-18, -09-21, -09-22)
 // A file posted in a group without a mention is observed, not delivered, so
 // the mention that follows ("проаналізуй файл", "перефразуй текст із фото")
-// arrives without it — the MANZARO finance chat lost six uploads this way, and
+// arrives without it — one finance chat lost six uploads this way, and
 // Maria's groups lost every bare screenshot. The observe branch journals what
 // it saw; a turn with no attachment of its own then binds the last few files
 // its own author posted in the same conversation — never another member's
-// (Rufus, 19.09: the chat's last three photos, whoever posted them). Each kind
+// (one agent, 19.09: the chat's last three photos, whoever posted them). Each kind
 // keeps its own window, so a burst of photos cannot evict a document the
 // mention is about. Half an hour covers a nudge after waiting in vain. Every file
 // of that half hour binds, not the last three (owner, 23.10.2026: nothing is cut;
@@ -11161,7 +11162,7 @@ async function handleInbound(
   // answered with his full access, mentioned or not. Telegram counts the bot too; a failed count keeps the group rules.
   const ownerAlone = ownerInGroup && !ownerAddressed && (result.action === 'deliver' || result.action === 'observe')
     && await bot.api.getChatMemberCount(chat_id).then(count => count === 2, () => false)
-  // Owner 10.10.2026: a group of two that waits for a mention still answers him without one (Арти's «Документи»).
+  // Owner 10.10.2026: a group of two that waits for a mention still answers him without one (one agent's «Документи»).
   if (ownerAlone && result.action === 'observe') result = { action: 'deliver', access }
   const ownerShared = ownerAddressed || ownerAlone
   if (ownerShared) {
@@ -11571,6 +11572,22 @@ bot.catch(async err => {
 // (MCP stdin keeps it running). Outbound tools kept working but the bot was
 // deaf to inbound messages until a full restart.
 let dropPendingOnce = process.env.TG_DROP_PENDING_ON_BOOT === '1'
+
+// Another bot's key in the settings (one agent, 27.12.2026): this bot numbers its messages from the start again, and a
+// message is known here by its number. What the earlier bot numbered is set aside before the first message comes; only
+// Telegram's own answer says which bot this is. When it fails the agent still listens, and the next start tries again.
+const NEW_BOT_BIN = join(homedir(), 'bin', 'tg-new-bot')
+async function setAsideEarlierBot(): Promise<void> {
+  await bot.init()
+  if (!existsSync(NEW_BOT_BIN)) return
+  let said: string
+  try {
+    said = Bun.spawnSync(['python3', NEW_BOT_BIN, STATE_DIR, String(bot.botInfo.id), bot.botInfo.username],
+      { stdout: 'ignore', stderr: 'pipe', timeout: 120_000 }).stderr.toString().trim()
+  } catch (error) { said = `an earlier bot's message numbers stay as they are: ${error}` }
+  if (said) process.stderr.write(`telegram channel: ${said}\n`)
+}
+
 void (async () => {
   if (SUPPRESS) return  // inert mode: do not poll (avoids 409 churn + token competition with the real channel bot)
 
@@ -11579,7 +11596,7 @@ void (async () => {
   // drain that inbox through bot.handleUpdate — every handler/tool/send below stays
   // unchanged. Single consumer (the daemon) → no 409. Default path (bot.start) untouched.
   if (process.env.TG_TRANSPORT === 'daemon') {
-    await bot.init()
+    await setAsideEarlierBot()
     botUsername = bot.botInfo.username
     // Recover persisted corporate work without waiting for a new inbox item.
     void corporateRuntimeReady()
@@ -11624,8 +11641,12 @@ void (async () => {
     return
   }
 
-  for (let attempt = 1; ; attempt++) {
+  for (let attempt = 1, numbered = false; ; attempt++) {
     try {
+      if (!numbered) {
+        await setAsideEarlierBot()
+        numbered = true
+      }
       await bot.start({
         // Telegram omits message_reaction unless it is requested explicitly, so
         // the list must be spelled out. Keep every type the handlers above rely

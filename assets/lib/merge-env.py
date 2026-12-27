@@ -19,7 +19,7 @@ OCTAL, HEX = "01234567", "0123456789abcdefABCDEF"
 
 
 def ansi_c_value(raw: str, name: str, number: int) -> str:
-    """Bash's %q wrote $'…' for non-ASCII under `env -i` in older updates (Cash, 29.10.2026): read the escapes it
+    """Bash's %q wrote $'…' for non-ASCII under `env -i` in older updates (one agent, 29.10.2026): read the escapes it
     uses, as data; anything else in that form is still refused."""
     invalid = ValueError(f"invalid value for {name} on line {number}")
     if len(raw) < 3 or not raw.endswith("'"):

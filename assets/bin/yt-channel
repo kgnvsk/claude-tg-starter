@@ -357,7 +357,7 @@ def main() -> int:
             return 0
         if args.command == "videos":
             # The pinned channel's own uploads list: exactly its videos, newest first, one quota unit. A forMine search is
-            # account-wide and refuses channelId (HTTP 400; Маркетинг found it on 04.11.2026), so with several channels its
+            # account-wide and refuses channelId (HTTP 400; one agent found it on 04.11.2026), so with several channels its
             # page could hold none of the pinned one's (Codex, 05.11.2026).
             channels = api_json(token, "GET", "channels", query={"part": "contentDetails", "id": args.channel}).get("items") or []
             uploads = ((channels[0].get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads") if len(channels) == 1 else None

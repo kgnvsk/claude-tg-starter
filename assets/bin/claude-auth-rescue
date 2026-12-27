@@ -14,7 +14,7 @@ launched by the healthcheck, closes the loop without an operator:
   4. verify `claude auth status`, restart the service, prove the canonical
      Telegram poller is alive, then confirm in Telegram.
 
-Hardening (2026-07-11, Mani incident): codes from stale links (wrong #state
+Hardening (2026-07-11, one agent's incident): codes from stale links (wrong #state
 suffix) are ignored while waiting; if the CLI ignores stdin (~2.1.113-era
 loopback-only login), the code is delivered to its local OAuth callback
 instead; after success the owner is warned about stale
@@ -25,7 +25,7 @@ The human tap is unavoidable by OAuth design (and desirable: no password is
 ever stored). Everything else is automatic. Debounced via a state file so the
 2-minute healthcheck can call this unconditionally. Never logs tokens/codes.
 
-Account switch (2026-09-19, Yasha on a burnt weekly limit): `--force` while the
+Account switch (2026-09-19, one agent on a burnt weekly limit): `--force` while the
 login is still alive means the owner wants ANOTHER account. The old login keeps
 working until the new one lands, so `loggedIn` proves nothing here — only a
 different account (or the login process finishing successfully) does.
@@ -66,7 +66,7 @@ CLAUDE_CONFIG_DIR = Path(
 )
 # The launcher leaves CLAUDE_CONFIG_DIR unset for the default folder: set, even to ~/.claude, it
 # moves the CLI's account record from ~/.claude.json to <folder>/.claude.json. The CLI is asked
-# here exactly as the bot runs it, or a login lands in a record the bot never reads (Арти,
+# here exactly as the bot runs it, or a login lands in a record the bot never reads (one agent,
 # 02.10.2026: /relogin switched the login and the bot went on naming the previous account).
 CLI_CONFIG_ENV = (
     {"CLAUDE_CONFIG_DIR": str(CLAUDE_CONFIG_DIR)} if os.environ.get("CLAUDE_CONFIG_DIR") else {}
@@ -147,7 +147,7 @@ def say(key: str, ukrainian: str, **values: str) -> str:
 
 
 # A link that died unused and an owner who has not written since: the outage goes on, so a fresh link
-# goes in the owner's daytime (09:00-21:00 in the agent's TIMEZONE), at most every 6 hours. Верні, Пара,
+# goes in the owner's daytime (09:00-21:00 in the agent's TIMEZONE), at most every 6 hours. Two agents,
 # Team bot 03.10: the night link expired and the bots stayed silent until someone noticed.
 DAYTIME_RELINK_AFTER_S = 6 * 3600
 
@@ -356,7 +356,7 @@ def poller_token() -> str:
 def bot_token() -> str:
     """The token this agent's live poller runs with; the channel file only when that cannot be proven.
 
-    CMO Bro, 03.10.2026: the channel file held a stale token (401) while the
+    One agent, 03.10.2026: the channel file held a stale token (401) while the
     poller ran with a valid one from its own environment, so every link was lost.
     """
     token = poller_token()
@@ -643,7 +643,7 @@ def release_limit_hold() -> int:
 
     The receiver keeps requests paused until the old account's reset, and the limit
     watchdog closes its incident only after a reply that the paused queue never lets
-    through (Кеш, 29.09: accounts switched at 17:25 UTC, the queue waited for the
+    through (one agent, 29.09: accounts switched at 17:25 UTC, the queue waited for the
     17:42 reset). The watchdog's own reader and writer keep its state valid.
     """
     now = int(time.time() * 1000)
@@ -973,7 +973,7 @@ def main(force: bool = False, chat_override: str | None = None) -> int:
     # until the owner writes again: a link sent at night dies in ten minutes,
     # and the owner's next message is when a fresh one is useful (03.10.2026).
     # A cap taken before the last established login belongs to an outage that
-    # login ended (AALL, Лилу: capped since 28.09, no link on 03.10).
+    # login ended (two agents: capped since 28.09, no link on 03.10).
     if not force:
         try:
             _n = int(ATTEMPTS_FILE.read_text(encoding="ascii").strip() or "0")
@@ -1010,7 +1010,7 @@ def main(force: bool = False, chat_override: str | None = None) -> int:
     # weekly limit, a shared login). Nothing below may read `loggedIn` as
     # "done": the old account answers `loggedIn: true` until the new one lands.
     switching_from = auth_email() if force else ""
-    # Арти, 02.10.2026: a live login can answer `loggedIn: true` with no account address. The
+    # One agent, 02.10.2026: a live login can answer `loggedIn: true` with no account address. The
     # owner's /relogin is an account switch then too. Taken for a dead login, the first liveness
     # check ended it as «restored by another flow»: the link died three seconds after it was
     # sent, the service restarted, and the pasted code was never read.
@@ -1173,7 +1173,7 @@ def main(force: bool = False, chat_override: str | None = None) -> int:
                 break
     if not landed:
         # The terminal closes when the login process ends, and that read leaves the loop before
-        # the exit status is collected (Арти, 02.10.2026: an accepted code was called rejected and
+        # the exit status is collected (one agent, 02.10.2026: an accepted code was called rejected and
         # the service was not restarted). Collect it here; a process still running proves nothing.
         for _ in range(50):
             try:

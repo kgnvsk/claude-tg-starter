@@ -28,6 +28,14 @@ PARSE_VALUES = {"text", "markdown", "markdownv2", "html"}
 DELIVERY_STATES = {"running", "ready", "sending", "uncertain", "blocked", "cancelled",
                    "agent_failed", "limit_wait"}
 DELIVERY_KEY_RE = re.compile(r"^[0-9a-f]{64}$")
+# Kit owner, 26.12.2026: of 21 one-time tasks that write as the owner 19 sent nothing. A scheduled run has nobody to ask,
+# and the request that led to the task is closed by then; only his order carries his consent there.
+NO_ORDER = (
+    "УВАГА: запуск за розкладом пише від імені власника лише за його дорученням — спитати тоді вже нема кого. Якщо він "
+    "уже сказав це надіслати, заведи доручення зараз, поки його прохання відкрите. Один раз: owner-send --confirm ID "
+    "--request DELIVERY_ID --standing --when \"завтра о 10:00\" --at EPOCH (запуск стане сам, це завдання скасуй). "
+    "Щоразу новий текст: owner-send --via … --to … --request DELIVERY_ID --standing --task {task} --what \"його слова\", "
+    "а в тексті завдання — --standing SID.")
 
 
 class TaskError(Exception):
@@ -882,16 +890,16 @@ def parser():
         # A run that dies is run once more only when the task says a replay is
         # safe: it reads and reports, and acts on nothing outside.
         command.add_argument("--retry-safe", action="store_true")
-        # The delivered result stays pinned in its chat (Артур, 04.11.2026: the day plan is his calendar).
+        # The delivered result stays pinned in its chat (an owner, 04.11.2026: the day plan is his calendar).
         command.add_argument("--pin", action="store_true")
         # QUIET=1: the run sends what it has itself (tg-send / tg-send-file, any chat or group topic), and the scheduler
-        # sends nothing of its own; a failure notice still reaches the owner (Арти, 07.11.2026: lead cards for a group
+        # sends nothing of its own; a failure notice still reaches the owner (one agent, 07.11.2026: lead cards for a group
         # topic were refused with «this session does not send to Telegram»).
         command.add_argument("--self-deliver", action="store_true",
                              help="with --run: the task sends its results itself with tg-send/tg-send-file, into any chat "
                              "or group topic; nothing it returns is sent")
         # A look before the run that costs no model: nothing printed (or NO_NEW) skips this run; what it prints
-        # reaches the task (Арти, 09.10.2026: a group watch every two minutes spent a Pro plan on nothing new).
+        # reaches the task (one agent, 09.10.2026: a group watch every two minutes spent a Pro plan on nothing new).
         command.add_argument("--check", type=check_command, help="with --run: a shell command run first; empty output or NO_NEW skips the model run. "
                              "Read the source without external writes. Advance a local cursor only after emitting the complete batch and "
                              "flushing/fsyncing stdout (a scheduler file); test interruption of the check itself. The scheduler retains meaningful "
@@ -905,7 +913,7 @@ def parser():
     message(repeat)
     repeat.add_argument("--every", required=True)
     repeat.add_argument("--timezone", required=True)
-    # Without quiet hours a repeat runs around the clock (Арти, 05.11.2026: the inbox and mail watchers were held
+    # Without quiet hours a repeat runs around the clock (one agent, 05.11.2026: the inbox and mail watchers were held
     # until 07:00 because the hours were required and he gave some).
     repeat.add_argument("--quiet-start", help="with --quiet-end: hours without runs, e.g. 23:00 and 07:00; omit both "
                         "for a task that runs around the clock")
@@ -1038,6 +1046,8 @@ def main():
             else:
                 result = cancel_task(rem_dir, args.task, args.actor, args.chat, args.legacy_prefix)
         print(result)
+        if getattr(args, "run", False) and "owner-send" in args.text and not re.search(r"--standing[ =][0-9a-f]{8}\b", args.text):
+            print(NO_ORDER.format(task=args.task), file=sys.stderr)
         return 2 if result.startswith("PENDING ") else 0
     except (TaskError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

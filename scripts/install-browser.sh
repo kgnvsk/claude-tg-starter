@@ -4,7 +4,7 @@ set -euo pipefail
 
 # This kit sets up the primary agent's browser (the claude account) only. Novsky since 25.10 passes AGENT_USER to give
 # a subordinate its own browser, which needs the per-agent browser of the 24.10 line: here such a run stopped and
-# restarted the primary bot, registered the browser for it and then failed (Kristof, 31.10.2026). Refused first.
+# restarted the primary bot, registered the browser for it and then failed (one agent, 31.10.2026). Refused first.
 if [ -n "${AGENT_USER:-}" ] && [ "$AGENT_USER" != claude ]; then
   echo "FATAL: this kit sets up the browser of the primary agent (claude) only, not of $AGENT_USER" >&2
   exit 1

@@ -163,7 +163,7 @@ def ensure_packages():
 
 def public_directories(prefix,version,names):
  """Every folder of the verified payload is 0755 whatever umask installed it. A version folder left 0700 by an install
- run under umask 077 kept agents from rendering (Кнопа's team and OD Assistant, 02.11.2026); the files were already
+ run under umask 077 kept agents from rendering (two agents, 02.11.2026); the files were already
  0444. Only the payload's own folders change: a local folder the manifest does not name keeps its mode (Codex #424)."""
  root=prefix/'versions'/version;folders=[prefix,prefix/'versions',root]
  for name in sorted(names):

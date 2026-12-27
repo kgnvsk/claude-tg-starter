@@ -3,7 +3,7 @@
 
 The bot's key is read here and never shown: an agent may not read its key itself (no-secrets-guard),
 so a scheduled task or a subagent without the download_attachment tool fetches a file this way
-(Максимус, 06.10.2026: a PDF from a work group's history for his digest).
+(one agent, 06.10.2026: a PDF from a work group's history for his digest).
 
   tg-download <file_id>   → {"ok": true, "path": "...", "bytes": N}
 

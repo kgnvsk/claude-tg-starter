@@ -36,7 +36,7 @@ VERSION = 1
 PRIVACY_POLICY = "no-secrets-v1"
 INTERVAL = 24 * 3600
 # The snapshot helper gives every database pass 30 s unless the context says otherwise, and the sanitizer's rebuild
-# takes as long as the database is big (Manzik, 02.10.2026: 115 MB needed 77 s, so every backup stopped on
+# takes as long as the database is big (one agent, 02.10.2026: 115 MB needed 77 s, so every backup stopped on
 # sqlite-capture-failed). A backup may take the helper's maximum.
 SQLITE_TIMEOUT_SECONDS = 600
 # The regular-file budget also bounds the full attachment inspection. At 20 MiB/s
@@ -50,7 +50,7 @@ AGE_DIGESTS = {
     "darwin-amd64": "1d1e4bc66e1427edad7739ae7616157de0e79db8b6d2a1497d7d9925fb06a539",
 }
 # The installer's default exclusions (install-backup-context.py backup_exclusions). It writes them into context.json
-# only at install, and an update never rewrites that file: an agent installed before them (Захар, 30.10) failed every
+# only at install, and an update never rewrites that file: an agent installed before them (one agent, 30.10) failed every
 # snapshot on the root-only host marker (file-open-failed → snapshot-coverage-incomplete, 15.11–30.11.2026).
 DEFAULT_EXCLUSIONS = {
     ".novsky-project-installation.json": "host-installation-identity",
@@ -69,7 +69,7 @@ DEFAULT_EXCLUSIONS = {
 }
 def whatsapp_session_stores(home, excluded):
     """WhatsApp (whatsmeow) session stores outside the kit's own places, with their sidecars. No snapshot can capture
-    one, and an agent's own second bridge or a debugging copy failed every backup (Захар, 30.11.2026: six copies in
+    one, and an agent's own second bridge or a debugging copy failed every backup (one agent, 30.11.2026: six copies in
     ~/work/tmp). Like the kit's stores they stay out: a restore relinks WhatsApp anyway. A folder already left out is
     not walked, and what the sanitizer leaves out by itself (wa-bridge's own session) stays its own."""
     sanitizer = helper("agent-backup-sanitize")

@@ -71,7 +71,7 @@ def write(path: Path, data: bytes, mode: int) -> None:
 def released(name: str) -> dict[str, set[str]]:
     """Bytes earlier kit releases put in a module's place (modules/<name>/known-sha256.json of this kit): a copy of
     them is the kit's own even where the record names other bytes, as after a hand repair from the installed kit
-    (owner-send on Brodsky and ST, 01.11.2026)."""
+    (owner-send on two agents, 01.11.2026)."""
     try:
         listed = json.loads((Path(__file__).resolve().parents[2] / "modules" / name / "known-sha256.json")
                             .read_text(encoding="utf-8"))

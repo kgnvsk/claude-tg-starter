@@ -23,7 +23,7 @@ FILES = (
 # Premium Kit 2026-08-15.ad3c045409ea, the first build AI Dealer sent buyers on 15.08.2026 (and every build from
 # 12.08), still enables example-skills@anthropic-agent-skills and requires every enabled plugin; from
 # 2026-08-15.9c7da51afd24 it is managed and off and only Telegram is required. Owner, 10.12.2026: marketing-skills
-# and superpowers go too (no call in 30 days on Арти, Кеш or Кнопа; the marketing list alone was 43.8K of the 71K
+# and superpowers go too (no call in 30 days on several agents; the marketing list alone was 43.8K of the 71K
 # characters of skills every session carried). Both earlier policies move straight to this one. In the window,
 # after install-core has turned them off, update.sh removes their installs (remove-stale-managed-plugins.py) and
 # plugin-doctor checks the result. A release archive and a git checkout (DEPLOY.md: git pull, then update.sh) carry

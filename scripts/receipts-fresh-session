@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One fresh native session for a bot whose resumed session predates callback tracking (Knopa, 30.09).
+"""One fresh native session for a bot whose resumed session predates callback tracking (one agent, 30.09).
 The bot's launcher starts fresh when its session selector (tg-resume-session) is not executable.
 Run by scripts/receipts-switch as root (RECEIPTS_UPGRADE.md); ported from the operations tool (Codex reviewed fabcfc0f).
 

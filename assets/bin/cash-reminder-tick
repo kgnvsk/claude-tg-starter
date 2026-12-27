@@ -243,7 +243,7 @@ atomic_text() {
 }
 
 # first_line FILE NAME: the file's first line into the variable NAME, read by the shell itself. The walk over every run
-# journal each minute started several programs per journal (Арти, 19.11.2026: about 800 new journals a day). Fails,
+# journal each minute started several programs per journal (one agent, 19.11.2026: about 800 new journals a day). Fails,
 # leaving NAME as it was, when the file is missing or its first line is empty.
 first_line() {
   local first_line_text=""
@@ -484,7 +484,7 @@ settle_reminder() {
 # ATARAX_SUPPRESS_TELEGRAM keeps that nested session from touching the plugin,
 # which is what auto-publisher has done in production since June.
 # The owner reads the failure in chat, so it names the cause in plain words:
-# a server log path told a client nothing (Кнопа, 22.09.2026). Details stay in
+# a server log path told a client nothing (one agent, 22.09.2026). Details stay in
 # the log.
 failure_reason() {
   local rc="$1" out="$2" last
@@ -506,7 +506,7 @@ failure_reason() {
 }
 
 # The reset the CLI names, read by the limit watcher's own parser and worded in the agent's clock as the limit
-# line words it (Арти, 05.10.2026: the notice said only «вичерпано ліміт Claude», and the person asked the silent bot
+# line words it (one agent, 05.10.2026: the notice said only «вичерпано ліміт Claude», and the person asked the silent bot
 # «А когда лимит заканчивается?»). Nothing when no line names a reset.
 limit_reset_text() {
   python3 - "$(dirname "${BASH_SOURCE[0]}")" "$HOME" "${now:-$(date +%s)}" "$1" <<'PY' 2>/dev/null
@@ -593,8 +593,8 @@ PY
 }
 
 # What a look found, given to a run that a Claude limit refused, waits (run_agent_task) instead of going to a new run at
-# every slot (Ікспі, 05.12.2026: the memory review's batch went to 131 runs in four hours of a weekly limit, each failing
-# in a second; Volchenko's watchers failed the same way, dozens a day). It waits until the reset that limit named, or an
+# every slot (one agent, 05.12.2026: the memory review's batch went to 131 runs in four hours of a weekly limit, each failing
+# in a second; one agent's watchers failed the same way, dozens a day). It waits until the reset that limit named, or an
 # hour if that comes first: credits bought or a new plan end a limit before its reset, so one run an hour tries, and a
 # run the limit refuses again waits another hour. True while that time is ahead and the sign-in file has not changed
 # since: a new sign-in may be an account with its limit left (a token refresh writes the file too, and costs a run).
@@ -613,7 +613,7 @@ limit_hold() {
 # asking otherwise. The Telegram launcher approves this folder at each start,
 # but a worker updated before the next start, or running beside a custom
 # launcher, found no approval: its reports lost the persona and opened in
-# English (Martin, Maximus, 17-21.09). So the worker approves its folder itself.
+# English (two agents, 17-21.09). So the worker approves its folder itself.
 # Claude saves this file under "<file>.lock" and re-reads it there; taking the
 # same lock keeps a live Claude's save and this one from dropping each other.
 approve_task_project() {
@@ -737,7 +737,7 @@ add_look() {
 
 # The queue lock is this tick's for the work it does on the queue itself. While a check or the model runs the tick
 # only waits, so it lends the queue: a task that sets its own follow-up no longer waits for the run it is part of
-# (Volchenko, 18.11.2026: «Команда постановки повтора зависла дольше 2 минут и ушла в фон»), and the bot's own
+# (one agent, 18.11.2026: «Команда постановки повтора зависла дольше 2 минут и ушла в фон»), and the bot's own
 # reminder-task calls no longer wait out a whole run. The occurrence is settled before the run and only its journal is
 # written after it. Whoever changes the queue meanwhile holds the same lock, so the tick takes it back only when that
 # change is done; another tick that finds the lock free sees this one recorded and alive, and leaves (the wrapper
@@ -763,7 +763,7 @@ queue_retake() {
   exit 1
 }
 
-# Cron stops the tick at TICK_TIMEOUT, and a run the tick started with it (Арти, 21.11.2026: a daily run started 947 s
+# Cron stops the tick at TICK_TIMEOUT, and a run the tick started with it (one agent, 21.11.2026: a daily run started 947 s
 # into a tick that a 14-minute run had kept busy died 13 s later; 18.11 and 19.11 the same). A run that would get less
 # than half its usual time (never more than a tick holds) waits for the next tick, which has all of it; run_agent_task
 # gives the others what is left, a minute kept for delivering their answer, and a CHECK may take a minute before it.
@@ -782,7 +782,7 @@ run_agent_task() {
   # Set when the end of the tick, not the run's own cap, stopped it (run_occurrence).
   tick_cut=0
   local workdir="${AGENT_TASK_DIR:-$HOME/.atarax/agent-task}"
-  # A scheduled run sees the live service's PATH, the agent's own wrappers first (Арти, 09.10.2026: under cron's PATH
+  # A scheduled run sees the live service's PATH, the agent's own wrappers first (one agent, 09.10.2026: under cron's PATH
   # mail-clean ran the bare gog without the ~/bin wrapper that loads the keyring password, and Gmail went unread).
   local agent_path="$HOME/.local/bin:$HOME/.bun/bin:$HOME/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
   mkdir -p "$workdir"
@@ -801,13 +801,13 @@ run_agent_task() {
   # arrive (2026-08-10).
   # The task text was written for a chat, so it often says "send it to X".
   # Sending from here is closed on purpose; the agent hears where its answer
-  # goes instead of reporting a blocked tg-send as the result (Menni, 03.09).
+  # goes instead of reporting a blocked tg-send as the result (one agent, 03.09).
   # QUIET=1 is the other contract: the task sends by itself, usually into group
   # topics this worker knows nothing about, and nothing it returns reaches CHAT.
-  # Without it Пара's topic reports fell into the group's General (22.09.2026).
+  # Without it one agent's topic reports fell into the group's General (22.09.2026).
   local quiet=0
   [ "${quiet_run:-}" = "1" ] && quiet=1
-  # CHECK=<command> (with RUN=1): a look that costs no model run comes first (Арти, 09.10.2026: a group read every
+  # CHECK=<command> (with RUN=1): a look that costs no model run comes first (one agent, 09.10.2026: a group read every
   # two minutes spent a Pro plan on «nothing new»). Nothing printed, NO_NEW or a silence word: no run this time.
   # Anything else reaches the task as what the look found. A look that fails or hangs runs the task as before.
   # check_cmd and check_key are read with the other headers, while the task file is still in the queue.
@@ -876,7 +876,7 @@ run_agent_task() {
       # What a look found and could not keep stays as its file for the next try; the task never runs without it (R6-P2-1).
       [ -n "$held" ] || keep_observation "$pending" "$part" || held=1
     else
-      # A look that died left no trace: its error text is thrown away above (Арти, 03.12.2026: a watcher that had lost
+      # A look that died left no trace: its error text is thrown away above (one agent, 03.12.2026: a watcher that had lost
       # the right to run exited 126 every day and the log showed nothing). Named by its key: a retry runs from
       # the journal's copy, and every task's copy there is called source.rem.
       log_message "check ${check_key}.rem: failed rc=$rc"
@@ -910,7 +910,7 @@ run_agent_task() {
   fi
   if [ "$offers" -gt 0 ]; then
     # A batch already handed to a run that did not finish (cut off at its cap, a limit, a death) was offered again with
-    # no new look, so a daily task too big for its cap got the same batch, and nothing newer, every day (Арти,
+    # no new look, so a daily task too big for its cap got the same batch, and nothing newer, every day (one agent,
     # 19.11.2026). A new look comes first now and goes after the batch (add_look). A look a killed tick left behind
     # goes first, as possibly incomplete. The batch takes a new id before any look (Codex): a journal it was given to
     # before never releases what a look adds, even from a tick killed between the look and keeping what it printed.
@@ -988,7 +988,7 @@ $(if [ "$size" -le "$CHECK_INLINE_BYTES" ]; then cat "$view"; else python3 -c 'i
 
 [Тут лише початок. Увесь вивід перевірки (${size} байт) збережено у файлі ${view} — прочитай його повністю: решта теж нова.]"
   fi
-  # The run hears when its cap stops it (Арти, 19.11.2026): a daily task too big for its 15 minutes was cut off with its
+  # The run hears when its cap stops it (one agent, 19.11.2026): a daily task too big for its 15 minutes was cut off with its
   # whole answer, day after day. Told the time, it hands over what is done.
   # A cap of 0 is none for timeout(1); one written another way (15m) stays unnamed.
   local cap="${AGENT_TASK_TIMEOUT:-900}" deadline="" span="" left full shortened=0
@@ -1037,7 +1037,7 @@ ${prompt}"
   [ -n "$rules_chat" ] || { rules_chat="$chat"; rules_thread="${thread_id:-}"; }
   # The answer is what the CLI prints to stdout; what it says beside it on stderr is no part of the result. In the last
   # ten days of a sign-in CLI 2.1.335 opens every text run there with «Warning: this sign-in ends between …», and read
-  # as one stream with the answer that line reached the task's chat, a run that answered NOTHING included (Volchenko,
+  # as one stream with the answer that line reached the task's chat, a run that answered NOTHING included (one agent,
   # 30.11.2026). A failed run still reads its cause from both, the answer last, less that warning: it names no cause.
   # Without a file to keep it in, stderr is dropped and the run goes on.
   local err
@@ -1115,12 +1115,12 @@ $out"
 
 # Telegram takes 4096 characters per message. A long result is not trimmed
 # (a per-line `cut -c1-3900` let a 40-line list through whole, Telegram
-# answered "message is too long", and Lera's morning and evening lists were
+# answered "message is too long", and one agent's morning and evening lists were
 # lost, 2026-09-01..03); it travels as several messages, split at line ends.
 split_chunks() {
   # With 1: the result was made under the <<<SPLIT>>> instruction, and a line of its own reading
   # <<<SPLIT>>> ends one message and starts the next; a task asked for «separate messages» had no
-  # way to send them and said so in the chat (Арти, 03.10.2026). Any other text, a reminder's or a
+  # way to send them and said so in the chat (one agent, 03.10.2026). Any other text, a reminder's or a
   # result saved before, keeps the split its cursor was counted in (Codex AGENTS 03.10, #179 P1).
   python3 -c '
 import re, sys
@@ -1144,10 +1144,10 @@ sys.stdout.write("\0".join(parts))
 ' "${1:-0}"
 }
 
-# NO_NEW, the word of a check, comes back from runs too: Кеш sent it to the owner four times (30.10.2026).
+# NO_NEW, the word of a check, comes back from runs too: one agent sent it to the owner four times (30.10.2026).
 # A task with nothing to report answers with a service word; the owner must hear silence, not the
-# word. Мартин got NO_REPLY (23 and 25.09), Yuriy got NOTHING (Максимус, 26 and 28.09) and NOREPLY six
-# times (24.08); Максимус's box carried a check for it by hand.
+# word. One agent got NO_REPLY (23 and 25.09), one agent got NOTHING (one agent, 26 and 28.09) and NOREPLY six
+# times (24.08); one agent's box carried a check for it by hand.
 SILENCE_WORDS='NOTHING|NOREPLY|NO_REPLY|NONE|SKIP|NOCHANGE|NOUPDATE|NO_NEW'
 nothing_to_report() {
   tr -d '[:space:]*`."' < "$1" | grep -qxE "$SILENCE_WORDS"
@@ -1221,7 +1221,7 @@ sys.exit(0 if good else 1)
 
 # One sendMessage call; it sets the caller's resp to Telegram's answer. When curl failed before the
 # request could leave (no DNS, no connection, no TLS), its pre-transfer time is zero and it sets
-# unsent=1: Telegram never saw the message, so it may go again. Brodsky, 01.11.2026: at 14:00 three
+# unsent=1: Telegram never saw the message, so it may go again. One agent, 01.11.2026: at 14:00 three
 # sends in a row timed out at 10 s, and a finished task result was never resent.
 post_message() {
   local out pre
@@ -1238,7 +1238,7 @@ post_message() {
   return 0
 }
 
-# PIN=1 (Артур, 04.11.2026: the day plan is his calendar). The id of each part Telegram confirms is kept in the journal
+# PIN=1 (an owner, 04.11.2026: the day plan is his calendar). The id of each part Telegram confirms is kept in the journal
 # before its cursor moves, and the last one is pinned once the whole result is out: a restart between the last send and
 # the pin still pins it (Codex review). A pin repeats harmlessly; a refused one is logged and never resends anything.
 message_id_of() {
@@ -1312,7 +1312,7 @@ send_text() {
   [ "$confirmed" -eq 1 ]
 }
 
-# Захар, 04.11.2026 (Борис: «в красивом удобнее читать»): a task result that is one whole <rich>…</rich> goes as one
+# 04.11.2026 (a client: «в красивом удобнее читать»): a task result that is one whole <rich>…</rich> goes as one
 # Telegram rich message (headings, tables), the way the receiver sends such an answer. Prints Telegram's answer like
 # send_text and records the confirmed message, its tags taken out, in the recipient's history.
 send_rich() {
@@ -1570,7 +1570,7 @@ PY
 
 # A running occurrence's record names the tick doing the run: its PID and that
 # process's start time, so a PID reused by another process never passes for the
-# run (AALL, 25.09: a run died 33 s in and nothing ever reclaimed it).
+# run (one agent, 25.09: a run died 33 s in and nothing ever reclaimed it).
 process_start() {
   TZ=UTC LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed -e 's/^ *//' -e 's/ *$//'
 }
@@ -1652,7 +1652,7 @@ clock_time() {
   fi
 }
 
-# Арти, 10.10.2026 («одну сводку о падениях вместо раз в сутки»): one alert per task a day left the
+# One agent, 10.10.2026 («одну сводку о падениях вместо раз в сутки»): one alert per task a day left the
 # rest of a day's failures unheard (a limit failed one task every two minutes, the owner heard once),
 # and an occurrence the scheduler never started told nobody. Once a day, from SCHEDULE_DIGEST_HOUR in
 # the owner's timezone, the owner gets one list of both for the past day, when there is anything.
@@ -1784,7 +1784,7 @@ except Exception:
 # A scheduled occurrence that ends blocked, uncertain or failed tells the owner,
 # in the owner's own chat. Only topics used to: a daily task cut off mid-run or
 # refused by Telegram stayed in this log, and the client was the one who asked
-# why the news had stopped (Яша Директ, 29-30.08).
+# why the news had stopped (one agent, 29-30.08).
 alert_owner_issue() {
   local journal="$1" source="$1/source.rem" owner notice alert_state="" resp response_class issue=""
   local f="$source" epoch thread_id task_id chat where="" run_mode="" pause last started
@@ -2148,7 +2148,7 @@ run_occurrence() {
   rm -f "$journal/runner"
   case $rc in
     0) ;;
-    4) # A retry-safe run refused by a Claude limit goes again once the limit resets (Арти, 09.10.2026: idealista-18 and
+    4) # A retry-safe run refused by a Claude limit goes again once the limit resets (one agent, 09.10.2026: idealista-18 and
        # leads-check-18 failed at 18:00 on a limit that reset at 18:30, and the next try was a day later). Nothing is
        # sent now: the late result says why it is late, and a failed retry is told as any failure.
        reset=$(cat "$journal/limit-reset" 2>/dev/null)
@@ -2200,7 +2200,7 @@ release_check() {
   rm -rf -- "${CHECK_PENDING_DIR:?}/$name"
 }
 
-# A settled journal goes two days after its last change (Арти, 19.11.2026: every quiet run left one, about 800 a day,
+# A settled journal goes two days after its last change (one agent, 19.11.2026: every quiet run left one, about 800 a day,
 # kept for good and walked every minute). Settled: a quiet run that finished, or a failed, refused or unconfirmed
 # occurrence whose owner alert is settled and that owes no retry. The daily list reads one day back, and delivery-status
 # shows what is open, so neither loses anything it uses. A journal whose check batch is still kept stays: it is what
@@ -2809,7 +2809,7 @@ for f in "$REM_DIR"/*.rem; do
     esac
   fi
   # One event, one message. Two requests each queued a reminder for the same
-  # meeting, and this loop sent both a second apart (Мартин, 17.09 09:15). Every
+  # meeting, and this loop sent both a second apart (one agent, 17.09 09:15). Every
   # due one-shot for this chat less than a minute from this one joins its
   # message, while that still fits one Telegram message: a merge split in two
   # would resend the first reminder whenever the second part is refused. A text

@@ -86,7 +86,7 @@ def offline_command(work,args,config):
    os.killpg(child.pid,signal.SIGKILL);child.communicate(timeout=15);raise RenderError('rendering time limit exceeded')
   return child.returncode,err or b''
  code,err=run(box+args)
- # Глеб, 15.11.2026: a company member's chat runs inside Claude Code's own sandbox (bwrap with --disable-userns), where
+ # One agent, 15.11.2026: a company member's chat runs inside Claude Code's own sandbox (bwrap with --disable-userns), where
  # no nested namespace can be made, and every render ended «unavailable». There the same command runs under Landlock
  # instead: it reads the system, this configuration and this folder only, writes only this folder, opens no TCP; the
  # rest of the home stays as closed as the box keeps it. Anywhere else a failed box is never skipped.

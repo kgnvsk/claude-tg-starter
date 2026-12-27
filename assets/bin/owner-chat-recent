@@ -2,7 +2,7 @@
 """owner-chat-recent file | review-check - the owner's private chat, kept outside the conversation.
 
 Memory v2 (owner, 14.11.2026). After a compaction the model must get the owner's last 40 messages back, whole; a
-hook's context holds 10 000 characters, which was 7 of them (Arti, 13.11.2026). So:
+hook's context holds 10 000 characters, which was 7 of them (one agent, 13.11.2026). So:
 
   file          writes STATE/recent-chat.md - the owner's last 40 messages and the agent's replies between them, every
                 one whole, and the exact links, files, e-mails and phones of the last 48 hours;
@@ -187,7 +187,7 @@ def write_file(owner: str, company: bool) -> str:
     incoming = [index for index, row in enumerate(rows) if row["direction"] == "in"]
     if not incoming:
         return ""
-    # Every message whole: the list or the state of a matter the agent gave is what a summary loses (Arti, 08.12.2026:
+    # Every message whole: the list or the state of a matter the agent gave is what a summary loses (one agent, 08.12.2026:
     # 27 % of its replies were over 600 characters and came as their first 240).
     lines = [line(row, owner) for row in rows[incoming[-OWNER_MESSAGES:][0]:]]
     tail = ["", f"## Exact links, files, e-mails and phones from this chat, last {ANCHOR_HOURS} hours (newest first)",
@@ -207,7 +207,7 @@ def write_file(owner: str, company: bool) -> str:
              "characters; when one Read does not take a file whole, read it in parts with offset and limit)")
     search = f"is not to be guessed - search: ~/bin/memory-search --chat-id \"{owner}\" \"words\"."
     # Told to read the file before its first reply to the owner after a compaction, the session did so after 9 of 65
-    # (Arti, 08.12.2026): his first turn after a start or a compaction brings the messages in (tg-context-inject).
+    # (one agent, 08.12.2026): his first turn after a start or a compaction brings the messages in (tg-context-inject).
     handed = (". After a session start or a compaction they come into your context with his first turn, every message "
               "whole: the newest in its recent-chat-context block, the rest in the parts headed «The messages of chat … "
               "that did not fit» (what those could not take, they name)")

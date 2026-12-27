@@ -141,7 +141,7 @@ RUSSIAN_NOTICES = {
 }
 
 
-# Polish and English (03.10.2026, the owner: AALL speaks Polish, and every kit-owned notice with it).
+# Polish and English (03.10.2026, the owner: one agent speaks Polish, and every kit-owned notice with it).
 # The same keys as RUSSIAN_NOTICES, the same {placeholders}; a missing key falls back to Ukrainian.
 POLISH_NOTICES = {
     "backup.ok": "✅ Prywatna kopia zapasowa zaktualizowana i sprawdzona.",
@@ -457,12 +457,12 @@ ENGLISH_NOTICES.update({
     'auth.renew_link': "🔐 Sign in to the same Claude account{current}. Choose a different one only if you want to switch accounts.\n\n{url}\n\nCopy the code from the page and send just the code here in one message. I’ll wait 10 minutes. If you need longer, tap /relogin and I’ll send a new link.",
     'auth.renewed': "✅ You’re signed in to Claude again. ",
 })
-# The status a chat sees while the native session compacts (tg-compaction-notice). AALL's Polish team
+# The status a chat sees while the native session compacts (tg-compaction-notice). One agent's Polish team
 # had the kit text translated by hand on 25.09.2026; the profile now says it.
 RUSSIAN_NOTICES["compaction.notice"] = "Секундочку, сейчас сжимаю контекст разговора. После этого продолжу задачу."
 POLISH_NOTICES["compaction.notice"] = "Chwileczkę, porządkuję pamięć rozmowy. Zaraz wracam do zadania."
 ENGLISH_NOTICES["compaction.notice"] = "One moment, I'm compacting our conversation. I'll continue the task right after."
-# The bot's command menu (set-tg-commands; the receiver publishes the same texts on every start). Борис,
+# The bot's command menu (set-tg-commands; the receiver publishes the same texts on every start). One agent,
 # 31.10.2026: his Russian agent showed the Ukrainian menu.
 RUSSIAN_NOTICES.update({
     "menu.fix": "Перезапустить, если бот молчит",
@@ -492,7 +492,7 @@ POLISH_NOTICES["rules.overflow"] = ("⚠️ Zasady jednej z rozmów agenta są z
                                     "Agent czyta je z pliku. Podziel te zasady: część procedur można przenieść do umiejętności.")
 ENGLISH_NOTICES["rules.overflow"] = ("⚠️ The rules of one of the agent's conversations are too long to pass on whole ({size} characters). "
                                      "The agent reads them from a file. Split these rules: some procedures can move into skills.")
-# Owner, 02.11.2026 (Brodsky, «полностью на русский»): the last kit texts that only spoke Ukrainian —
+# Owner, 02.11.2026 (one agent, «полностью на русский»): the last kit texts that only spoke Ukrainian —
 # health alerts, the /unstick and /relogin answers, the GitHub backup dialog and the scheduler's
 # topic notices. Each entry is (ru, pl, en); the Ukrainian copy stays at its call site.
 _LATER_NOTICES = {
@@ -1356,7 +1356,7 @@ def agent_time_zone(home: Path) -> str:
     return named_time_zone(home) or "UTC"
 
 
-# Owner, 03.10.2026 (Арти): the person hears that it is the plan's limit and when it resets.
+# Owner, 03.10.2026 (one agent): the person hears that it is the plan's limit and when it resets.
 LIMIT_REACHED = {  # (no reset known, with the reset time)
     "uk": ("Уперся в ліміт Claude за тарифом — відповім, щойно він скинеться",
            "Уперся в ліміт Claude за тарифом — відповім після"),
@@ -1384,7 +1384,7 @@ def accepted_line(home: Path, reset_epoch_ms: int | None, now_ms: int) -> str:
 
 def reset_time_text(home: Path, reset_epoch_ms: int, now_ms: int, locale: str) -> str:
     """The reset in the agent's zone: its time, the date only when that is not today there, the zone only when the
-    profile names none. The scheduler's task notice words its limit with it too (Арти, 05.10.2026)."""
+    profile names none. The scheduler's task notice words its limit with it too (one agent, 05.10.2026)."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
     named = named_time_zone(home)
@@ -1413,7 +1413,7 @@ def agent_feminine(home: Path) -> bool:
 # Owner, 01.12.2026 («по роду агента»): an agent with AGENT_GENDER=female speaks of herself in the feminine. Each notice
 # that speaks of the agent in a gendered form lists its own swaps per language, so a word about someone else in the same
 # text («Він сам відпустить» of the limit, «Глянь сам» to the owner) stays as it is; the Ukrainian copy at each call site
-# stays the only one. (Кнопа rewrote a masculine word in her plugin cache, and its byte check stopped her restarts.)
+# stays the only one. (One agent rewrote a masculine word in her plugin cache, and its byte check stopped her restarts.)
 FEMININE_SWAPS: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
     "queue.accepted": {"uk": (("Прийняв", "Прийняла"),), "ru": (("Принял", "Приняла"),),
                        "pl": (("Przyjąłem", "Przyjęłam"),)},

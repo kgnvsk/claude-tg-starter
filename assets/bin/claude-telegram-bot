@@ -7,7 +7,7 @@ if [ -n "${AGENT_ROOT:-}" ] && [ "${AGENT_ROOT%/}" != "${HOME%/}" ]; then
   exit 1
 fi
 # A bot started from another agent's shell inherits that agent's Claude config
-# and Telegram state, loads its token and kills its poller (Lera, 26.09). Keep
+# and Telegram state, loads its token and kills its poller (one agent, 26.09). Keep
 # a caller's path only inside this agent's own ~/.claude — a neighbour's home
 # can sit inside this one — and without a .. segment; "root" also allows
 # ~/.claude itself.
@@ -60,7 +60,7 @@ export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-90000
 export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE="${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE:-90}"
 # Claude Code reminds a silent main loop «The user hasn't heard from you in a while — say in a few words
 # what you're doing». The person here reads only Telegram replies, so every reminder became a status
-# message to the owner (Арти 02.12.2026: 46 a day, three within the first 80 s of one request). Progress
+# message to the owner (one agent 02.12.2026: 46 a day, three within the first 80 s of one request). Progress
 # messages are the kit's own rules; the operator can still turn the CLI reminder back on.
 export CLAUDE_CODE_SILENT_TURN_REMINDER="${CLAUDE_CODE_SILENT_TURN_REMINDER:-0}"
 
@@ -292,7 +292,7 @@ cd ~/obsidian-vault
 # The permission mode is passed on the command line, not left to
 # settings.json: CLI 2.1.260 stopped applying the file's defaultMode to a
 # --channels launch, so every Bash call started asking the owner for
-# approval in Telegram (Paradox, 04.09). Under root the CLI refuses
+# approval in Telegram (one agent, 04.09). Under root the CLI refuses
 # bypassPermissions outright — that install runs on its allow list, exactly
 # as the settings block above already decided.
 # Штамп служби (KTD3): випадкове значення на кожен старт, лише в оточенні
@@ -306,7 +306,7 @@ export TG_DELIVERY_STAMP="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 RESUME_SESSION=""
 RESUME_HELPER="${AGENT_ROOT:-$HOME}/bin/tg-resume-session"
 # One start with a new session on request: touch ~/.claude/fresh-start.flag, then restart the service. A session
-# that ran for days carries compaction summaries the agent gets lost in (Арти, 03.11.2026: six days). Only this
+# that ran for days carries compaction summaries the agent gets lost in (one agent, 03.11.2026: six days). Only this
 # launch takes the request, whatever it starts, so read-only probes of the selector never spend it and one request
 # is one fresh start. A rename claims it: of two launches at once exactly one renames it away (two unlinks of one
 # file can both report success on APFS). A request that cannot be moved is ignored and the session resumes.
@@ -331,7 +331,7 @@ else
 fi
 # The owner's model from settings.json goes on the command line: --resume
 # keeps the model the session started with and ignores the file, so the fleet
-# switch to Opus 5.5 left resumed bots on Opus 5 (Лилу, 22.09.2026). A missing
+# switch to Opus 5.5 left resumed bots on Opus 5 (one agent, 22.09.2026). A missing
 # or malformed value adds nothing and the CLI keeps its own default.
 AGENT_MODEL=$(python3 -c '
 import json, re, sys
@@ -383,7 +383,7 @@ print(json.load(open(sys.argv[1], encoding="utf-8"))["plugins"]["telegram@claude
   # a second receiver: the receiver serves the same tools itself.
   OWNER_CLAUDE_ARGS=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' $PERMISSION_MODE ${AGENT_EFFORT:+--effort "$AGENT_EFFORT"} ${AGENT_MODEL:+--model "$AGENT_MODEL"} --settings '{"enabledPlugins":{"telegram@claude-plugins-official":false}}')
   export OWNER_CLAUDE_ARGS OWNER_RESUME_SESSION="$RESUME_SESSION" OWNER_CWD="$PWD"
-  # The bun the interactive plugin gets from this PATH: ~/.local/bin first, ~/.bun/bin otherwise (Manzik and Menni
+  # The bun the interactive plugin gets from this PATH: ~/.local/bin first, ~/.bun/bin otherwise (two agents
   # have only ~/.local/bin/bun; the host refused to start there on 05.10.2026).
   BUN=$(command -v bun) || { echo "telegram launcher: the live owner engine needs bun on PATH; not starting" >&2; exit 1; }
   cd "$PLUGIN_ROOT"

@@ -97,7 +97,7 @@ def legacy_main() -> int:
         return 2
 
     # Templates are filled in at installation (the agent's name, the owner's chat, the calendar, the home), so
-    # the installed copy is compared with the filled-in one: Мелісса named six such files as owner edits (Лера, 04.10).
+    # the installed copy is compared with the filled-in one: one agent named six such files as owner edits (04.10).
     try:
         update = load_update_module()
         values = update.render_context(HOME, include_environment=False)

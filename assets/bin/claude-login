@@ -14,7 +14,7 @@
 # Запускать ОТ ИМЕНИ юзера бота:  runuser -l claude -c 'claude-login'
 set -uo pipefail
 # A login shell may not read ~/.profile (an empty ~/.bash_profile hides it): the CLI is found here, not by luck
-# of the caller's PATH — «claude: command not found» left Ґарет and Мерлін without a link (Володимир, 07.10.2026).
+# of the caller's PATH — «claude: command not found» left two agents without a link (07.10.2026).
 export PATH="$HOME/.local/bin:$PATH"
 SES="clogin-$(id -u)"
 LOG="${TMPDIR:-/tmp}/claude-login.$(id -u).log"

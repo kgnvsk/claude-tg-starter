@@ -44,7 +44,7 @@ RETIRED = {
     "INSTAGRAM_TOP_REPORT_EXECUTABLE", "INSTAGRAM_WEB_REPORT_EXECUTABLE",
     # Novsky writes these two into agent.env when the seller picks paid modules (src/server/deploy/agent-env.ts,
     # moduleLines); the kit does not read them. Refused, they stopped every later update of such an agent at
-    # «invalid saved setting» (Clone, 20.11.2026: the core failed and the bot was left down in recovery-hold).
+    # «invalid saved setting» (one agent, 20.11.2026: the core failed and the bot was left down in recovery-hold).
     "NOVSKY_MODULES", "NOVSKY_MODULES_CONTACT",
 }
 ALLOWED = EXPORTABLE | RETIRED
@@ -54,7 +54,7 @@ OCTAL, HEX = "01234567", "0123456789abcdefABCDEF"
 
 
 def ansi_c_value(raw: str, name: str, number: int) -> str:
-    """Bash's %q wrote $'…' for non-ASCII under `env -i` in older updates (Cash, 29.10.2026): read the escapes it
+    """Bash's %q wrote $'…' for non-ASCII under `env -i` in older updates (one agent, 29.10.2026): read the escapes it
     uses, as data; anything else in that form is still refused."""
     invalid = ValueError(f"invalid saved value for {name} on line {number}")
     if len(raw) < 3 or not raw.endswith("'"):

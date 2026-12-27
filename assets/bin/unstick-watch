@@ -66,7 +66,7 @@ MESSAGES_DB = STATE_DIR / "messages.db"
 STATE_FILE = AGENT_ROOT / "logs/unstick-watch.state"
 RESTART_HOLD = AGENT_ROOT / "logs/restart-hold.until"
 # The hold this command wrote itself, by value: a second /unstick inside its fifteen minutes is the
-# owner asking again, not an update (Арти, 03.10.2026: «Зараз триває оновлення» while nothing was updating).
+# owner asking again, not an update (one agent, 03.10.2026: «Зараз триває оновлення» while nothing was updating).
 RESTART_HOLD_BY_UNSTICK = AGENT_ROOT / "logs/restart-hold.unstick"
 LIFECYCLE_LOCK = AGENT_ROOT / "logs/transport-lifecycle.lock"
 LOG = AGENT_ROOT / "logs/healthcheck.log"

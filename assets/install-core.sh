@@ -57,19 +57,6 @@ H=/home/$AGENT_USER
 NEW_AGENT=0
 [ -e "$H/.claude/product/runtime.json" ] || [ -e "$H/CLAUDE.md" ] || [ -e "$H/.claude/channels/telegram/messages.db" ] \
   || NEW_AGENT=1
-NOVSKY_ALLOW_PINNED_LEGACY_SHARED_CONTEXT="${NOVSKY_ALLOW_PINNED_LEGACY_SHARED_CONTEXT:-0}"
-case "$NOVSKY_ALLOW_PINNED_LEGACY_SHARED_CONTEXT" in
-  0|1) ;;
-  *) echo "FATAL: некоректний режим резервного контексту" >&2; exit 1 ;;
-esac
-legacy_context_args=()
-if [ "$NOVSKY_ALLOW_PINNED_LEGACY_SHARED_CONTEXT" = 1 ]; then
-  if [ "$CLAUDE_UPDATE_MAINTENANCE" != 1 ] || [ "$AGENT_USER" != "claude-8709793308" ]; then
-    echo "FATAL: старий спільний контекст дозволено лише для обслуговування тестового агента" >&2
-    exit 1
-  fi
-  legacy_context_args+=(--allow-pinned-legacy-shared-context)
-fi
 CONFIG_DIR=/etc/claude-tg-starter
 if [ "$AGENT_USER" = claude ]; then
   AGENT_SERVICE=claude-telegram.service
@@ -228,7 +215,7 @@ fi
 # The daemon transport is retired. On Claude Code 2.1.208+ the channel plugin no
 # longer starts in that mode: the daemon keeps filing incoming updates and nothing
 # ever drains them, so the bot answers nobody while sending (crons, alerts) still
-# works — which reads as "alive" from every angle. It cost Cash an evening of
+# works — which reads as "alive" from every angle. It cost one agent an evening of
 # unanswered messages on 2026-07-29, and the watchdog made it worse by restarting
 # every four minutes. Refuse the flag instead of honouring it; update.sh removes
 # the daemon, its unit and its drop-in from boxes that already have it.
@@ -385,7 +372,7 @@ verify_instance_system_context
 # outside the agent-home rollback. Fail before this installer writes anything.
 if [ "$CLAUDE_UPDATE_MAINTENANCE" = 1 ]; then
   python3 -B "$KIT/assets/lib/install-backup-context.py" --check-current \
-    --allow-maintenance-hold "${legacy_context_args[@]}" --home "$H" --user "$AGENT_USER" \
+    --allow-maintenance-hold --home "$H" --user "$AGENT_USER" \
     --unit "$AGENT_SERVICE" --engine claude >/dev/null || {
       echo "FATAL: backup context needs a reviewed migration before kit maintenance" >&2
       exit 2
@@ -587,7 +574,7 @@ validate_starter_foundation
 
 # BEGIN saved input preflight
 # Novsky runs this installer itself for a second agent, without update.sh's preflight, so a saved value it refuses
-# further down must be refused here, before the first write (Арти, 03.11.2026: a refusal after the writes left the
+# further down must be refused here, before the first write (one agent, 03.11.2026: a refusal after the writes left the
 # update in recovery-hold with the bot stopped). Same reading as below, nothing written: the channel file must parse,
 # and the memory and delivery values this run would take from it must be ones this installer accepts.
 # The channel file read once through agent_file (no link followed); a missing one reads as empty.
@@ -717,7 +704,7 @@ write_shell_value() {
   local file="$1" name="$2" value quoted rest out=
   value="${!name-}"
   printf -v quoted '%q' "$value"
-  # An update runs this under `env -i`, where %q writes non-ASCII as $'\320…' (Cash, 29.10.2026): that form alone
+  # An update runs this under `env -i`, where %q writes non-ASCII as $'\320…' (one agent, 29.10.2026): that form alone
   # becomes POSIX single quotes, which keep the bytes; every other value stays as %q wrote it (raw readers expect
   # `0`, `Europe/Lisbon`). Every line boundary Python's splitlines() knows keeps %q, which the readers now decode:
   # inside quotes it would split their line.
@@ -816,7 +803,7 @@ fi
 # END Nooman local models
 # BEGIN retired private browser guard
 # Kits of 24-26.10 left an nft guard that rejects this agent on the shared browser port; the private browser it served is
-# gone, so without this the agent never reaches the shared browser again (Clone, 20.11.2026).
+# gone, so without this the agent never reaches the shared browser again (one agent, 20.11.2026).
 python3 "$KIT/assets/lib/retire-private-browser-guard.py" "$AGENT_USER" "$AGENT_SERVICE"
 # END retired private browser guard
 # Root's directories and copies in the agent's home follow no link the agent planted (Codex, 20.11.2026).
@@ -846,7 +833,7 @@ fi
 # END installer record
 install -d -m 700 "$CONFIG_DIR"
 # An agent on the live engines reads root's marker in this folder as its own user. An update that left the folder
-# at 700 started it in the interactive session instead of its live engine, with no alarm (Cash, 11.10 and 10.11.2026).
+# at 700 started it in the interactive session instead of its live engine, with no alarm (one agent, 11.10 and 10.11.2026).
 [ ! -e "$CONFIG_DIR/live-engines-allowed" ] || chmod 755 "$CONFIG_DIR"
 # A first install that stops on the way is no new agent when it runs again (its runtime.json, its CLAUDE.md), yet its
 # modules were never set up: this mark, gone once the product modules preinstall has run, keeps that repeat a first one.
@@ -944,8 +931,8 @@ runuser -u "$AGENT_USER" -- env HOME="$H" \
 # ~/bin/owner-send, wa-chat and wa-media follow the kit on every update, by their module's own rule: only while each holds
 # the bytes the module setup recorded or an earlier kit's (modules/personal-inbox/known-sha256.json); one the bot changed
 # stays and is named, the others are still refreshed.
-# 01.11.2026, Brodsky and ST: a move from main's line retired bin/owner_approval.py, which main's owner-send loaded at
-# start. 23.11.2026, Brodsky: his kit of 19.11 sent WhatsApp files, his owner-send of 10.10 knew no --file, and the agent
+# 01.11.2026, two agents: a move from main's line retired bin/owner_approval.py, which main's owner-send loaded at
+# start. 23.11.2026, one agent: his kit of 19.11 sent WhatsApp files, his owner-send of 10.10 knew no --file, and the agent
 # told the owner «файлом нельзя, модуль шлёт только текст». The current owner-send works beside an older bridge and names
 # the setup that teaches that bridge files; the bridge and the other helpers come only with that setup. Not for a product
 # without the module (a role kit carries no modules/personal-inbox), and not for a setup older than wa-bridge-run (10.10):
@@ -1008,7 +995,7 @@ systemctl daemon-reload 2>/dev/null || true
 # The browser's own installer runs at the first install: an update leaves the browser service as an earlier kit set it
 # up. Here a unit exactly as the earlier kits installed it becomes this kit's unit, which starts the server with
 # --shared-browser-context; without the flag only one session of the agent can use the browser at a time, and its
-# scheduled tasks are refused with «Browser is already in use» (Volchenko, 18.11.2026). The server has been the one
+# scheduled tasks are refused with «Browser is already in use» (one agent, 18.11.2026). The server has been the one
 # pinned version since the kit has a browser, so it knows the flag. A unit somebody changed and a drop-in that
 # replaces the start command stay as they are and are said aloud. Only the primary writes the shared service, the
 # service is never created or started here, and nothing here stops the update.
@@ -1024,7 +1011,7 @@ if product_has_feature browser && [ "$AGENT_USER" = claude ] && [ -f "$browser_u
   fi
   # Kits of 19-29.10 wrote claude-browser.service.d/30-hardening.conf with MemoryHigh=1536M and MemoryMax=2G for the
   # browser of one session; later kits dropped those limits but left the file on installed servers. One browser serves
-  # every session since 19.11, and at that cap it stalls on memory most of the time (Арти, 25.11.2026: 90% of its time
+  # every session since 19.11, and at that cap it stalls on memory most of the time (one agent, 25.11.2026: 90% of its time
   # stalled, Chromium re-reading its files from disk, load 27 on 4 CPUs). Exactly those two lines of the kit's own
   # drop-in go (the network block and the other limits stay); the reload sets the running browser's cgroup without the
   # cap, so its tabs stay. cash-healthcheck watches its memory instead. Other values and a drop-in somebody else wrote
@@ -1360,7 +1347,7 @@ GOG_KEYRING_BACKEND=file
 # RECALL_REGION this run. Without this, the eu-central-1 default would silently
 # overwrite an existing region and break that agent's meet-bot with a 401.
 # A maintenance update passes the region saved at install as if it were explicit; the
-# channel value is the live one (Cash, 29.10.2026: a saved us-west-2 replaced eu-central-1).
+# channel value is the live one (one agent, 29.10.2026: a saved us-west-2 replaced eu-central-1).
 if { [ -z "$RECALL_REGION_INPUT" ] || [ "$CLAUDE_UPDATE_MAINTENANCE" = 1 ]; } && [ -r "$CHANNEL_ENV" ]; then
   _existing_region="$(read_channel_value "$CHANNEL_ENV" RECALL_REGION)"
   [ -n "$_existing_region" ] && RECALL_REGION="$_existing_region"
@@ -1379,7 +1366,7 @@ elif [ -z "$TG_DELIVERY_AUTHORITY_INPUT" ] && [ -r "$CHANNEL_ENV" ]; then
   [ -n "$_existing_authority" ] && TG_DELIVERY_AUTHORITY="$_existing_authority"
 fi
 # Owner, 01.11.2026: the receipts are stable, so an update moves guard and shadow to the receiver (in shadow the queue
-# waited for every background worker's final and the old Stop guard looped: Руфус, 28.10–01.11). An operator who
+# waited for every background worker's final and the old Stop guard looped: one agent, 28.10–01.11). An operator who
 # passes a value this run still gets it. A resumed session from before callback tracking would have its background
 # work refused under the receiver, so tg-resume-session starts such an agent fresh.
 if [ -z "$TG_DELIVERY_AUTHORITY_INPUT" ]; then
@@ -1446,10 +1433,10 @@ fi
 # BEGIN semantic memory default
 # Owner, 14.11.2026: with an OpenAI key the agent has, semantic (vector) memory is on, on install and on update, and
 # stays off only where its owner refused: `memory-embeddings-config disable` leaves memory-embeddings-refused beside
-# the channel profile. Any other `disabled` is the old default (Кеш: 3 584 passages in the index, none with a vector).
+# the channel profile. Any other `disabled` is the old default (one agent: 3 584 passages in the index, none with a vector).
 # The agent's own helper switches it on, so a key counts wherever memory-index finds one: the channel profile or the
 # provider store. A `disabled` that came with this run is no refusal either: Novsky passes it whenever its own record
-# of the agent has no key, an update passes the stored value (Кеш was reinstalled so on 06.11.2026, with his key in
+# of the agent has no key, an update passes the stored value (one agent was reinstalled so on 06.11.2026, with his key in
 # the provider store). A Starter agent's `disabled` was never a default (its installation requires `enabled`).
 semantic_memory_default() {
   [ "${NOOMAN_LOCAL:-0}" != 1 ] || return 0
@@ -1578,7 +1565,7 @@ agent_crontab() {
 install_managed_crontab() {
   # Ubuntu cron ignores CRON_TZ: the header below only documents intent, the
   # schedule follows the system clock, so daily jobs on a UTC box fire hours
-  # late (Yasha box, 2026-09-01). Align the box clock with the declared
+  # late (one agent's box, 2026-09-01). Align the box clock with the declared
   # timezone; primary install only — one box serves one wall clock.
   if [ "$AGENT_USER" = "claude" ] && [ -n "${TIMEZONE:-}" ] && command -v timedatectl >/dev/null 2>&1; then
     if [ "$(timedatectl show -p Timezone --value 2>/dev/null)" != "$TIMEZONE" ]; then
@@ -1593,7 +1580,7 @@ install_managed_crontab() {
   existing_crontab="$(agent_crontab)" || return 1
   # Boxes installed before the managed markers existed still carry those same
   # entries outside the block, so rewriting the block leaves a second copy behind
-  # and every job runs twice — Cash was firing reminders, the watchdog, vault-sync,
+  # and every job runs twice — one agent was firing reminders, the watchdog, vault-sync,
   # relogin-watch and the memory index twice over (found 2026-07-28). Drop any
   # unmanaged line that invokes a job this block owns.
   # Retired backup jobs use exact legacy lines in the shared filter below, so
@@ -1735,7 +1722,7 @@ else
 fi
 
 # The command menu has to match what actually works, or the owner is guessing —
-# Cash ran for months with an empty menu while /fix and /relogin existed.
+# One agent ran for months with an empty menu while /fix and /relogin existed.
 if [ "$CLAUDE_UPDATE_MAINTENANCE" != 1 ]; then
   runuser -u "$AGENT_USER" -- env HOME="$H" "$H/bin/set-tg-commands" || \
     echo "      WARN: не вдалося опублікувати меню команд Telegram (повтор: ~/bin/set-tg-commands)"
@@ -2047,7 +2034,7 @@ fi
 # BEGIN product modules preinstall
 # Owner, 07.12.2026: every module of the full kit is in place from the install, not on request («все модули, которые
 # есть в полной версии кита… чтобы все устанавливалось сразу»). Asked in a company chat, which cannot set a module up,
-# SDC's bot answered «модуль не встановлено» and confused the person. Each module the agent can set up with no input
+# One agent's bot answered «модуль не встановлено» and confused the person. Each module the agent can set up with no input
 # is set up here once, the agent's own way (kit-module setup, as the agent); connecting an account stays a step of the
 # module's skill. channel-publishing needs the owner's channel and vault-web his site, so they still start on request.
 # A module already set up (its record in ~/.claude/product/modules) or put in place by its root installer above is left

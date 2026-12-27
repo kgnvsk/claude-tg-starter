@@ -10,7 +10,7 @@ day on the same hooks; without that check the first of them would swallow the pr
 (ATARAX_SUPPRESS_TELEGRAM=1) never opens the database. A press nobody took for a day (the asking session is gone) goes
 to the session whose prompt is a Telegram message from the same chat.
 
-Under the receiver the owner's press in his own private chat is a request of its own instead (Арти 02.12.2026: pressed
+Under the receiver the owner's press in his own private chat is a request of its own instead (one agent 02.12.2026: pressed
 at 15:49, heard of at 16:52): «chat:message», kind confirm_press, written in the same transaction as the row and
 carrying the question. That request is the press's whole note, so this hook gives such a press none, in any session
 (Codex, 03.12.2026: a note of its own raced the request's take and could reach another prompt). A ledger this hook

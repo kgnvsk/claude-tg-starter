@@ -127,6 +127,7 @@ MANAGED_BIN_NAMES = frozenset(
         "tg-fallback-outbound",
         "tg-format-enforcer",
         "tg-native-task",
+        "tg-new-bot",
         "tg-reply-stop-guard",
         "tg-rich",
         "tg-send",

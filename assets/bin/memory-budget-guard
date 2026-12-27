@@ -96,7 +96,7 @@ STOCK_TEMPLATES = {"e136f640cfd1070f", "8986e8c0fda8270c", "2c862e867b35b68c"}
 def direct_write_refusal(tool_name: str, tool_input: dict, path: Path) -> str:
     """Why this direct write may not pass; empty when it may. Memory v2 (owner, 14.11.2026): the agent keeps its own
     cores, as Hermes and OpenClaw agents do - a core nobody was allowed to write stayed an empty template for weeks
-    (Arti). A write passes while the result stays within the core's limit and most of the core's lines stay."""
+    (one agent). A write passes while the result stays within the core's limit and most of the core's lines stay."""
     try:
         current = path.read_text(encoding="utf-8")
     except OSError:

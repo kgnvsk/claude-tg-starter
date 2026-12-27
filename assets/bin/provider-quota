@@ -62,7 +62,7 @@ def claude_available(body):
     # window. Only the reported windows and limits can justify a model probe.
     # The live endpoint also returns dashboard metadata, not quota windows.
     # Explicit limits are quota evidence too; malformed/new windows stay unknown.
-    # meter holds the dashboard's warning thresholds; unknown, it made every read unknown (Ікспі, 19.12.2026).
+    # meter holds the dashboard's warning thresholds; unknown, it made every read unknown (one agent, 19.12.2026).
     metadata = {'extra_usage', 'limits', 'spend', 'member_dashboard_available', 'seven_day_breakdown', 'weekly_scoped_shares',
                 'meter'}
     windows = [value for key, value in body.items() if key not in metadata and value is not None]
@@ -73,7 +73,7 @@ def claude_available(body):
         return None
     # Shares describe the dashboard's already checked limits, not another quota window.
     # Accept only that known shape with a valid index; new/malformed evidence stays unknown.
-    # A Pro account answers weekly_scoped_shares: null — no team shares at all (Manzik, 11.10.2026), not
+    # A Pro account answers weekly_scoped_shares: null — no team shares at all (one agent, 11.10.2026), not
     # malformed evidence; any other non-list stays unknown.
     shares = body.get('weekly_scoped_shares')
     shares = [] if shares is None else shares

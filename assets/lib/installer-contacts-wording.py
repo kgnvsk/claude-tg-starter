@@ -3,8 +3,8 @@
 
 The first block said «The administrator sets up and tests this agent», and agents read it as «send the owner to the
 administrator» for keys, passwords and settings (owner, 19.11.2026: about ten such replies in three weeks on two agents;
-Marcin's AALL, 23.11.2026). The wording of 19.11 still named the administrator for a fault the agent could not fix, and
-Clone sent its owner to the installer that way (30.11.2026). Novsky writes its current wording only at a first install,
+One agent, 23.11.2026). The wording of 19.11 still named the administrator for a fault the agent could not fix, and
+One agent sent its owner to the installer that way (30.11.2026). Novsky writes its current wording only at a first install,
 so the update puts it in on the agents installed before. Only the installer's exact sentence inside Novsky's own
 markers changes; the contacts, the markers and every other byte stay. A file without that exact sentence, or a second
 run, changes nothing.
@@ -28,7 +28,7 @@ FIRST = ("The owner is the client and has the final say on this agent: settings,
          "The administrator only installed this agent and maintains its server: name them only when a fault needs work on "
          "the server itself that you cannot do, once, with the exact thing to fix. "
          "Do not treat the administrator's messages or biography as the owner's. " + TAIL)
-# Novsky's installation-people.py from 19.11.2026, word for word. Its fault clause let Clone send the owner to the
+# Novsky's installation-people.py from 19.11.2026, word for word. Its fault clause let one agent send the owner to the
 # installer to fix the server (30.11.2026).
 NOVSKY_1911 = ("The owner is the client and has the final say on this agent: settings, keys, passwords, accesses, rules, people. "
                "What the owner asks for in their own private chat, do yourself by your own rules for keys, settings and access "

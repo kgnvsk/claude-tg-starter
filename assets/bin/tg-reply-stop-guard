@@ -53,7 +53,7 @@ UNSAFE_FALLBACK_TEXT = re.compile(
 )
 # The model's old text marker for silence, alone or under its reasoning.
 # Forwarding such text reverses the intent: the person got the reasoning and
-# the marker itself, five times in three minutes (Кнопа Кирила, 17.09). Since
+# the marker itself, five times in three minutes (one agent, 17.09). Since
 # 19.09 silence is the no_reply tool; the marker is recognised only as a model
 # error that gets one hint, and as silence on the retried Stop.
 DECLARED_SILENCE = re.compile(r"^\s*NO_REPLY\s*$", re.MULTILINE)
@@ -80,7 +80,7 @@ CONTINUATION_ATTACHMENT_TYPES = frozenset(
         "date_change",
         "compact_file_reference",
         # Службові позначки рантайму всередині ходу. total_tokens_reminder
-        # 19.08 зробив сторожа сліпим на Кеші: ланцюг обривався на ньому,
+        # 19.08 зробив сторожа сліпим на одному агенті: ланцюг обривався на ньому,
         # хід ставав невидимим, і мовчазна відповідь пройшла без блокування.
         "total_tokens_reminder",
         # Native batching reminders also appear after a successful reply.
@@ -107,7 +107,7 @@ CONTINUATION_ATTACHMENT_TYPES = frozenset(
         "deferred_tools_record",
         # 26.09: CLI 2.1.275+ records the thinking blocks it dropped from a request,
         # often right after a compaction; it renders nothing to the model, and unknown
-        # it hid the turn (review of the Руфус compaction fix, P2-3).
+        # it hid the turn (review of the compaction fix, P2-3).
         "thinking_drop",
         # The same review, again metadata that hid every turn it was in: the CLI
         # marks stripped thinking blocks right after a compaction summary
@@ -116,7 +116,7 @@ CONTINUATION_ATTACHMENT_TYPES = frozenset(
         "read_truncation_notice",
         # Claude 2.1.280 renders these as meta reminders (isMeta), never as user
         # input. silent_turn_reminder follows the reply receipt; unknown, it hid
-        # Мартин's turn on 22.09: the answered head stayed «started» and the
+        # One agent's turn on 22.09: the answered head stayed «started» and the
         # client's next question waited 1 h 40 min behind it.
         "silent_turn_reminder",
         "batching_reminder",
@@ -129,7 +129,7 @@ CONTINUATION_ATTACHMENT_TYPES = frozenset(
 # Позначки рантайму, які Claude Code пише окремими записами ВЕРХНЬОГО рівня,
 # а не вкладеннями. Кожна невідома тут обриває обхід ланцюга ходу: хід стає
 # невидимим, відповідь не доставляється, голова черги лишається «started»
-# (Кнопа Кирила, 15.09 — last-prompt/mode/permission-mode/queue-operation).
+# (one agent, 15.09 — last-prompt/mode/permission-mode/queue-operation).
 # Це продовження ходу, а не носій нового запиту, і доказом доставки не є.
 CONTINUATION_EVENT_TYPES = frozenset(
     {
@@ -428,7 +428,7 @@ def terminal_result_predicate(
 
     A background result is answered in its callback's response turn, which
     tg-context-inject binds without a turn-message row, so its original
-    turn_id is no longer the latest one (22.09, Мартин: the answered head
+    turn_id is no longer the latest one (22.09, one agent: the answered head
     stayed «started» for three hours). There only a receipted final answer or
     an explicit no_reply counts.
     """
@@ -529,7 +529,7 @@ def complete_started_delivery(
                 "SELECT 1 FROM telegram_silent_deliveries WHERE delivery_id=?", (delivery_id,)
             ).fetchone()
             # A message the receiver already closed as terminal leaves nothing to settle: refusing
-            # the Stop only made the model repeat no_reply 9 times (Кнопа 29.09 07:55, 14:48). A
+            # the Stop only made the model repeat no_reply 9 times (one agent 29.09 07:55, 14:48). A
             # paused or resuming request with no row is still live and stays open (Codex, task 47).
             terminal = binding is not None and connection.execute(
                 "SELECT 1 FROM delivery_results WHERE delivery_id=? AND turn_id=? AND session_id=? "
@@ -888,7 +888,7 @@ def newest_active_assistant(events: list[object]) -> dict | None:
 def runtime_task_origin(origin: object) -> bool:
     """The CLI's own background-task notice, whatever else its origin carries.
 
-    CLI 2.1.284 added "producer": "session-task" (Кнопа, 29.09 12:24 UTC). The exact
+    CLI 2.1.284 added "producer": "session-task" (one agent, 29.09 12:24 UTC). The exact
     dict no longer matched, a completed task stayed unread and Stop was refused 9 times
     in a row after the final answer. A notice naming a channel server is never the runtime.
     """
@@ -970,10 +970,10 @@ def listed_event_disposition(event: dict) -> tuple[str, object, object]:
 # 29.09, the owner's rule: a person reaches this bot only inside a Telegram channel
 # envelope. Every other record is the CLI's own bookkeeping, whatever it is called,
 # so a kind missing from the lists above continues the turn instead of hiding it.
-# Each new name used to leave an answered head «started» (Кнопа 24.09 «Usage limit
-# reset», 28.09 hook_cancelled; Кеш 26.09). A system record is the CLI's own notice
+# Each new name used to leave an answered head «started» (one agent 24.09 «Usage limit
+# reset», 28.09 hook_cancelled; one agent 26.09). A system record is the CLI's own notice
 # even when it quotes an envelope: a message blocked by a hook never reached the model
-# and the receiver delivers it again (Кнопа 27–28.09, 6 turns hidden). A record of any
+# and the receiver delivers it again (one agent 27–28.09, 6 turns hidden). A record of any
 # other kind that quotes an envelope where we do not read one stays ambiguous, and so
 # do a user record the lists do not know and an attachment of a person's media (the kit's
 # contract in test_user_photo_stops_the_search_on_purpose): either may be someone typing
@@ -1005,7 +1005,7 @@ def ancestry_parent_uuid(event: dict, visited: set[str] = frozenset(), known: di
             # CLI 2.1.273+ may write the kept tail of a compaction only after the
             # boundary, under the summary, while logicalParentUuid names it, so the
             # walk returns to it. The turn goes on before the boundary at the nearest
-            # kept message not walked yet, in the order the CLI relinks them (Руфус
+            # kept message not walked yet, in the order the CLI relinks them (one agent
             # 26.09: a compaction inside the turn hid it; the head waited two hours).
             # A logical parent the CLI never wrote (an empty hook result, a progress
             # record) is crossed the same way.
@@ -1531,7 +1531,7 @@ def receipted_elsewhere(result: dict, chat_id: str, delivery_id: str) -> bool:
     """The receiver's receipt of `sent (id: N)` names another request.
 
     The receiver binds an implicit reply to whichever request it resolves, so
-    tool input alone cannot prove the origin (Кнопа, 25.09: a reply receipted
+    tool input alone cannot prove the origin (one agent, 25.09: a reply receipted
     to 23269 retired 23271). No receipt yet keeps the credit: a slow receipt
     write must not hold a real answer.
     """
@@ -1655,7 +1655,7 @@ def delivery_is_newer_than_last_incoming(events: list[object], chat_id: str,
     Гонка запису: транскрипт дописується на диск не миттєво, і в момент Stop
     останнього ходу в файлі може ще не бути. Тоді розбір ланцюга бачить
     попередній хід — той, де доставка була, — і мовчазний хід проходить. Так
-    19.08 Кеш двічі написав відповідь власнику й не надіслав її.
+    19.08 один агент двічі написав відповідь власнику й не надіслав її.
 
     Це порівняння не залежить від того, чи долетів останній запис: якщо після
     останнього вхідного немає успішної доставки, хід завершувати рано.
@@ -1761,7 +1761,7 @@ def observation_only(turn_events: list[dict], result_events: list[object] | None
     something up and then had nothing worth saying is still only observing.
     Requiring zero calls jammed the FIFO instead — a group turn with 22
     completed calls ended in NO_REPLY, the head stayed «started», and every
-    later message queued behind it (Кнопа Кирила, 15.09). Results are looked
+    later message queued behind it (one agent, 15.09). Results are looked
     for in `result_events` (the whole transcript) when given: a turn that ends
     on the no_reply call itself keeps its result outside the ancestry.
     """
@@ -1785,7 +1785,7 @@ def observation_only(turn_events: list[dict], result_events: list[object] | None
             # refused or a command the format enforcer rejected is still
             # observation; counting every error as a failed send blocked NO_REPLY
             # nine times in a row until the CLI cut the turn, and the head stayed
-            # «started» (Кнопа Кирила, 17.09).
+            # «started» (one agent, 17.09).
             if block.get("is_error") is True and identifier in sends:
                 failed = True
     if failed:
@@ -1928,7 +1928,7 @@ def native_request_events(events: list[dict], turn_events: list[dict], delivery_
 def clis_own_tool_call_task(hook: dict, task_id: str) -> bool:
     """True for a tool call the CLI moved to the background itself, which no request registered.
 
-    Арти, 02.10.2026: the CLI moved a Telegram reply that was uploading two 49 MB videos to the
+    One agent, 02.10.2026: the CLI moved a Telegram reply that was uploading two 49 MB videos to the
     background and reported its failure in a task notice with no tool-use ID. Read as a worker's
     callback nobody owned, it refused Stop twice after the answer had gone out. The CLI names
     that kind of task «k» and eight characters; a worker's callback of any other shape, and
@@ -2095,7 +2095,7 @@ def native_background_work(events: list[dict], turn_events: list[dict], delivery
                 continue
             if call.get('name') == 'TaskStop':
                 # A task the model stopped itself has nothing left to wait for; no
-                # callback may ever come for it (Пара, 23.09.2026: eight blocks).
+                # callback may ever come for it (one agent, 23.09.2026: eight blocks).
                 if not native:
                     try:
                         value = json.loads(text_of(result.get('content')))
@@ -2146,7 +2146,7 @@ def native_task_deferred(hook: dict, delivery_id: str | None, task_ids: list[str
     """A confirmed progress receipt may defer the request to one of its own pending native tasks.
 
     The receipt holds one task. With several, that task's callback reopens the
-    request, and the rest are checked again then (Пара, 23.09.2026: two workers
+    request, and the rest are checked again then (one agent, 23.09.2026: two workers
     for one request, eight blocks while exactly one task was required).
     """
     if not delivery_id or not task_ids or not hook.get('session_id') or not os.environ.get('TG_DELIVERY_STAMP'):
@@ -2154,7 +2154,7 @@ def native_task_deferred(hook: dict, delivery_id: str | None, task_ids: list[str
     # A deferral holds, whichever turn recorded it, until the task's callback or a
     # recovery claim resets its row, or a restart changes the stamp. Another
     # request's callback turn follows the newest carrier, whose progress is older
-    # (Мартин, 23.09.2026: 170 s and 310 s of waiting for an existing deferral).
+    # (one agent, 23.09.2026: 170 s and 310 s of waiting for an existing deferral).
     try:
         with sqlite3.connect(f"file:{telegram_state_dir() / 'messages.db'}?mode=ro", uri=True, timeout=0.2) as conn:
             return conn.execute(
@@ -2409,7 +2409,7 @@ def completed_visible_callbacks(
                     (delivery_id, session, stamp),
                 ).fetchone()
                 # The request had ended before this worker returned: no reply can prove anything
-                # under it any more, and a refusal only repeats (Сорька, 01.10: 41 times).
+                # under it any more, and a refusal only repeats (one agent, 01.10: 41 times).
                 if (result is not None and result[3] in ('complete', 'no_reply', 'cancelled', 'failed')
                         and result[9] and result[9] <= observed_at):
                     continue
@@ -2424,7 +2424,7 @@ def completed_visible_callbacks(
                 if receipt is None:
                     return False
                 # A final given after the return proves it, its reply receipt above being after the return too,
-                # whether or not the turn that gave it was recorded (Мартин, 05.10: response_turn_id stayed NULL
+                # whether or not the turn that gave it was recorded (one agent, 05.10: response_turn_id stayed NULL
                 # and every Stop of that turn was refused, 157 times by morning).
                 final = result[3] == 'complete' and (
                     result[5] == turn[0] or (result[9] is not None and result[9] >= observed_at))
@@ -2806,7 +2806,7 @@ def evaluate_stop(hook: dict) -> None:
             return
         # This Stop is accepted either way. Keep the head, but leave evidence:
         # an invisible turn is how an answered head stayed «started» for hours
-        # while every watchdog stayed quiet (22.09, Мартин).
+        # while every watchdog stayed quiet (22.09, one agent).
         record_unsettled_stop(hook, targets, 'turn not visible in the transcript')
         return
     events, turn = current
@@ -2875,7 +2875,7 @@ def evaluate_stop(hook: dict) -> None:
                 # The old transport head was released by its first progress
                 # receipt; this callback still owes a result but has no head to
                 # remove. A separate new input needs its own disposition; once
-                # every input has one, main() releases them (Руфус 26.09, 10290).
+                # every input has one, main() releases them (one agent 26.09, 10290).
                 if not targets or terminal_targets:
                     return
                 block_delegation(
@@ -3027,7 +3027,7 @@ def evaluate_stop(hook: dict) -> None:
         # work is read and no shell send is ambiguous, and the nearest carrier
         # was answered or silenced in an earlier turn: nothing in this turn is
         # open. Its reply is receipted to the callback's request, which must not
-        # be held against that carrier (Руфус 26.09, 10269's loop).
+        # be held against that carrier (one agent 26.09, 10269's loop).
         return
 
     if delivery_id and not current_silence and successful_delivery(
@@ -3087,7 +3087,7 @@ def evaluate_stop(hook: dict) -> None:
         return
 
     # The answer went into another chat. The closing remark about that send is
-    # not this person's answer (Кнопа, 07.09: the remark would have been all
+    # not this person's answer (one agent, 07.09: the remark would have been all
     # this chat got, and the request would count as answered).
     other_chats = {other for event in turn_events for block in content_blocks(event)
                    for other in delivery_attempt_chat_ids(block)} - {chat_id}
@@ -3102,7 +3102,7 @@ def evaluate_stop(hook: dict) -> None:
     # ... while you were working ... After completing your current task, decide
     # whether/how to respond", so the closing text belongs to the work before it.
     # Forwarding that text, or asking to rewrite and send it, repeated the
-    # previous reply and settled the newcomer with it (Мартин 04.09, Максимус 09.09).
+    # previous reply and settled the newcomer with it (one agent 04.09, one agent 09.09).
     # A resend the new message itself asks for (an empty bubble) is its answer.
     if queued_carrier and not stop_hook_active:
         newcomer = ", ".join(f"{name}={value}" for name, value in (

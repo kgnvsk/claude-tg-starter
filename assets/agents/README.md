@@ -35,7 +35,7 @@
     ---
     name: reports
     description: Підготовка звітів за наданими матеріалами.
-    disallowedTools: mcp__plugin_telegram_telegram, mcp__corporate
+    disallowedTools: Agent, mcp__plugin_telegram_telegram, mcp__corporate
     model: opus
     permissionMode: bypassPermissions
     ---
@@ -47,6 +47,9 @@
 
     ## Як це робиться тут
     - <дата> — <перевірений спосіб виконання>
+
+`Agent` серед заборонених — щоб помічники були одного рівня: велику роботу ділить і роздає сам бот. Помічник, який
+звів би своїх, лише додає ще одну передачу: так довше й дорожче.
 
 Щоб правила не стали смітником:
 

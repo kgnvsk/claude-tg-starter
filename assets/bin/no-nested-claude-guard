@@ -4,7 +4,7 @@
 Hard DENY for any Bash command that would spawn a SECOND Claude Code instance
 on this box. A nested `claude` re-spawns all MCP servers, and the telegram
 plugin's stale-PID replace logic then SIGTERMs the live bun poller → the bot
-goes mute until healthcheck revives it (1-2 min). This already killed Cash on
+goes mute until healthcheck revives it (1-2 min). This already killed one agent on
 2026-06-25 (ran `claude mcp list` on a "add blender mcp" task and self-killed).
 
 It inspects the FIRST executable of each pipeline/sequence segment (skipping
@@ -20,7 +20,7 @@ Denies interactive nesting and every `claude mcp …` invocation. The non-sessio
 the telegram plugin inert, so the nested session cannot reach the poller. It is
 how auto-publisher has run in production since June and how scheduled agent
 tasks (RUN=1) execute. Interactive nesting and `claude mcp …` stay blocked —
-the latter is what killed Cash on 2026-06-25.
+the latter is what killed one agent on 2026-06-25.
 
 The matching CLAUDE.md rule ("НИКОГДА не запускай claude mcp …") is the soft
 guard; this hook is the hard backstop the model can't talk itself past.
@@ -28,13 +28,13 @@ guard; this hook is the hard backstop the model can't talk itself past.
 It also blocks a wait loop that can never end: `while pgrep -f X` / `until ! pgrep -f X` whose own
 command line contains X. The CLI runs the command through `bash -c "<command>"`, so `pgrep -f X` finds that
 very shell and the loop spins for days, keeping the agent «busy» so its update and receipts switch never
-start (Руфус 6 days, Сорька 9 days, Провік, 01.11.2026). Such a pgrep always finds its own shell, so inside a
+start (one agent 6 days, one agent 9 days, one agent, 01.11.2026). Such a pgrep always finds its own shell, so inside a
 loop (condition, body or $( )) it never ends or ends at once; it is refused in any syntax. The bracket form
 `[x]yz`, a PID wait, an exact `-x` command line and `-P "$$"` in a command that is just the loop pass.
 
 It also keeps the session that answers people from waiting in the foreground. A while/until/for loop that
 sleeps, or sleeps adding up to more than a minute, keep the turn open, and the receiver holds every new message
-until the turn ends: Руфус polled his own background retry for up to 10 minutes and his owner's five messages
+until the turn ends: one agent polled his own background retry for up to 10 minutes and his owner's five messages
 waited (01–02.11.2026). Such a wait is refused there with the way out: the same command with
 run_in_background=true, then end the turn and answer on the task notification. A worker's call (agent_id), a
 headless scheduled or nested run (ATARAX_SUPPRESS_TELEGRAM=1), a background command, a Bash timeout of at most
@@ -42,14 +42,14 @@ headless scheduled or nested run (ATARAX_SUPPRESS_TELEGRAM=1), a background comm
 counts. It reads sleep polling only, not every wait: `tail -f`, `read -t`, `wait` or a path-qualified timeout pass.
 
 An rm target that the CLI stops on for dangerous-delete confirmation in an unseen terminal is refused first, so
-the chat does not go silent (Mani, 03.11.2026). Measured on CLI 2.1.317: a bare `*` (the current folder),
+the chat does not go silent (one agent, 03.11.2026). Measured on CLI 2.1.317: a bare `*` (the current folder),
 `$VAR/` followed by a glob, another variable, a slash or nothing (`"$OUT"/*`, `"$DIR/$FILE"`), `$VAR/` plus a
 top-level folder name (`"$X"/tmp`), a whole `$(…)` or backtick target, a relative `…/*` with `..`, and a
 relative `…/*` after a `cd` the CLI cannot follow (an expansion, `~`, `..`, a glob, a flag or a folder that does not exist yet). `"$OUT"/frames/*`, `~/x/*`,
 `./v/*`, `*.png` and `frames/*` after `cd` into an existing folder of the session run without a question and pass.
 A `cd` to a folder outside the session's folder, by its real path, is one the CLI cannot follow either: CLI 2.1.280,
 2.1.317 and 2.1.352 all asked for `cd /home/agent/work/x && rm -f out/*` with the session in the vault, and a
-`mkdir` before the rm changed nothing (Yasha Creative 18–19.12; probe against a fake model 20.12.2026). The way out
+`mkdir` before the rm changed nothing (one agent 18–19.12; probe against a fake model 20.12.2026). The way out
 is a new `mktemp -d` directory, or the full path in rm itself with every variable as `${VAR:?}`. Other targets
 still go through Claude's own deletion checks; this is a narrow liveness guard, not a replacement for them.
 

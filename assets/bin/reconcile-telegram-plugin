@@ -28,10 +28,12 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "522dae98a8a61ba18983ff9e5b0af82e155da0e21e66bb79518a1b2300b26835"
+    "002dcc72388923a46fe6a000642806e225795698205e001d2e4d531d7fa82940"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # 7ff416452338 The owner's «✅» in a group wakes the agent; three false refusals gone
+        "522dae98a8a61ba18983ff9e5b0af82e155da0e21e66bb79518a1b2300b26835",
         # The 0e415e0af843 receiver with the fixes one agent got by hand by 21.12.2026, and the same with this press.
         "544c82e8bc2f53690f421e78dca3cd43e982adddfc599468c911eb8aed050229",
         "5757212b40189403186b3b03958c118f0d91664143be821b3956d8eb9917b695",
@@ -149,7 +151,7 @@ PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
         "5f472988da96806026c63a18f6c593a98695b9d5205b10583aaf46cc2aa4aac1",
         # 6fbcfc49bb78 Owner host: an idle conversation is compacted the way the interactive
         "01e4c502904fd6a3ae01f37000d62b6bd5258e082823cdc45eb48b8bef90db23",
-        # backport/idle-compaction-852a3921: idle compaction on 852a392131f3, hand-kept Arti and Marketing (15.11)
+        # backport/idle-compaction-852a3921: idle compaction on 852a392131f3, hand-kept several agents (15.11)
         "b39fa01fd57b9ede8da94fcac18f32aaefe30ad5adc9e06a0126afd469ab5c4a",
         # d0d7106b1c81 Company mode: the card names the person by @username; «Дати доступ» al
         "590f10447168a407946a9c087222e12ea7b62e1de8e3caf2c527914d67a6f51d",
@@ -177,7 +179,7 @@ PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
         "be6d0b9bb8e782670c7a9a9356f88826b740c0c968fd76f8a98054155cc60d70",
         # 5056be176c5e A reply carries the part the person selected; read only when the message has one (#470)
         "0f778bb173fb6b1e7c5875216b126e8b5c40eefcb19ee4b37f08cf6358ee29d9",
-        # 0baa6d97036b receiver: a normal turn after a limit ends every limit wait (Volchenko 11.11) (#469)
+        # 0baa6d97036b receiver: a normal turn after a limit ends every limit wait (one agent 11.11) (#469)
         "d824b9f88e59f6b3e67e43abff18f9d81a2cbb0047dac81895e8d5decfed569e",
         # 9359bd0f35ce A long typed text that Telegram split stays one request (#464)
         "93beaf92223f1267e33b16e2a5cf840c4331f13c68298c2f628ee9c594f9cd29",
@@ -205,7 +207,7 @@ PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
         "8e838d64a091df3e04e45434ff0c97fb1cc7851064b5794f403aec32a31c8181",
         # 92ea9aa92283 Company answers never show raw markup: whole rich answers, clean cuts
         "26420f5bb81b221bf1a168903bf5111d82d2dfb96e72a8f2cc89af2605a85fe3",
-        # fca97ad89851 Arti's week of errors: WhatsApp reconnects and tells its state, wa-lin
+        # fca97ad89851 one agent's week of errors: WhatsApp reconnects and tells its state, wa-lin
         "c866d3f591cabab09b5b4f949e218e7d59cdde07d8011cc1b633c5485060ba81",
         # 9caff25eafa1 Merge pull request #446 from kgnvsk/feat/russian-company-cards
         "7301cb43178d84229ad58b595bf49014fea566ee9872a576067693de84341975",
@@ -273,17 +275,17 @@ PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
         "4295bd45a05b2f5b7fcd14e85dad3cd2df609f340542f649d10631ddc81407b2",
         # The golden before settling confirmed answers after StopFailure.
         "24b519be932cdc9df592391e2835830a16f9b49973420d11fbc3aafc28069ca0",
-        # Cash's receiver after the reviewed local Bot API transport overlay of 27.10.2026 (never committed).
+        # One agent's receiver after the reviewed local Bot API transport overlay of 27.10.2026 (never committed).
         "2f879a714d474b82ae2f3b3852ec44524f1e3471a3e06c0eecbe7b7f12339359",
-        # Cash's receiver before that overlay: his 15.10 access-card canary build (never committed).
+        # One agent's receiver before that overlay: his 15.10 access-card canary build (never committed).
         "4bd607fb7bb6d089f91bc18bacd2d73044190ca745b7fd15062808b230b74c74",
-        # Arti's hotfix of 18.10.2026: the 15.10 golden with company chats taking any file (hotfix/arti-any-file-20261018). (main line, merged 29.10)
+        # One agent's hotfix of 18.10.2026: the 15.10 golden with company chats taking any file (hotfix/agent-any-file-20261018). (main line, merged 29.10)
         "1aadf8c4cf422289baf542e238018bee507760c73987dcec601e763157c2d9f6",
         # Local Bot API backport on an earlier supported runtime. (main line, merged 29.10)
         "1d0ca4b50d0aa5369fe26ee039d0e8c705d4c1b0521e9b379102aca3aa46b551",
         # Unreleased ingress candidate before durable restart holds and cleanup isolation. (main line, merged 29.10)
         "6c8ec6f7e1446037c6ee114776d247c2cf43ec59c5c6f5155b3b1e66908db57d",
-        # Arti's hotfix of 18.10.2026 as installed: late photos come as all pictures or all files. (main line, merged 29.10)
+        # One agent's hotfix of 18.10.2026 as installed: late photos come as all pictures or all files. (main line, merged 29.10)
         "c6c7b9b99952e1c46238a6268aca9d623bdc3fc006023c551d6d9cf8464904ca",
         # 90ea4365698f Merge pull request #369 from kgnvsk/fix/ira-business-capabilities-2026
         "79ad90003f08b1adb7d7d25d3f24baf576b8f3af78d443493f98fdd1fade9fbb",
@@ -351,21 +353,21 @@ PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
         "08b881acb63e35901fd4e8d57202f3fe98da244b8678b6f835d2f539a40c5101",
         # 83b9f17c4397 Merge pull request #345 from kgnvsk/fix/worker-read-pages-20261022
         "d5e1eda1114fb473579b555a2e1b7b4dc4c1259f54ad66468eb3a499c72b778b",
-        # 25c55480c9c7 Merge pull request #335 from kgnvsk/fix/arti-lean-reads-20261022
+        # 25c55480c9c7 Merge pull request #335 from kgnvsk/fix/agent-lean-reads-20261022
         "ef3b4172813d3eaeae0bc603d042378479ea846b46ea20daa90450920046a565",
-        # c62f7dad72fb Merge pull request #334 from kgnvsk/fix/arti-group-publish-and-rule-co
+        # c62f7dad72fb Merge pull request #334 from kgnvsk/fix/agent-group-publish-and-rule-co
         "06bf5fc622284d1ccb01948b5462d5083e48c6ea01e2561fd77d1e5547eec469",
         # b7e33a303ffe Codex, круг 2: повний звід через інструмент (full), суворі параметри,
         "adb39457f54ddda99a0e131ee46c9d11d702abe3d022fafe9658757c7cf6433c",
-        # 26889902606d Арті читає контекст інструментом read_answer_context: сторінка ціла, о
+        # 26889902606d один агент читає контекст інструментом read_answer_context: сторінка ціла, о
         "655f10a6ca2c4e462e6db3ef0eab6150b027e9a1b9bfcc256725063396eb0d31",
-        # aeb525f5ec73 Merge pull request #331 from kgnvsk/fix/arti-fix-all-20261021
+        # aeb525f5ec73 Merge pull request #331 from kgnvsk/fix/agent-fix-all-20261021
         "73dd9d424855b1738fb6029bb1f6838dd8ec16cd1a6376d6f6bcf7702c580e16",
-        # eed9046c2412 Арти, пакет 2: одна розмова в групі, спільна тека, сторож фільтра безп
+        # eed9046c2412 пакет 2: одна розмова в групі, спільна тека, сторож фільтра безп
         "261e747aa729b874cadcc9ca07c0d9c7d94d93245585212f6eb2d655461720bf",
         # d72bac34496d Merge pull request #330 from kgnvsk/codex/local-botapi-20261021
         "1210ed621b94cf0d967f37cba1b2ae6d3ec76dd620bd6fcc356347328d694ea5",
-        # a8a197713229 Merge pull request #329 from kgnvsk/fix/arti-20261021
+        # a8a197713229 Merge pull request #329 from kgnvsk/fix/agent-20261021
         "dbcb1c0c96061e5a444100ae9ff3c6097ff0706103d865f0d4ea8c1e9c7f2fe8",
         # ef231bccb00b fix(telegram): advertise the active file transport limits
         "5256731c1a0e698c915a00bc4fbe40e373c39af3c0c1c56cf032805443a5642b",
@@ -419,9 +421,9 @@ PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
         "02234108898d0b57eedf3f3196c8f29b8d7b30ec9f9973c6d7c49996b8809841",
         # 1117e22cc64b Компанійні чати на локальному Bot API: файли до 2000 МБ і будь-якого т
         "a02c4c783b54f831a9813c19978b1958046b674ef26ba6dd26c5e8daaa7bb181",
-        # The 28.10.2026 backport before company chats took local files of any size (Arthur's agents).
+        # The 28.10.2026 backport before company chats took local files of any size (one agent's agents).
         "56878b2bf2edbca53373611a1950c17fadfd7dc61ee899197e16dc4877221ff8",
-        # Release 2026-10-11.6fc7d3f10200 before its local Bot API backport (Arthur's agents, 28.10.2026).
+        # Release 2026-10-11.6fc7d3f10200 before its local Bot API backport (one agent's agents, 28.10.2026).
         "be6db90670ed94a7566b36fad7b8ca6be2df635ee3da6fe45362b8c751247b27",
         # The golden before background workers release the closed carrier without completing its result.
         "7a994af355c3601eb1e331ae92f987c30d7aa0cfecedf7bdc15e8a6540069e77",
@@ -463,9 +465,9 @@ PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
         "1f214052ab6f39acd3a3a3558e74fa7e98d7e3fe3adaddf96f36fd70dae5b8f8",
         # The golden before scoped standalone attachment continuation without re-admitting album parts.
         "0aa2a7ec48e3b69a2a6901d2f0657ff24c5951ece5fb4bbcc72b362c326095e1",
-        # The golden before a file right after a company mention reached the request (Manzik, 05.10.2026).
+        # The golden before a file right after a company mention reached the request (one agent, 05.10.2026).
         "728da1903abb7526cbf14f42a53cad075f782d6f3e04b5cf64c0d7446b287db1",
-        # The golden before the agent could delete and pin messages (Арти, 05.10.2026).
+        # The golden before the agent could delete and pin messages (one agent, 05.10.2026).
         "319e37685acd2b6548c68984ee49eaf0943a21dbe6c6d79a5d8617181fcf6541",
         # The golden before company answers render formatting and rich messages (owner, 05.10.2026).
         "f3ff61971f1afbc8d12b62ddf968f4e3ddc862b16963ff109d3c1db4b9a5c709",
@@ -596,7 +598,7 @@ PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
         "e3c23a9c3976f33f2db2aca8215f73c21ffe077d1e682690ec2420781e067aee",
         # ff980cb52572 Under the receiver, stop a silent worker, or one that three refused fi
         "447473a8cd420b0c5ea4ef0ab81c7d3eea3ea5a6de5233c414f1320c144744a0",
-        # e1ec61ac3dad Merge K 34e6a75e: the Rufus replay fix and the company-session photo i
+        # e1ec61ac3dad Merge K 34e6a75e: the replay fix and the company-session photo i
         "cb748cef1ef33d8ce39f812ce67117736749350acc65474044a0e641631e1066",
         # 4bce8beeea40 Register a worker again when progress names it after its round ended u
         "9434fa12a86a086d086979cf112dcfea98c45aa90088a5206ece1820af41909f",
@@ -800,7 +802,7 @@ PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
         "42b81d0ad782c46d79cc75140a31ecc4d9b09cfd72da06c676115f058773e716",
         # The golden before short Telegram group join greeting.
         "598581bb12098fe8d1c3403841a0cf09f17e891674a13d7bc75a0419d794b195",
-        # Jeff's reviewed 25 Sep direct-poller hotfix: exact 8ed378e9 preimage
+        # One agent's reviewed 25 Sep direct-poller hotfix: exact 8ed378e9 preimage
         # plus the three intake/shutdown hunks, before his full kit upgrade.
         "4c908816bec4a94df59af81801d1b8f9945b3d3a4700c6ee37f4420fe927c501",
         # 577977dd5729 Retry failed Telegram intake without advancing poll offset.
@@ -1594,7 +1596,7 @@ def _atomic_replace_server(
             or source_metadata.st_nlink != 1
         ):
             raise _fail("server.ts Telegram plugin має небезпечного власника або права")
-        # Jeff's private cache uses 0600. An update must not make it public.
+        # One agent's private cache uses 0600. An update must not make it public.
         replacement_mode = (
             0o600 if stat.S_IMODE(source_metadata.st_mode) == 0o600 else 0o644
         )

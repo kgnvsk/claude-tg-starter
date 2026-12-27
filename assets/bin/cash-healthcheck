@@ -28,7 +28,7 @@ SERVICE_RESTARTED=0
 STAMP="$H/logs"
 # Every project the agent works in, not one guessed path: an agent that does most
 # of its work in another project directory read as idle here, which cleared the way
-# for an immediate restart of a busy bot (Cash 2026-07-29).
+# for an immediate restart of a busy bot (one agent 2026-07-29).
 SESS_DIR="$H/.claude/projects"
 
 # Linux exposes the channel child as only `bun server.ts`; the plugin path lives
@@ -279,7 +279,7 @@ fi
 # busy watchdog, but it holds the lifecycle lock for under a minute (its
 # restart action is capped at 40 s): ten minutes are five ticks, fifteen
 # probes in a row. Silent that long it is dead, and waiting on it held chats
-# for hours (Menni 28.08, Mani 01.09, Yasha 01.09 and 04.09). Past the ceiling
+# for hours (one agent 28.08, one agent 01.09, one agent 01.09 and 04.09). Past the ceiling
 # its stateless --limit-until reads the limit errors in the transcripts: each
 # holds recovery until its own reset, or five hours when the reset cannot be
 # read, unless the account answered since. The request left waiting is
@@ -333,8 +333,8 @@ AUTH_ESTABLISHED="$H/.claude/auth-established"
 # starts renewing the login inside `claude auth status` when the access token is in its last five
 # minutes (or past them) and exits without waiting for the answer: the server has already replaced
 # the refresh token, the new one is lost with the process, and the next renewal is refused and wipes
-# the login. Run every 2 minutes on an idle bot, that check was the first to renew — Арти, Сорька,
-# Лилу, Мартин, Манзик lost their logins 8 hours after logging in (02–04.10.2026); 2.1.280 does not
+# the login. Run every 2 minutes on an idle bot, that check was the first to renew — two agents,
+# Several agents lost their logins 8 hours after logging in (02–04.10.2026); 2.1.280 does not
 # renew there. The CLI is asked only when the file holds no live login (wiped, missing, a key or an
 # env token): with nothing to renew, asking spends nothing.
 claude_login_on_disk() {
@@ -548,7 +548,7 @@ DEVELOPER_TOLD_PY
 
 # notice KEY UKRAINIAN [NAME=VALUE...]: the text in the owner's notice language (OWNER_NOTICE_LOCALE) from the
 # kit's catalog next to this script, the way cash-reminder-tick loads it. Ukrainian stays the default and the
-# fallback whenever the catalog fails to load: an empty alert would be lost (owner, 02.11.2026: Brodsky in Russian).
+# fallback whenever the catalog fails to load: an empty alert would be lost (owner, 02.11.2026: one agent in Russian).
 notice() {
     python3 - "$(dirname "${BASH_SOURCE[0]}")/agent_notice_locale.py" "$H" "$@" <<'NOTICE_PY'
 import importlib.util
@@ -652,15 +652,15 @@ alert() {
     # in a second — with a provider refusal instead of an answer (a model this
     # CLI does not know, a revoked key). No restart fixes it; only the owner can.
     # answered-unsettled: the answer went out, the request still holds the
-    # queue and nothing here may remove it (22.09, Мартин: 1 h 40 min).
+    # queue and nothing here may remove it (22.09, one agent: 1 h 40 min).
     # malformed-tool: the restart that would clear a broken tool-call loop failed.
     # vault-sync-failing: the notes have had no history and no backup for hours, and
     # vault-sync's own log was the only place that said so (03.10.2026: 11 days).
     # whatsapp-unlinked: WhatsApp dropped the owner's linked server; nothing is read
-    # or sent there until he links it again (Арти, 09.10.2026: twice in a day, and he
+    # or sent there until he links it again (one agent, 09.10.2026: twice in a day, and he
     # learned it from a stopped broadcast).
     # whatsapp-offline: the server is still linked, but its bridge has had no WhatsApp for a quarter of an hour and
-    # did not come back by itself (Арти, 06–07.11.2026: 13.5 hours, nobody told).
+    # did not come back by itself (one agent, 06–07.11.2026: 13.5 hours, nobody told).
     # login-ending is actionable by the account holder before the first possible expiry.
     case "$key" in browser-down|crash-loop|low-disk|service-down|stuck-escalate|corporate-paused|corporate-unavailable|limit-detector-silent|api-error-turns|answered-unsettled|malformed-tool|vault-sync-failing|login-ending|whatsapp-unlinked|whatsapp-offline) ;; *) return 0 ;; esac
     if [ -n "$scope" ] && ! [[ "$scope" =~ ^-?[0-9]+_[0-9]+$ ]]; then
@@ -884,7 +884,7 @@ fi
 # The restart offers the saved request to the model again, so nobody is asked to
 # repeat it. A restart that failed is for the operator, never for the chat the
 # turn came from: a guest, a team group, people talking to each other (amy 12.09,
-# Пара 22.09, Кнопа 15.09).
+# One agent 22.09, one agent 15.09).
 MALFORMED_TOOL_MARKER="$STAMP/malformed-tool-restart.json"
 if [ -s "$MALFORMED_TOOL_MARKER" ]; then
     MALFORMED_TOOL_PROCESSING="$MALFORMED_TOOL_MARKER.processing-$$"
@@ -963,7 +963,7 @@ if ! sudo systemctl is-active "$SVC" >/dev/null 2>&1; then
             ;;
     esac
     if [ "$(( $(date -u +%s) - service_down_since ))" -ge "${SERVICE_DOWN_ALERT_AFTER:-300}" ]; then
-        # Told once, the owner needs no copy every 10 minutes (Bobby, 24.11.2026: twelve in two hours).
+        # Told once, the owner needs no copy every 10 minutes (one agent, 24.11.2026: twelve in two hours).
         alert "service-down" "$(notice health.service_down 'Я не можу запуститися вже кілька хвилин, і автоматичний старт не допомагає. Напиши нам.')" 21600
     fi
 else
@@ -991,7 +991,7 @@ AUTH_STATUS=$(claude_auth_status)
 if printf '%s' "$AUTH_STATUS" | grep -Fq '"loggedIn": true'; then
     CLAUDE_AUTHENTICATED=true
     # A live login ends the outage its automatic link belonged to, however it came back
-    # (link, /relogin, Novsky): the next outage gets a link of its own (AALL, Лилу 03.10).
+    # (link, /relogin, Novsky): the next outage gets a link of its own (two agents 03.10).
     rm -f "$H/.claude/auth-rescue-auto-attempts"
     # Keep a gap even if the first notice was only just delivered.
     LOGIN_ENDING=$(login_ending_text)
@@ -1036,7 +1036,7 @@ if ! telegram_poller_alive; then
         # long task. Recovery becomes near-invisible without risking work-in-progress.
         # Busy = any session-jsonl write in the last 20 min, NOT 60s: a long tool
         # call (codex/video render) writes nothing while working, so a short window
-        # reads a busy turn as idle and the restart kills it (Mani 2026-07-16).
+        # reads a busy turn as idle and the restart kills it (one agent 2026-07-16).
         # Idle box: restart 60s after bun death (fast, invisible). Busy box: defer
         # to a 20-min cap — the turn still delivers via the tg-send fallback, and
         # unconfirmed Telegram updates redeliver after the restart anyway.
@@ -1088,7 +1088,7 @@ if [ "$DISK_PCT" -lt 10 ]; then
 fi
 
 # 8b. Vault autosave. vault-sync writes one line per run and nothing else said it failed: a note
-# name read as a key stopped Volodymyr's autosave for 11 days and Максимус's and Руфус's for a week
+# name read as a key stopped one owner's autosave for 11 days and two others' for a week
 # (03.10.2026). Six hours of failed runs since the last success is told once a day, in plain words.
 vault_sync_stall() {
     local limit=""
@@ -1140,7 +1140,7 @@ for line in lines:
         first = code = None
 # A streak is told only while vault-sync still runs. The V2 kit runs it only by hand (VAULT_SYNC_MANUAL=1); copies are
 # agent-github-backup's. A streak left over from before the move has had no run for over a day, so it is not news
-# (Руфус, 02.11.2026: his 22.09 kit's failures since 31.10 would have been told once a day forever).
+# (one agent, 02.11.2026: his 22.09 kit's failures since 31.10 would have been told once a day forever).
 now = datetime.datetime.now(datetime.timezone.utc)
 if first is None or (now - first).total_seconds() < 6 * 3600 or (now - last).total_seconds() > 24 * 3600:
     sys.exit()
@@ -1239,7 +1239,7 @@ digest = hashlib.sha256(f"{index}:{token}@{place}".encode()).hexdigest()
 print(f"{int(digest[:12], 16)}_{int(digest[12:24], 16)}")
 WA_LOG_PY
 }
-# A linked server keeps its WhatsApp bridge running (Арти, 12.10.2026). A bridge the bot's own session started lives
+# A linked server keeps its WhatsApp bridge running (one agent, 12.10.2026). A bridge the bot's own session started lives
 # in the service's cgroup, so a service restart (/unstick, an update, this watchdog) ends it, and nothing started it
 # again: the WhatsApp archive stood still for 6.5 hours. This tick is a cron job outside the service, so a bridge it
 # starts outlives the next restart. It starts one only while the server is linked (no open logout, a device in the
@@ -1258,14 +1258,14 @@ WA_DEVICE_PY
     service_mutation_allowed || return 0
     # V2's wa-bridge-run only opens the run in the log; the bridge then starts as personal-inbox/setup.sh starts it.
     if "$H/bin/wa-bridge-run" "$home" bridge.log >/dev/null 2>>"$LOG"; then
-        # 9>&-: the bridge outlives this tick and must not keep the lifecycle lock (Arti, Brodsky 30.10.2026).
+        # 9>&-: the bridge outlives this tick and must not keep the lifecycle lock (two agents 30.10.2026).
         PERSONAL_INBOX_HOME="$home" setsid nohup "$H/bin/wa-bridge" >> "$home/bridge.log" 2>&1 < /dev/null 9>&- &
         echo "[$(date -u +%FT%TZ)] whatsapp bridge was not running while linked; started pid $!" >> "$LOG"
     else
         echo "[$(date -u +%FT%TZ)] whatsapp bridge was not running while linked; start failed" >> "$LOG"
     fi
 }
-# A paired bridge that lives but has been off WhatsApp for a quarter of an hour (Арти, 06–07.11.2026: 13.5 hours
+# A paired bridge that lives but has been off WhatsApp for a quarter of an hour (one agent, 06–07.11.2026: 13.5 hours
 # after a second connection replaced it, and nobody was told). The bridge reconnects by itself; past that this is the
 # alarm, and that very process (its pid from its own status) is stopped for a fresh start before the keepalive below
 # runs, so a bridge the keepalive just started is never the one stopped (Codex, 07.11.2026). Printed: minutes and pid.
@@ -1323,7 +1323,7 @@ if [ -f "$DB" ] && command -v sqlite3 >/dev/null 2>&1; then
     case "$RECEIPT_CONTRACT" in ''|*[!0-9]*) ;; *) [ "$RECEIPT_CONTRACT" -lt 3 ] || DURABLE_REQUEST_RECOVERY=1 ;; esac
 fi
 
-# An answered request that still holds the head of the queue (22.09, Мартин:
+# An answered request that still holds the head of the queue (22.09, one agent:
 # the reply went out, the head stayed «started» for three hours and every rule
 # here deferred to the durable ledger). Any authority: two minutes after its
 # receipted final answer the head is an anomaly. Read-only: the queue owner
@@ -1711,7 +1711,7 @@ if [ -f "$DB" ] && command -v sqlite3 >/dev/null 2>&1; then
     fi
     if [ "$CORPORATE_ACTIVATED" -eq 0 ]; then
         # The receiver gives guests this reply in the owner's notice language (telegram-server-fixed.ts),
-        # so every copy counts: Brodsky (ru, 02.11.2026) would never have been told.
+        # so every copy counts: one agent (ru, 02.11.2026) would never have been told.
         UNAVAILABLE_15M=$(sqlite3 "$DB" "SELECT COUNT(*) FROM messages WHERE direction='out' AND ts > (strftime('%s','now') - 900) * 1000 AND (text LIKE '%Корпоративний режим тимчасово недоступний%' OR text LIKE '%Корпоративный режим временно недоступен%' OR text LIKE '%Tryb firmowy jest chwilowo niedostępny%' OR text LIKE '%Company mode is temporarily unavailable%');" 2>/dev/null || echo 0)
         case "$UNAVAILABLE_15M" in ''|*[!0-9]*) UNAVAILABLE_15M=0 ;; esac
         if [ "$UNAVAILABLE_15M" -gt 0 ]; then
@@ -1793,7 +1793,7 @@ if [ -f "$DB" ] && command -v sqlite3 >/dev/null 2>&1; then
     fi
     NOW_MS3=$(( $(date +%s) * 1000 ))
     # A private message nobody answered for more than a day is history, not a
-    # wedged queue: a stranger's "Привет" from two months ago kept Кеша and Сири
+    # wedged queue: a stranger's "Привет" from two months ago kept two agents
     # flagged "stuck" forever (2026-09-18), orange in Novsky with an empty queue.
     # Escalation stops at 24 h anyway; the flag now follows the same bound.
     STUCK_RECENT_MS=$(( NOW_MS3 - 86400000 ))
@@ -1820,7 +1820,7 @@ if [ -f "$DB" ] && command -v sqlite3 >/dev/null 2>&1; then
     " 2>/dev/null || true)
     # 1200s, not 180s: a long tool call (codex/video render, 5-15 min) writes
     # nothing to the session jsonl while working — a few quiet minutes is a BUSY
-    # turn, not a hang. A 180s window false-fired mid-render on Mani (2026-07-16)
+    # turn, not a hang. A 180s window false-fired mid-render on one agent (2026-07-16)
     # and the restart killed the live turn, losing the owner's task.
     # A fresh file is not proof of a working agent: Telegram appends
     # queue-operation rows even while Claude is wedged. Parse complete outer
@@ -1839,7 +1839,7 @@ RECENT_SECONDS = 1200
 # Transcripts of headless scheduled tasks and of corporate employee workers are
 # not the owner's session: a Threads-monitoring task that hung for 15 minutes
 # kept the owner's wedged turn looking "busy", and Ilya waited 22 minutes for a
-# restart the watchdog was built to do (Menni, 2026-09-03). Their subagents
+# restart the watchdog was built to do (one agent, 2026-09-03). Their subagents
 # live deeper in the same project, so the project directory decides.
 IGNORED_SESSION_DIR_PARTS = ("-atarax-agent-task", "corporate-workers")
 # Only conversation records are the turn. Everything else the CLI writes into a

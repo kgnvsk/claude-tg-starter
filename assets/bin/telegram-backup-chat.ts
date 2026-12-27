@@ -19,7 +19,7 @@ function telegramApiBase(): string {
 }
 
 // The owner's notice language (OWNER_NOTICE_LOCALE) from the kit's one catalog, next to this file;
-// Ukrainian when the profile sets none or anything fails (owner, 02.11.2026: Brodsky fully in Russian).
+// Ukrainian when the profile sets none or anything fails (owner, 02.11.2026: one agent fully in Russian).
 const catalog = join(dirname(fileURLToPath(import.meta.url)), 'agent_notice_locale.py');
 function localized(home: string, key: string, ukrainian: string, values: Record<string, string> = {}): string {
   let text = ukrainian;

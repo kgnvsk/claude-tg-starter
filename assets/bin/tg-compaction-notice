@@ -37,7 +37,7 @@ def notice_text(root):
 def addressed(payload):
     """A group that hands the bot every message also hands it people talking to
     each other; the receiver marks those addressed="false", and nobody there is
-    waiting for a status (Кнопа 15.09)."""
+    waiting for a status (one agent 15.09)."""
     try:
         return json.loads(payload)['params']['meta'].get('addressed') != 'false'
     except (TypeError, ValueError, KeyError, AttributeError):

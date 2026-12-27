@@ -158,8 +158,8 @@ HELPER_RULES = """<helper-rules source="kit">
 Поверни перевірений результат або конкретну перешкоду та що потрібно для завершення. Значень ключів, паролів, токенів, кодів входу, cookie та посилань, що самі дають доступ, у звіт не пиши — лише де вони лежать.
 </helper-rules>"""
 
-# Owner, 08.12.2026 (Арти): «агент вместо того, чтобы напрямую поручать задачу воркеру, пересказывал своими словами…
-# надо проверить, передается ли дословно воркеру». Measured on Arti, 159 helper starts over 01-07.12: a short message
+# Owner, 08.12.2026 (один агент): «агент вместо того, чтобы напрямую поручать задачу воркеру, пересказывал своими словами…
+# надо проверить, передается ли дословно воркеру». Measured on one agent, 159 helper starts over 01-07.12: a short message
 # reached the helper's prompt word for word; a long voice about several matters was split and retold (whole in 22 of
 # 55); the main session's own guess rode along as the task (a reply to one marketplace's lot card went to the helper as
 # another marketplace's lot). «The owner's words are the task» stood in worker.md and the template's section 4, but the

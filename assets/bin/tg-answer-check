@@ -516,7 +516,7 @@ def turn(path: str, scope=None):
     record. An event is ("tool", name, input, (error?, result text, the CLI's toolUseResult) | None) or
     ("note", "", {"completed": bool}, None) for a helper's report, also when queued as an attachment.
     The request is the latest user prompt that is no tool result, CLI meta line, compaction summary or helper's report
-    (Маркетинг, 10.11.2026: 12 of 66 channel messages that opened a turn were marked meta);
+    (one agent, 10.11.2026: 12 of 66 channel messages that opened a turn were marked meta);
     Telegram sends and sidechains are no events (reading an attachment is)."""
     size = os.path.getsize(path)
     with open(path, "rb") as handle:
@@ -1070,7 +1070,7 @@ def send_lock(db, inp: dict, chat: str, now: float, shown: dict, held: dict, bas
         if not same(meta.get("chat_id"), chat) or not same(meta.get("thread_id"), thread):
             continue
         if meta.get("kind") == "confirm_press":
-            continue  # a press of the confirm button is no message: a request of its own (Арти 02.12.2026)
+            continue  # a press of the confirm button is no message: a request of its own (one agent 02.12.2026)
         sender = str(meta.get("user_id") or "")
         if (user and sender and sender != user) or (not user and chat.startswith("-")):
             continue

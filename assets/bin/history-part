@@ -4,7 +4,7 @@ the session is told to read.
 
 Owner, 08.12.2026 («почему он не прочитал файл, хотя прямо сказано прочитать… как сделать так, чтобы он читал»): what
 did not fit a turn's block was in a file the session was told to read, and after a compaction it was told to read the
-copy of the owner's chat before its first reply to him. Measured on Arti: it read that copy after 9 of 65 compactions,
+copy of the owner's chat before its first reply to him. Measured on one agent: it read that copy after 9 of 65 compactions,
 none of the last 16; on 08.12 it opened neither file. A hook's text informs, it does not make the model act (the CLI's
 guide: write it as facts), and the CLI passes one hook's text whole only up to 10 000 characters; so settings.json runs
 `history-part N` for N = 1..PARTS after tg-context-inject, and each run prints its part of what that hook left for

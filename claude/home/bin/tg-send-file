@@ -27,7 +27,7 @@ import urllib.request
 MAX_BYTES = 49 * 1024 * 1024
 LOCAL_MAX_BYTES = 2000 * 1024 * 1024
 # Telegram's cloud API at times takes tens of seconds to accept one bot's file while its text goes at once
-# (Руфус 01–02.11.2026: 10–18 s for 1.8 KB, a 93 KB PDF past 20 s four times). A 20 s bound turned that into
+# (one agent 01–02.11.2026: 10–18 s for 1.8 KB, a 93 KB PDF past 20 s four times). A 20 s bound turned that into
 # «delivery state unknown», blind retries and a silent chat. urllib applies it to each blocking socket step, so it is
 # no wall-clock deadline for the whole request; the group check keeps 20 s and the local Bot API its 30 minutes.
 CLOUD_UPLOAD_SECONDS = 90
@@ -315,8 +315,8 @@ def multipart(
 ) -> tuple[bytes, str]:
     boundary = f"tg-send-file-{secrets.token_hex(16)}"
     marker = boundary.encode("ascii")
-    # The file's own name. Telegram reads filename and ignores RFC 5987's filename*, so «Chics_CFO_волна1_v2.xlsx» reached
-    # the chat as «Chics_CFO______1_v2.xlsx» (Chics, 10.12.2026). Its parser takes «\» as an escape and percent-decodes
+    # The file's own name. Telegram reads filename and ignores RFC 5987's filename*, so «Model_CFO_волна1_v2.xlsx» reached
+    # the chat as «Model_CFO______1_v2.xlsx» (one agent, 10.12.2026). Its parser takes «\» as an escape and percent-decodes
     # the value (tdlib HttpReader), so «%», «\», the quote and line breaks go percent-encoded and arrive as themselves.
     quoted_name = "".join(NAME_ESCAPES.get(c, c) for c in filename) or "document"
     parts = [

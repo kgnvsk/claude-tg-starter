@@ -5,7 +5,7 @@ The Stop hook fires the moment a turn ends, but the transcript's final record
 lands a little later. The guard reads an unfinished turn, exits silently
 (rc=0, no stdout, no stderr) — and nobody calls it again. The head stays
 'started' for good, every later message piles up behind it, and a restart
-picks a different old message instead (Kirill's box, 2026-09-15). Running the
+picks a different old message instead (one agent's box, 2026-09-15). Running the
 installed guard by hand over the same wedged session settles the head at
 once, so the guard is right and only its timing was wrong.
 
@@ -44,7 +44,7 @@ STUCK_SECONDS = int(os.environ.get("QUEUE_SETTLE_AFTER_SECONDS", "180"))
 # files grow to megabytes and this runs every minute.
 TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024
 TRANSCRIPT_CANDIDATES = 12
-# Луна, 06.10.2026: the model ran a long command in the foreground of the main session and the owner's
+# One agent, 06.10.2026: the model ran a long command in the foreground of the main session and the owner's
 # messages waited 15 minutes behind it. Ctrl+B, the CLI's own «run in background», let her answer at once
 # while the command went on. A person waiting this long behind a foreground command gets that press.
 UNBLOCK_AFTER_SECONDS = int(os.environ.get("QUEUE_UNBLOCK_AFTER_SECONDS", "150"))
@@ -54,7 +54,7 @@ SCREEN_SNAPSHOT = AGENT_ROOT / "logs/.queue-unblock-screen"
 BACKGROUND_HINT = re.compile(r"ctrl\+b to run in background", re.IGNORECASE)
 # The byte itself: screen's stuff types the two characters "^B" literally (Codex, 06.10 21:18).
 CTRL_B = "\x02"
-# Яша, Яша Creative, Яша Direct, 10.12.2026: a weekly limit refused 29 to 41 hours before its reset, and Claude Code
+# Several agents, 10.12.2026: a weekly limit refused 29 to 41 hours before its reset, and Claude Code
 # answered with its limit menu instead of waiting for the reset by itself, as it does when the reset is near: «What do
 # you want to do? 1. Stop and wait for limit to reset … Enter to confirm · Esc to cancel». Nobody presses a key in the
 # bot's terminal, so the CLI queued every offer and took none, long after the reset. Esc closes the menu and the CLI
@@ -66,7 +66,7 @@ LIMIT_MENU_FOOTER = re.compile(r"^\s*Enter to confirm\s*\S\s*Esc to cancel\s*$")
 LIMIT_MENU_CHOICE = re.compile(r"^\s*(?:\S\s+)?[2-4]\.\s+\S")
 ESC = "\x1b"
 # This agent's own unit. Its screen session is the unit's main process; other profiles of the
-# same Unix user run their own sessions (Knopa: main-bot beside a neighbour's).
+# same Unix user run their own sessions (one agent: main-bot beside a neighbour's).
 SERVICE = os.environ.get("CLAUDE_TELEGRAM_SERVICE") or "claude-telegram.service"
 
 
@@ -365,7 +365,7 @@ def still_started(delivery_id: str) -> bool:
 # allowance, the seat is out of credits, the subscription or organisation is
 # gone, or the request itself is refused (a 4xx: a model this CLI does not
 # know, a revoked key). Same wording the limit watcher classifies, kept here
-# because a sweep that cannot see this replays a dead agent (Kirill's box,
+# because a sweep that cannot see this replays a dead agent (one agent's box,
 # 2026-09-15: a weekly limit, every turn dying at once). A 5xx is not listed:
 # an overloaded provider is exactly what a later replay fixes.
 TURN_NEVER_RAN = re.compile(
@@ -413,7 +413,7 @@ def turn_closed(records: list[dict] | None) -> bool:
     Until it lands the model is still working, and the transcript is written
     with a lag and out of order: judged in the middle of a long turn, the guard
     found no delivery yet and forwarded the model's last progress note to the
-    person as its answer, minutes before the real reply (Кнопа Кирила and Кеш,
+    person as its answer, minutes before the real reply (two agents,
     17.09). A turn without its closing record is not the guard's to judge.
     """
     if records is None:
@@ -430,7 +430,7 @@ def turn_never_ran(records: list[dict] | None) -> str | None:
     tool loaded on demand (SendMessage: "the subscription expired", written
     into the transcript since CLI 2.1.274) and in a limit record from a turn
     that ended hours earlier; read from the raw tail, both parked a live head
-    until the healthcheck restarted a healthy agent (Kirill's box, 16–17.09).
+    until the healthcheck restarted a healthy agent (one agent's box, 16–17.09).
     """
     for record in records or []:
         if not record.get("isApiErrorMessage"):

@@ -75,11 +75,11 @@ def left(by: float) -> float:
 
 
 # The owner's section of ~/CLAUDE.md reaches the model whole from ~/bin/owner-rules-part, a program of its own that
-# settings.json runs in parts (Арти, 05.12.2026: past 3 500 characters this hook printed one line saying where the
+# settings.json runs in parts (one agent, 05.12.2026: past 3 500 characters this hook printed one line saying where the
 # section was, and from 11.11 his 12 000 never reached a turn). This hook no longer repeats it.
 
 
-# Agents moved to rules by scope (docs/plans/2026-10-31-2116-feat-agent-rules-by-scope-plan.md) carry a MIGRATED
+# Agents moved to rules by scope (bin/agent-rules) carry a MIGRATED
 # marker; the rules of the conversation at hand reach them whole from ~/bin/owner-rules-part too, in its parts
 # (05.12.2026: here they had 6 000 characters next to this hook's own parts). This hook says how to save one.
 RULES_DIR = Path(os.environ.get("AGENT_RULES_DIR") or Path.home() / ".local/share/agent-rules")
@@ -99,7 +99,7 @@ def rules_migrated() -> bool:
 
 # The moments a session reads its instructions, ~/CLAUDE.md with the company rules in it: a new process. What it
 # read is noted then, so a later message can say what changed since. settings.json registers this hook for exactly
-# these starts with --instructions-read (Volchenko, 19.11.2026: it stood on a compaction alone, no session was ever
+# these starts with --instructions-read (one agent, 19.11.2026: it stood on a compaction alone, no session was ever
 # noted, and every message sent the bot to read the rules file again).
 INSTRUCTIONS_READ = ("startup", "resume")
 # A process started with its CLAUDE.md reading switched off (a company worker is), or outside the agent's home, where
@@ -210,7 +210,7 @@ N_MSGS = 30
 N_NEW = 200          # the new messages of a chat one turn reads: the last N_MSGS that fit come along, the rest to a copy
 CONTEXT_CAP = 12000
 # The CLI passes a hook's context on whole only up to 10 000 characters; a longer one goes to a file and the model
-# gets its first 2 KB, which is the oldest end of the chat (Manzik, 02.10.2026: 61 of 139 turns).
+# gets its first 2 KB, which is the oldest end of the chat (one agent, 02.10.2026: 61 of 139 turns).
 HOOK_CONTEXT_CAP = 9500
 CLI_HOOK_CONTEXT_LIMIT = 10000
 TRANSCRIPT_TAIL_CAP = 8_000_000
@@ -659,7 +659,7 @@ def return_callback(conn: sqlite3.Connection, session_id: str, stamp: str, turn_
     ).fetchone()
     if launch is None and owner is None and CLI_TOOL_CALL_TASK.fullmatch(task_id) and not conn.execute(
             "SELECT 1 FROM delivery_task_owners WHERE session_id=? AND task_id=? LIMIT 1", (session_id, task_id)).fetchone():
-        # Арти, 02.10.2026: a reply with two 49 MB videos outlasted the 120 s an MCP call may stay
+        # One agent, 02.10.2026: a reply with two 49 MB videos outlasted the 120 s an MCP call may stay
         # silent. The CLI had moved the call to the background as a task of its own and reported
         # its failure in this same envelope. Written down as a worker's return nobody could place,
         # it made the receiver demand a delivery_id of the next reply, the guard refuse Stop, and
@@ -667,7 +667,7 @@ def return_callback(conn: sqlite3.Connection, session_id: str, stamp: str, turn_
         # names no tool call and has no owner (a registration that failed, a callback restored
         # after a restart) is still recorded: only the CLI's own kind is let go.
         return []
-    # An end with no launch id at all (the CLI omits it for about one Agent end in seven, Knopa 29.09-01.10) is the
+    # An end with no launch id at all (the CLI omits it for about one Agent end in seven, one agent 29.09-01.10) is the
     # end of a freshly created Agent with no other history; after any resume it stays ambiguous (task 50, L-1).
     only_launch = (launch is None and owner is not None and owner[2] is not None and owner[3] == 1
                    and fresh_agent(conn, session_id, stamp, task_id, owner[2]))
@@ -784,7 +784,7 @@ CONTINUATION_PROVED = (
 
 def continuation_wake(conn: sqlite3.Connection, session_id: str, stamp: str, task_id: str, delivery: str,
                       prompt_hash: str) -> tuple[tuple, bool] | None:
-    """L-2′ (Knopa, 01.10.2026): a worker whose recorded run returned for a request woke on its own background
+    """L-2′ (one agent, 01.10.2026): a worker whose recorded run returned for a request woke on its own background
     work and ended again, with no launch id, while that one request waits for exactly that (the receiver deferred
     it at this very generation after the same proof). Returns the request's (chat_id, thread_id) and whether it is
     free to be reopened, or None when this end is no such wake: a replay, a request that does not wait, a proof
@@ -852,7 +852,7 @@ def fallback_answered(conn: sqlite3.Connection, session_id: str, stamp: str, tas
 
 # The open requests an unregistered worker of :turn may belong to (B0-a), read as SCOPE_WORK reads a request's
 # scope (B0-c): a request that only entered :turn by its own return owns what the turn launched after that return,
-# never what it launched before (Volchenko, 16.11.2026: two ends in one prompt left the second one bound to nobody).
+# never what it launched before (one agent, 16.11.2026: two ends in one prompt left the second one bound to nobody).
 LAUNCH_TURN_REQUESTS = (
     "SELECT r.delivery_id FROM delivery_results r WHERE r.session_id=:session AND r.stamp=:stamp "
     "AND r.state IN ('pending','deferred') AND (r.turn_id=:turn OR (r.response_turn_id=:turn AND coalesce("
@@ -1359,7 +1359,7 @@ def recent_chat(chat_id: str, skip_msg_id: str | None, thread_id: str | None = N
     if not lines:
         return ""
     # What a turn has no room for goes whole to a copy that the block names: the record of the chat moves past it,
-    # so nothing else would ever show it (Arti, 08.12.2026: 9 of 526 turns lost such messages, one block came empty).
+    # so nothing else would ever show it (one agent, 08.12.2026: 9 of 526 turns lost such messages, one block came empty).
     # `missed` is always the oldest part of `ordered`.
     missed, lines = lines[:-N_MSGS], lines[-N_MSGS:]
     name = re.sub(r"[^0-9-]", "", f"{chat_id}-{thread_id or 0}")
@@ -1375,7 +1375,7 @@ def recent_chat(chat_id: str, skip_msg_id: str | None, thread_id: str | None = N
                f"Last {len(rows)} whole messages from this chat only (earlier ones are not copied here):\n")
             + "".join(f"{row}\n" for row in rows)
             + "</recent-chat-context>"
-            # The kit's own line, outside the data: inside it read as data and was skipped (Arti, 08.12.2026).
+            # The kit's own line, outside the data: inside it read as data and was skipped (one agent, 08.12.2026).
             + (f"\n{note}" if note else "")
         )
 
@@ -1481,7 +1481,7 @@ def recovery_context(prompt: str, data: dict) -> str:
         if row is None:
             return ""
     # No path to the earlier session's file and no request to read it: Opus 5.5's safeguards take that for a request
-    # for Claude's internal reasoning and refuse the turn, every retry in that session alike (Clone, 19.12.2026).
+    # for Claude's internal reasoning and refuse the turn, every retry in that session alike (one agent, 19.12.2026).
     checkpoint = {"delivery_id": row["delivery_id"], "chat_id": row["chat_id"],
                   "thread_id": row["thread_id"], "reason": row["recovery_reason"],
                   "known_telegram_acceptances": receipts}
@@ -1942,7 +1942,7 @@ def _since_last_turn(hook_event, data: dict, chat_id, thread_id, skip_msg_id, ve
     chat's recent messages, as before.
 
     Memory v2 (owner, 14.11.2026): a session already holds the messages of a chat it has served, and attaching up to
-    30 of them to every message again was 39 % of what Arti's conversation grew by in a day (13.11.2026). So a chat's
+    30 of them to every message again was 39 % of what one agent's conversation grew by in a day (13.11.2026). So a chat's
     recent messages come on its first turn in a session and again after a compaction; in between, every message of
     the chat comes once: what people wrote there without addressing the agent, what scheduled tasks and other
     sessions sent there, the agent's own replies."""
@@ -2056,8 +2056,13 @@ def main() -> None:
         parts.append(
             "A registered background task returned. Use the reply tool with the exact delivery_id, chat_id "
             'and thread_id below. Send phase="final" only when no work remains open for that request. '
-            'For a useful partial result, use phase="progress". To defer, include the exact task_id '
-            "of a task still running for this request. "
+            # The receiver keeps the request open for every task its turn launched, noted by a reply or not: with
+            # two or three helpers at once each return brought the person one more «waiting for the rest» (26.12.2026).
+            + ("While another task of it still runs, end this turn without a message: the request waits by itself. For a "
+               'partial result the person can use now, send phase="progress" with the exact task_id '
+               if AUTHORITY == "receiver" else
+               'For a useful partial result, use phase="progress". To defer, include the exact task_id ')
+            + "of a task still running for this request. "
             "A progress reply does not complete this request.\n"
             + json.dumps(completed_tasks, ensure_ascii=False)
             + "".join(f"\n{task['delivery_id']}: {note}" for task in completed_tasks

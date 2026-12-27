@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A Monitor is not an alarm clock: say so the moment one is armed.
 
-Арти, 03.11.2026: his montage helper watched an 85-minute render with Monitor. The watch ended by itself after
+One agent, 03.11.2026: his montage helper watched an 85-minute render with Monitor. The watch ended by itself after
 30 minutes, the helper had already ended its turn and never heard of it, so nobody ran the last step and the owner
 had no link until he asked in the morning. Claude Code limits a Monitor in time and tells about its end only with
 the next message; a background Bash ends with its process and always reports. This PostToolUse hook (matcher
@@ -29,7 +29,7 @@ NOTE = (
 )
 
 
-# Owner, 04.11.2026: every alarm survives restarts. Арти kept his inbox and day-plan alarms as background loops in his
+# Owner, 04.11.2026: every alarm survives restarts. One agent kept his inbox and day-plan alarms as background loops in his
 # session: a restart lost them, and while they ran Novsky saw him busy and could not update him. The shape is a
 # while/until loop with a sleep in it, read word by word as the shell reads it: quoted words stay quoted, operators
 # stay operators (`);` is two), and keywords count only where a command starts (`echo done` ends nothing). A loop whose

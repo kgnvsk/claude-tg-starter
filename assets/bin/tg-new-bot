@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""tg-new-bot STATE_DIR BOT_ID BOT_NAME: an earlier bot's message numbers leave the present bot's way.
+
+One agent, 27.12.2026: it moved from its trial bot to its own by a new key in the settings. The new bot numbers its
+messages from the start again, and here a message is known by its chat and number. One under a number the earlier bot had
+used was dropped without a word, and an answer under one was taken for undelivered, with a warning to the owner. Those
+numbers move far below zero, where Telegram gives none; no row is deleted. A supergroup numbers its own messages, so its
+rows stay. A request still open at the change keeps its number until it is finished: the next start moves it.
+
+The receiver runs this once Telegram has told it which bot it is and before it listens, so a mistyped key moves nothing.
+Whatever fails here, the agent listens.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import sqlite3
+import sys
+import time
+
+SHIFT = 1 << 40
+# Telegram's own numbers in a private chat or a basic group; the desktop chat's begin at 4 * 10**12.
+OWN = "message_id BETWEEN 1 AND 2147483647 AND chat_id NOT LIKE '-100%'"
+NAMED = f"direction='out' AND username NOT IN ('', 'bot') AND {OWN}"  # tg-send signs as 'bot'
+RESTART = 50  # for one bot numbers stepped back by 14 at most (46 servers, 27.12.2026): rows written out of turn
+FINISHED = "('complete','no_reply','cancelled','failed','blocked')"
+WORKING = "('queued','leased','prompt_submitted','result_persisted','outbound_sending')"
+TIMES = ("created_at", "ts", "issued_at", "taken_at", "observed_at")
+COVERED = "covered by "  # the receiver's mark on a request that another one's answer closed
+
+
+def changed_before(db: sqlite3.Connection, name: str) -> int:
+    """The first start with this check: until when an earlier bot kept this history, 0 when none is in the way."""
+    last = db.execute(f"SELECT username FROM messages WHERE {NAMED} ORDER BY id DESC LIMIT 1").fetchone()
+    if not last:
+        return 0
+    if last[0].casefold() != name.casefold():  # changed just now, or renamed: a renamed bot counts on and loses nothing
+        return time.time_ns() // 1_000_000 + 1
+    ended = db.execute(f"SELECT max(ts) FROM messages WHERE {NAMED} AND username<>?", last).fetchone()[0]
+    first = ended and db.execute(f"SELECT ts, message_id FROM messages WHERE {NAMED} AND username=? AND ts>? "
+                                 "ORDER BY ts, id LIMIT 1", (*last, ended)).fetchone()
+    if not first:
+        return 0
+    top = db.execute(f"SELECT max(message_id) FROM messages WHERE {OWN} AND ts<=?", (ended,)).fetchone()[0]
+    now = db.execute(f"SELECT max(message_id) FROM messages WHERE {OWN} AND ts>=?", (first[0],)).fetchone()[0]
+    return first[0] if first[1] < top - RESTART and now < top else 0
+
+
+def set_aside(db: sqlite3.Connection, until: int) -> int:
+    # Below the numbers of a still earlier bot: each move has a range of its own.
+    low = db.execute("SELECT min(message_id) FROM messages").fetchone()[0] or 0
+    step = SHIFT * (1 - low // SHIFT if low < 0 else 1)
+
+    def request(name: str | None) -> str | None:
+        found = re.fullmatch(rf"({COVERED})?(-?\d+):([1-9]\d{{0,9}})", name or "")
+        return (f"{found[1] or ''}{found[2]}:{int(found[3]) - step}"
+                if found and not found[2].startswith("-100") else name)
+
+    def numbers(text: str) -> str:  # [101, 102] of an album, or a card's parts [[101, "\n"], [102, ""]]
+        try:
+            return json.dumps([[item[0] - step, *item[1:]] if isinstance(item, list) else item - step
+                               for item in json.loads(text)])
+        except (ValueError, TypeError, IndexError):
+            return text
+
+    db.create_function("request", 1, request)
+    db.create_function("numbers", 1, numbers)
+    tables = {name: [row[1] for row in db.execute(f'PRAGMA table_info("{name}")')]
+              for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+              # The company's rights and its append-only journals name no message number.
+              if not name.startswith(("corporate_", "access_"))}
+    # A message closed by another's answer goes back to the queue with it, so it stays while that one is open.
+    db.execute(f"""CREATE TEMP TABLE open_requests AS
+        WITH open(id) AS (SELECT delivery_id FROM pending_inbound_deliveries
+            UNION SELECT delivery_id FROM delivery_results WHERE state NOT IN {FINISHED})
+        SELECT id FROM open WHERE id IS NOT NULL
+        UNION SELECT r.delivery_id FROM delivery_results r JOIN open ON r.recovery_reason='{COVERED}' || open.id""")
+    db.execute("CREATE TEMP TABLE old_requests AS SELECT delivery_id FROM delivery_results WHERE created_at<?", (until,))
+    moved = 0
+    for table, columns in tables.items():
+        at = next((name for name in TIMES if name in columns), None)
+        if table == "outbound_chunks" and "conversation_jobs" in tables:
+            # An approval card keeps its number: the outcome of its action is still told by it.
+            card = " AND action_token IS NULL" if "action_token" in tables["conversation_jobs"] else ""
+            db.execute("UPDATE outbound_chunks SET telegram_message_id=telegram_message_id-? WHERE telegram_message_id>0 "
+                       "AND coalesce(delivered_at, 0)<? AND job_id IN (SELECT job_id FROM conversation_jobs WHERE "
+                       f"created_at<? AND chat_id NOT LIKE '-100%' AND state NOT IN {WORKING}{card})", (step, until, until))
+        if at and {"message_id", "chat_id"} <= set(columns):
+            busy = (f"state IN {WORKING}" if table == "conversation_jobs" else
+                    "EXISTS (SELECT 1 FROM open_requests WHERE id=chat_id || ':' || message_id)")
+            rest = f"{OWN} AND {at}<? AND NOT {busy}"
+            for name in ("album_message_ids", "joined_message_ids", "parts"):
+                if name in columns:
+                    db.execute(f'UPDATE "{table}" SET {name}=numbers({name}) WHERE {name} IS NOT NULL AND {rest}', (until,))
+            if table == "conversation_jobs":
+                db.execute(f"UPDATE conversation_jobs SET delivery_id=request(delivery_id) WHERE {rest}", (until,))
+            rows = db.execute(f'UPDATE "{table}" SET message_id=message_id-? WHERE {rest}', (step, until)).rowcount
+            moved += rows if table == "messages" else 0
+        if "delivery_id" in columns and table not in ("pending_inbound_deliveries", "conversation_jobs"):
+            old, given = (f"{at}<?", (until,)) if at else ("delivery_id IN (SELECT delivery_id FROM old_requests)", ())
+            closed = ", recovery_reason=request(recovery_reason)" if table == "delivery_results" else ""
+            db.execute(f'UPDATE "{table}" SET delivery_id=request(delivery_id){closed} WHERE {old} AND NOT EXISTS '
+                       "(SELECT 1 FROM open_requests WHERE id=delivery_id) AND delivery_id<>request(delivery_id)", given)
+    return moved
+
+
+def main(state: str, bot: str, name: str) -> None:
+    db = sqlite3.connect(Path(state) / "messages.db", timeout=60, isolation_level=None)
+
+    def kept(key: str) -> str | None:
+        row = db.execute("SELECT value FROM delivery_runtime WHERE key=?", (key,)).fetchone()
+        return row and row[0]
+
+    try:
+        if kept("bot_id") == bot and not kept("earlier_bot_until"):
+            return
+        db.execute("BEGIN IMMEDIATE")
+        now, known = time.time_ns() // 1_000_000, kept("bot_id")
+        until = (int(kept("earlier_bot_until") or 0) if known == bot else
+                 now + 1 if known else changed_before(db, name))
+        moved = set_aside(db, until) if until else 0
+        for key, value in (("bot_id", bot), *((("earlier_bot_until", str(until)),) if until else ())):
+            db.execute("INSERT INTO delivery_runtime (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) "
+                       "DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at", (key, value, now))
+        db.execute("COMMIT")
+        if moved:
+            print(f"another bot answers now; {moved} message numbers of the earlier one are set aside", file=sys.stderr)
+    finally:
+        db.close()  # an unfinished change is rolled back
+
+
+if __name__ == "__main__":
+    try:
+        main(*sys.argv[1:])
+    except (OSError, ValueError, sqlite3.Error) as error:
+        sys.exit(f"an earlier bot's message numbers stay as they are: {error}")

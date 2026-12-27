@@ -527,7 +527,7 @@ def apply_settings(data: dict, owner: str, actor: str, change: dict) -> str:
         raise SystemExit("Invalid setting request")
     scope, setting, value = change.get("scope"), change.get("setting"), change.get("value")
     if scope == "agent" and set(change) == {"scope", "setting", "value"} and setting == "ownerDataSuperadmins":
-        # Owner, 23.11.2026 (Marcin, AALL): the management he names may ask about anything of his, except his own
+        # Owner, 23.11.2026: the management he names may ask about anything of his, except his own
         # private chat with the agent. Only the primary owner names them, never a superadministrator's confirmation
         # (a superadministrator may appoint another one: that alone opens nothing).
         if actor != owner:

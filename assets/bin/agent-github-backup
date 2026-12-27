@@ -349,7 +349,7 @@ def require_repository() -> None:
     if git_path.is_symlink() or not git_path.is_dir():
         raise BackupError("repository-missing")
     # Any local branch: the checked revision is always pushed to refs/heads/main,
-    # and install-core's `git init` leaves vaults on master (Пара, 23.09.2026).
+    # and install-core's `git init` leaves vaults on master (one agent, 23.09.2026).
     require_success(git("symbolic-ref", "--quiet", "HEAD"), "branch-invalid")
 
 
@@ -537,7 +537,7 @@ def require_remote_access(remote: str, environment: dict[str, str]) -> None:
 
 
 # The agent's own work outside the kit, for the GitHub projection only (the ZIP archive and its restore keep their
-# fixed list). Cash's server was wiped on 06.11.2026 and every script the agent had written in ~/bin, its scheduled
+# fixed list). One agent's server was wiped on 06.11.2026 and every script the agent had written in ~/bin, its scheduled
 # tasks, its rules and its tool folders were gone: the projection carried none of them. Each file is read once beneath
 # HOME without following a link, and one that looks like a credential is left out alone, never the whole backup.
 # agent-backup is pinned by Novsky's readiness manifest, so this lives here and joins its projection payload through
@@ -773,7 +773,7 @@ def load_backup_module() -> ModuleType:
     except (OSError, ValueError) as error:
         raise BackupError("projection-unavailable") from error
     # A Python environment (any folder with pyvenv.cfg) is rebuilt by whatever made it and never backed up: a skill's
-    # 623 MB .venv held a library over GitHub's file limit and stopped every nightly backup (Cash, 29.10.2026).
+    # 623 MB .venv held a library over GitHub's file limit and stopped every nightly backup (one agent, 29.10.2026).
     # agent-backup's own exclusions are pinned by Novsky's readiness manifest, so the rule lives here.
     # Only outside the vault (its tracked files keep their old rule), and only a real marker file: a linked
     # pyvenv.cfg must not hide a folder's own files (Codex review).
@@ -1007,8 +1007,8 @@ def head_revision() -> str:
 # agent-backup's key pattern (pinned for connection readiness, so it stays as released) takes «sk-»
 # anywhere, followed by any 20 of letters, digits, - and _: a transliterated note name such as
 # «…zapusk-reklamy-dla-kliniky-u-varsavi…» or «war-risk-…» read as an OpenAI key, and every vault-sync
-# failed history-unsafe from then on, seen only in its log: Volodymyr's vault for 11 days (03.10.2026),
-# Максимус and Руфус about 2000 times each. The history check judges each such match by the rule real
+# failed history-unsafe from then on, seen only in its log: one agent's vault for 11 days (03.10.2026),
+# Two agents about 2000 times each. The history check judges each such match by the rule real
 # keys follow — a word start and a run of 20+ letters and digits, which old sk- keys are and sk-proj-,
 # sk-ant-, sk-svcacct-, sk-or- keys hold between their separators — and defuses the rest before asking.
 KEY_WORD = re.compile(rb"[A-Za-z0-9_-]+")
@@ -1080,7 +1080,7 @@ def mask_secrets(raw: bytes) -> str:
 
 def unsafe_object_place(backup: ModuleType, revision: str, identifier: str, kind: str, payload: bytes) -> str:
     """Where history-unsafe was found, in words, with secret-like text masked: the owner can find the
-    note without the value reaching a log (Volodymyr, 03.10.2026: the bare code took hours to trace)."""
+    note without the value reaching a log (one agent, 03.10.2026: the bare code took hours to trace)."""
     def shown(raw: bytes) -> str:
         """A name with key-like words masked and control characters as «?». A name holding a saved value,
         or still matching any family the guard knows after masking (a private-key block), is not shown

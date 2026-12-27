@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Agent rules by scope: company, a person's own rules, a group, a forum topic.
 
-Plan: docs/plans/2026-10-31-2116-feat-agent-rules-by-scope-plan.md.
-
 The files live in ~/.local/share/agent-rules, never under ~/.claude: the CLI loads ~/.claude/rules by itself, so a
 person's rules there would reach every session. One rule is one header comment plus its text. A writer proves who is
 asking from the receiver's own records (an open request, or a live company job); nothing the model passes as an
@@ -45,7 +43,7 @@ RULES_BUDGET = 35_000
 # Owner, 18.11.2026 (his decision of 22.10: rules live in the instructions, read once per session): rules that do not
 # ride each message need no hook limit. Company rules hold for every conversation and are the set that grows, so the
 # main session reads them as instructions: ~/CLAUDE.md imports company.md, the CLI loads it once per session, and the
-# hook's limit does not bound it. Owner, 19.11.2026: the kit puts no limit of its own on them either (Knopa, whose
+# hook's limit does not bound it. Owner, 19.11.2026: the kit puts no limit of its own on them either (one agent, whose
 # rules are instructions, has none); the CLI reads such a file whole up to 4 MiB.
 # The installer's notes about the owner travel in tg-context-inject's own context, whose fixed parts and these notes
 # still fit the limit above together (tests/test_agent_rules_budget.py).

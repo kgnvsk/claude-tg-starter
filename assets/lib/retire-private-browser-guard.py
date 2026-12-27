@@ -4,7 +4,7 @@
 Those kits gave an agent a private browser and an nft table that rejects the agent's own uid on the shared browser
 port 8931, kept by claude-browser-private-<uid>-guard.service, which the agent's unit requires through a drop-in.
 The kit dropped the private browser on 29.10 without removing the guard, so the agent kept losing the shared browser
-(Clone, 20.11.2026: «службу браузера не встановлено», the agent sent its owner to the server's administrator).
+(one agent, 20.11.2026: «службу браузера не встановлено», the agent sent its owner to the server's administrator).
 
 For one agent: the drop-in, the guard unit and its two files go to a backup folder, the unit is disabled and the table
 is deleted. The private profile and its user stay. Nothing to retire, or no such account: nothing happens. A systemd or

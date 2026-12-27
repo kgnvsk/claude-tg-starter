@@ -106,7 +106,7 @@ def parse_arguments(arguments):
         routing_error()
     if text.strip() == "NO_REPLY":
         # The silence sentinel is never a message: a scheduled task sent it to the owner
-        # as text, and inside a turn it became the request's answer (Мартин, 23 and 25.09).
+        # as text, and inside a turn it became the request's answer (one agent, 23 and 25.09).
         print("not delivered: NO_REPLY marks silence and is not a message; nothing was sent")
         sys.exit(0)
     return chat_id, text, thread_id, general_topic, watchdog_credit
@@ -193,7 +193,7 @@ SCOPE_WORK = (
     "(SELECT l.created_at FROM delivery_task_launches l WHERE l.launch_ref=o.launch_ref "
     "AND l.session_id=o.session_id AND l.stamp=o.stamp), 9223372036854775807) >= coalesce(entered.at, 0))))){released}"
 )
-# The open requests an unregistered worker of :turn may belong to, by the same B0-c reading (Volchenko, 16.11.2026;
+# The open requests an unregistered worker of :turn may belong to, by the same B0-c reading (one agent, 16.11.2026;
 # the hook's LAUNCH_TURN_REQUESTS in tg-context-inject is the same query).
 LAUNCH_TURN_REQUESTS = (
     "SELECT r.delivery_id FROM delivery_results r WHERE r.session_id=:session AND r.stamp=:stamp "
@@ -310,7 +310,7 @@ def process_start(pid):
 def current_launch_recorded(connection, session, stamp, task_id):
     """The receiver's currentLaunchRecorded(): this run's open obligation of the task stands on a launch the
     launch hook recorded in this run, so its callback binds by that exact launch, never by the task ID, and an
-    owner of the ID in an earlier run refuses nothing (Knopa, 01.10). A record that cannot be read proves
+    owner of the ID in an earlier run refuses nothing (one agent, 01.10). A record that cannot be read proves
     nothing, and the earlier owner stands (Codex 02:49 P0-1)."""
     try:
         if "launch_ref" not in {row[1] for row in connection.execute("PRAGMA table_info(delivery_task_owners)")} or \
@@ -989,7 +989,7 @@ def capture_delivery(chat_id, thread_id=None):
                     ).rowcount
                     if changed != 1:
                         raise ValueError("background task registration failed; no acknowledgement was sent")
-            # Кнопа 24605 (27.09; NOVSKY 28.09): a second acknowledgement tells the person
+            # One agent 24605 (27.09; NOVSKY 28.09): a second acknowledgement tells the person
             # nothing new: the receiver's refuseRepeatedAcknowledgement(). Guard and shadow
             # send it as today and only log what the receiver would do; under the receiver a
             # plain progress is refused, and one that names a task registers it in this
@@ -1079,8 +1079,8 @@ def recorded_launch(connection, session, stamp, task_id):
 
 
 def unlaunched_task(connection, session, stamp, task_id, turns, receiver):
-    """The refusal of a guessed task, or None: the receiver's unlaunchedTask() (Arti, 11.10, then under the receiver
-    only; AALL, 31.10.2026 in shadow: bcvw3dr7k named for the background Bash b4qjxx8gk held an answered request in
+    """The refusal of a guessed task, or None: the receiver's unlaunchedTask() (one agent, 11.10, then under the receiver
+    only; one agent, 31.10.2026 in shadow: bcvw3dr7k named for the background Bash b4qjxx8gk held an answered request in
     the queue for good). Once the launch hook has recorded a launch in this run, a task with no recorded launch of
     its own was guessed, in every mode. Trust stays for a ledger from before the launch table, for a run without
     launch-hook evidence and, under guard and shadow, for a run in which the hook let a launch go unrecorded. An
@@ -1243,7 +1243,7 @@ def record_receipt(connection, chat_id, thread_id, message_id, context, now):
     """The receipt of a bound send, in the transaction that records the send, for
     every shell sender: an acknowledgement is receipted even when the receiver
     is gone, or restarts under another stamp, before it would scan the row
-    (Кнопа 24606, 27.09). It writes what the receiver's applyReceipt() writes:
+    (one agent 24606, 27.09). It writes what the receiver's applyReceipt() writes:
     under the receiver a request with a result settles only in its result
     transaction; otherwise the receipt closes that request's message."""
     stamp = context["stamp"]
@@ -1568,7 +1568,7 @@ def quiet_main(arguments):
                     if (record["state"] == "blocked" and not record["cursor"] and not record["receipts"]
                             and all(isinstance(chunk, str) and not chunk.strip() for chunk in record["chunks"])):
                         # A record of spaces alone, saved before such a text was refused: it holds nothing to send,
-                        # and every pass counted it as blocked for good (Арти, «blocked=1» in each scheduler line).
+                        # and every pass counted it as blocked for good (one agent, «blocked=1» in each scheduler line).
                         path.unlink()
                         continue
                     state = quiet_send_record(path, record)
@@ -1581,7 +1581,7 @@ def quiet_main(arguments):
         if not watchdog_credit:
             raise ValueError("quiet delivery does not support --no-watchdog-credit")
         if not text.strip():
-            # Арти 01.12.2026: an empty text was saved, Telegram refused it, and every drain counted it as blocked.
+            # One agent 01.12.2026: an empty text was saved, Telegram refused it, and every drain counted it as blocked.
             raise ValueError("quiet delivery has no text; nothing was sent")
         task = os.environ.get("ATARAX_TASK_ID", "")
         occurrence = os.environ.get("ATARAX_TASK_OCCURRENCE", "")

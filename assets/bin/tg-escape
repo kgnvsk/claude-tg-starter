@@ -48,7 +48,7 @@ TOKEN_RE = re.compile(
     r'|(?P<underline>(?<!\w)__[^_\n]+?__(?!\w))'
     r'|(?P<italic>(?<!\w)_[^_\n]+?_(?!\w))'
     r'|(?P<spoiler>\|\|[^|\n]+?\|\|)'
-    # «~700 € … ~11 350» means «about», not strike (Arthur, 29.10.2026): strike only hugs its text on both sides,
+    # «~700 € … ~11 350» means «about», not strike (one agent, 29.10.2026): strike only hugs its text on both sides,
     # and no letter or digit touches its tildes from outside (an underscore may: it is a neighbouring entity).
     r'|(?P<strike>(?<![^\W_])~(?=[^\s~])[^~\n]*?(?<=[^\s~])~(?![^\W_]))',
     re.DOTALL,

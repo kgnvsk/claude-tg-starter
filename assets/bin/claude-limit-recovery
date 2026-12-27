@@ -187,7 +187,7 @@ LIMIT_ERROR_PATTERN = re.compile(
 PROVIDER_LIMIT_CLASS = re.compile(r"(?:session|weekly|usage|rate)[ _-]?limit|usage[ _-]?credits", re.IGNORECASE)
 OVERLOAD_PATTERN = re.compile(r"\bOverloaded\b", re.IGNORECASE)
 # The line may end with one known note: " · progress saved", or " · out of usage credits" after a weekly limit
-# (Ікспі, 05.12.2026: "resets Dec 8, 6pm (Europe/Lisbon) · out of usage credits" was read as no reset at all).
+# (one agent, 05.12.2026: "resets Dec 8, 6pm (Europe/Lisbon) · out of usage credits" was read as no reset at all).
 LIMIT_PATTERN = re.compile(
     # Клас ліміту є частиною стабільного ключа дедуплікації.
     rf"\A(?:You've hit your (?P<kind>{LIMIT_KINDS}) limit · resets "
@@ -513,7 +513,7 @@ def _live_owner_ref(event: dict, prompt: str) -> ChannelRef | None:
     row's uuid and its delivery before it writes a byte (owner_submissions); an envelope without that record is
     still nobody's. Without this no limit of a live owner's turn opened an incident: the receiver never learned
     the reset, retried blind 15, 30 and 60 minutes apart and told the person of the limit without its time
-    (Volchenko, 03.12.2026: the request resumed 22 minutes after the limit had reset).
+    (one agent, 03.12.2026: the request resumed 22 minutes after the limit had reset).
 
     A record that cannot be read is no answer either way: the read ends there, nothing is kept of it, and the
     next tick reads the same rows again, so a refusal is never passed over as nobody's (Codex's review, 03.12.2026).
@@ -577,7 +577,7 @@ def _ancestry_disposition(event: dict) -> tuple[str, ChannelRef | None]:
             # A note the CLI wrote into the turn itself (an image's size, advice
             # about the usage limit, a Stop hook's feedback) is no one's prompt:
             # it carries no origin and no channel envelope. Refusing it hid the
-            # limit behind it (Сорька, 01.10, CLI 2.1.286). Told by kind, like
+            # limit behind it (one agent, 01.10, CLI 2.1.286). Told by kind, like
             # the stop guard does, not by its text.
             if (event.get("isMeta") is True and event.get("origin") is None
                     and re.match(r"\s*<channel\b", content) is None):
@@ -755,7 +755,7 @@ def classify_limit(
     if event_epoch_ms is None or error is None:
         return None
     if sidechain:
-        # Арти, 04.10.2026: two Agent subagents hit the account's weekly limit and the main chain made no call
+        # One agent, 04.10.2026: two Agent subagents hit the account's weekly limit and the main chain made no call
         # after it, so no incident started: nobody was told, the queue was not held, nothing resumed, and the
         # CLI queued every message for 13 hours. A subagent's limit is the account's. Only the CLI's own limit
         # wording counts, and the incident is bound to no request: its chats are those whose messages queue.
@@ -1648,7 +1648,7 @@ def _scan_transcript(
             raise StateError(damage)
         if replaced:
             # Another file under the name: Claude Code deletes a transcript idle for 30 days and a company worker
-            # starts the same session id again (Менни, 29.11.2026), maybe on the freed inode number. It is read from
+            # starts the same session id again (one agent, 29.11.2026), maybe on the freed inode number. It is read from
             # its start; the ordinal goes on.
             metadata = {**metadata, "offset": 0}
         identity = {
@@ -1774,7 +1774,7 @@ def scan_incremental(projects_dir: Path, state: dict) -> tuple[dict, list[dict]]
             raise StateError("unresolved incident transcript is unavailable")
         # An expired incident is never retried again. Claude Code deletes
         # transcripts untouched for 30 days, and keeping the incident then failed
-        # every later scan, so a new limit went unnoticed (Максимус, 22.09.2026).
+        # every later scan, so a new limit went unnoticed (one agent, 22.09.2026).
         current["incident"] = None
     missing = set(current["transcripts"]) - set(discovered)
     for relative in sorted(missing):
@@ -1822,13 +1822,13 @@ def scan_incremental(projects_dir: Path, state: dict) -> tuple[dict, list[dict]]
 
 
 # Claude re-appends events it already wrote, under their uuids, stamped by the process that writes the copy. 2.1.301
-# does it when the next queued prompt starts: the new prompt's id, the current working folder, tool output emptied (ST,
+# does it when the next queued prompt starts: the new prompt's id, the current working folder, tool output emptied (one agent,
 # 17.10.2026). 2.1.309 does it on /compact for the segment the previous compaction kept: another entrypoint, the head
-# re-linked under the new summary, Edit's originalFile emptied (Atlas, 23.11.2026); a newer CLI stamps its version.
+# re-linked under the new summary, Edit's originalFile emptied (one agent, 23.11.2026); a newer CLI stamps its version.
 # Nothing here reads these fields from a copy: the map keeps the first record, and telegram_origin classifies only it.
 COSMETIC_DUPLICATE_KEYS = {"slug", "cwd", "promptId", "entrypoint", "version", "parentUuid", "toolUseResult"}
 # All the watcher reads of an attachment (telegram_origin, _embedded_channel_ref). 2.1.309 on /compact re-appended an
-# edited file's note with its displayPath filled in (Atlas, 29.11.2026).
+# edited file's note with its displayPath filled in (one agent, 29.11.2026).
 ATTACHMENT_READ_KEYS = ("type", "prompt", "origin")
 
 
@@ -2760,7 +2760,7 @@ def _release_available_quota(agent_root: Path, state: dict, checked_since: int) 
     Called under the existing watcher lifecycle lock, as the agent Unix user.
 
     A limit with no reset («You've hit your monthly spend limit») has no date at all: the receiver retried it blind
-    15, 30, then 60 minutes after a refusal, so a raised cap or a five-hour window back waited for that (Volchenko,
+    15, 30, then 60 minutes after a refusal, so a raised cap or a five-hour window back waited for that (one agent,
     07.12.2026: the window came back at 19:00 UTC, the owner's chat waited for 19:51). A copy of the state is returned
     whenever the wait was released.
     """
@@ -2998,7 +2998,7 @@ def durable_scheduler_owns_recovery(db: Path) -> bool:
 
 
 def addressed_to_bot(db: Path, chat_id: str, message_id: str | None) -> bool:
-    """Group talk that addressed nobody here is no one's request (Кнопа, 15.09).
+    """Group talk that addressed nobody here is no one's request (one agent, 15.09).
 
     The receiver keeps such a message marked addressed="false"; anything it
     cannot read counts as a request.
@@ -3024,8 +3024,8 @@ def refused_request(state: dict, now_ms: int) -> str | None:
     """The request the limit refused, once its known reset has passed.
 
     A receiver without the delivery ledger keeps it as the started head of its
-    queue, and nothing offers it again when no later message arrives (Cash
-    1.02, Mani 1.40). That receiver offers a queued head within seconds; a
+    queue, and nothing offers it again when no later message arrives (one agent
+    1.02, one agent 1.40). That receiver offers a queued head within seconds; a
     restart would drop the started head and ask the person to resend.
     """
     incident = state["incident"]
@@ -3116,7 +3116,7 @@ def ledger_decision(decision: Decision, db: Path) -> Decision:
     The receiver wakes saved work after reset without replacing its native
     session, and process health is the healthcheck's job. What the receiver
     cannot see is the CLI's queue: after a limit the CLI may take each offer
-    into it and start nothing (Арти 03.10.2026, 04:51-05:04 UTC, until the
+    into it and start nothing (one agent 03.10.2026, 04:51-05:04 UTC, until the
     owner's /unstick). A held Telegram enqueue while the ledger has no work
     running is that case; tick() proves it again with the CLI frozen.
     """
@@ -3739,7 +3739,7 @@ def _subagent_limit_interruption(agent_root: Path, transcript: str, event: dict)
 
     Codex, HOLD on cb096d2a: the discovery notice was bound to nobody, since classify_interruption takes main-chain
     events only. The worker is named by its transcript (agent-<task id>.jsonl) and the ledger keeps the request
-    that owns that task (delivery_task_owners; Арти 05.10: task acf6e4c16672b5da8, delivery 5523138323:1355).
+    that owns that task (delivery_task_owners; one agent 05.10: task acf6e4c16672b5da8, delivery 9000000017:1355).
     """
     classified = classify_limit(event, {})
     if classified is None or event.get("isSidechain") is not True or _parent_transcript(transcript, event) is None:

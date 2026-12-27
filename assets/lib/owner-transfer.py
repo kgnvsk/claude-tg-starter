@@ -186,9 +186,9 @@ if path.is_file() and not path.is_symlink():
 """
 # Novsky's files that name the owner (ownerChatId, and ownerName when one is given), written by Novsky at install:
 # - miniapp.json: its Mini App (the «Агент» button) opens for the owner it names. Novsky never rewrites it, so the
-#   previous owner kept the button and the agent's setup in it (SDC, 06.12.2026);
+#   previous owner kept the button and the agent's setup in it (one agent, 06.12.2026);
 # - capabilities.json: Novsky's onboarding gives its owner-only hook context to the chat it names. Only a Novsky with the
-#   onboarding rewrites it after a transfer; the release line has none (Windows 0.1.243), so SDC's new owner was not the
+#   onboarding rewrites it after a transfer; the release line has none (Windows 0.1.243), so one agent's new owner was not the
 #   owner there (06.12.2026).
 # Settings it cannot rewrite stop the change: Novsky reads them through a link too, and would go on naming the previous owner.
 NOVSKY_OWNER = r"""
@@ -1160,7 +1160,7 @@ def locked(a: Agent, uid: int, r: dict, old: str, values: dict[str, str], skills
             else:
                 touched = True  # from here the service is started again, whatever its state
                 stop(a.unit)
-                # Novsky's Mini App never ends by itself, so the change would wait for it forever (SDC, 06.12.2026): it
+                # Novsky's Mini App never ends by itself, so the change would wait for it forever (one agent, 06.12.2026): it
                 # stops with the agent and starts again at the very end, after a sign-out that stops the agent once more.
                 # Between two restarts systemd calls it «activating», and it would come back in the middle of the change.
                 paused = state_of(a.miniapp) not in ("inactive", "failed")

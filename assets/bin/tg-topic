@@ -2,7 +2,7 @@
 """tg-topic — topics (гілки) of a Telegram forum group through this agent's own bot.
 
 The bot's key is read here and never shown: an agent may not read its key itself (no-secrets-guard),
-so creating a topic goes through this helper, the way sending goes through tg-send (Луна, 07.10.2026).
+so creating a topic goes through this helper, the way sending goes through tg-send (one agent, 07.10.2026).
 
   tg-topic create  <chat_id> <name> [icon_color]   → {"ok": true, "thread_id": N, "name": ...}
   tg-topic rename  <chat_id> <thread_id> <name>

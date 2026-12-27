@@ -202,7 +202,7 @@ print("other" if not live else "fresh" if left > 600 else "wait" if left > 270 e
 PY
 }
 # Claude CLI renews a login only in its last five minutes: a call before them renews nothing, so a login in its last
-# ten waits for that window first (Kristof, 15.11.2026: a call with 5-10 minutes left stopped an update).
+# ten waits for that window first (one agent, 15.11.2026: a call with 5-10 minutes left stopped an update).
 state=$(claude_login_state)
 for _ in $(seq 36); do [ "$state" = wait ] || break; sleep 10; state=$(claude_login_state); done
 if [ "$state" = near ] || [ "$state" = wait ]; then

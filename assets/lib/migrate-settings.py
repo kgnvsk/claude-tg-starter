@@ -375,16 +375,16 @@ def migrate(
     if isinstance(env, dict):
         env.setdefault("MCP_TOOL_TIMEOUT", "180000")            # 3 min hard cap / call
         env.setdefault("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT", "120000")  # 2 min no-progress
-        # Owner, 03.10.2026: the CLI updates only when we roll a version out (first Кеш and Кнопа, then
+        # Owner, 03.10.2026: the CLI updates only when we roll a version out (first two agents, then
         # the rest by hand); 2.1.288 arrived overnight by itself. An operator's own value is kept.
         env.setdefault("DISABLE_AUTOUPDATER", "1")
         # Owner, 23.10.2026: nothing the model is shown may be cut. Command output over 30 000 characters reached
-        # Арти cut (a full context check printed ~35 000); CLI 2.1.288 reads this when bashOutputMaxChars is unset.
+        # One agent cut (a full context check printed ~35 000); CLI 2.1.288 reads this when bashOutputMaxChars is unset.
         env.setdefault("BASH_MAX_OUTPUT_LENGTH", "128000")
 
     # Owner, 23.11.2026: «мы же чинили, чтобы воркеры и субагенты видели правила». The CLI keeps its own memory per
     # working folder. The main session runs in ~/obsidian-vault and writes the owner's corrections there; scheduled
-    # tasks run in ~/.atarax/agent-task, so neither they nor the helpers they start ever loaded them (Арти 16-23.11:
+    # tasks run in ~/.atarax/agent-task, so neither they nor the helpers they start ever loaded them (one agent 16-23.11:
     # 0 of 300 such helper runs, against 156 of 156 helpers of the main session). Every session of the agent now uses
     # the main session's folder: the CLI names it by the real path of the session's git root, each character outside
     # [A-Za-z0-9] a "-" (so a vault that is a link names the folder it leads to). Sessions of other chats switch this

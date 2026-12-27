@@ -16,8 +16,8 @@
 # Leaving the receiver works on a stuck or failing bot: it waits only LEAVE_WAIT for a live worker and keeps every
 # turn, result and queue row. DRY_RUN=1 checks everything and changes nothing. Exit: 0 done or nothing to do,
 # 2 refused before any change, 3 not idle in IDLE_WAIT, 5 failed after the stop and rolled back.
-# Ported from the operations scripts used on Cash, Manzik and Menni (05.10.2026; Codex reviewed 44fbf027, fabcfc0f).
-# --state-dir is for a profile whose channel does not live under its config (Knopa, 06.10.2026: home /home/claude/main,
+# Ported from the operations scripts used on the first three agents (05.10.2026; Codex reviewed 44fbf027, fabcfc0f).
+# --state-dir is for a profile whose channel does not live under its config (one agent, 06.10.2026: home /home/claude/main,
 # config .../main/.claude-config, channel .../main/.claude/channels/telegram, unit claude-telegram-main.service).
 set -eEuo pipefail  # -E: the ERR trap must fire inside main() too
 OWN=claude; H=""; CONFIG=""; STATE=""; SVC=claude-telegram.service
@@ -47,7 +47,7 @@ ENVF=$CH/.env
 GUARD=$H/bin/tg-reply-stop-guard
 SELECTOR=$H/bin/tg-resume-session
 # The launcher asks the selector from ~/obsidian-vault (claude-telegram-bot changes there first); a selector that
-# finds the session by its working directory answers nothing from HOME (Лилу and Bro, 01.11.2026).
+# finds the session by its working directory answers nothing from HOME (several agents, 01.11.2026).
 WS=$H/obsidian-vault; [ -d "$WS" ] || WS=$H
 MARKER=/etc/claude-tg-starter/live-engines-allowed
 IDLE_WAIT=${IDLE_WAIT:-900}
@@ -150,7 +150,7 @@ busy_reason() {  # the installer's idle rule
   ! tool_running || r="$r tool-running"
   echo "$r"
 }
-tool_running() {  # a Claude tool command of the agent runs: it can write nothing for minutes (Арти 06.10, a 5-minute ffmpeg check)
+tool_running() {  # a Claude tool command of the agent runs: it can write nothing for minutes (one agent 06.10, a 5-minute ffmpeg check)
   # Only pgrep's explicit no-match (1) proves no command. Missing/failed process inspection keeps the wait.
   local rc=0
   pgrep -u "$OWN" -f '/shell-snapshots/snapshot-' >/dev/null 2>&1 || rc=$?
@@ -261,7 +261,7 @@ switch_authority() {
   flip_line "$ENVF" "$AUTH0" "$TARGET" "$ENV0_SHA" || fail "authority line not written"
   [ "$(authority_line "$ENVF")" = "$TARGET" ] || fail "authority line is not exactly $TARGET"
   if [ "$TARGET" = receiver ] && legacy "$next"; then
-    # Knopa 30.09, Manzik 05.10: a session from before callback tracking would be refused by the receiver.
+    # One agent 30.09, one agent 05.10: a session from before callback tracking would be refused by the receiver.
     FRESH_RECORD=$B/fresh-session.json
     FRESH=1
     python3 "$HERE/receipts-fresh-session" disable "$SELECTOR" "$FRESH_RECORD" || fail "selector not disabled"
@@ -271,7 +271,7 @@ switch_authority() {
   say "start $SVC"
   local t0 pid1 nr1 session1; t0=$(( $(date +%s) * 1000 ))
   systemctl start "$SVC"
-  # A manual stop and start resets systemd's restart counter (Bro, 02.11.2026: 2 → 0 rolled a healthy switch back);
+  # A manual stop and start resets systemd's restart counter (one agent, 02.11.2026: 2 → 0 rolled a healthy switch back);
   # only automatic restarts after this start count.
   nr0=$(systemctl show -p NRestarts --value "$SVC")
   wait_receiver_start "$t0" || fail "receiver did not start (contract 6 and a fresh start mark) within 180 s"

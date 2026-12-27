@@ -84,7 +84,7 @@ try:
     else:
         # A kit built from a revision no pin names, or before kits were stamped,
         # is trusted only with the exact bytes of a published version of this
-        # product's file: premium ships its sources as they are (Святослав,
+        # product's file: premium ships its sources as they are (one agent,
         # 07.10.2026); a role kit's come from a build at each version (store
         # buyers of July and August, 08.10.2026).
         product = release["productId"]

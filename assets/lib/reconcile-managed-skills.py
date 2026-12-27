@@ -25,6 +25,30 @@ PLACEHOLDERS = (
 Snapshot = dict[str, tuple[str, int, bytes]]
 
 
+# These skills as they shipped until 26.12.2026 and since: only upstream's own tests left them. An owner's edit of one is
+# kept over this change as over none; any later change of the skill is a conflict again (Codex, 26.12.2026).
+ONLY_TESTS_LEFT = {
+    "39b1373f3e024ae5d7681a209daac491f254fa842a7d90f49133e0a710279c92":
+        "55519719a26c51449392f152af08cf4b0708fe57da13457d0d0ff6233e6099f3",  # faceless-explainer
+    "b4a551d09faa08738c9b428e07750c067450cd0e6a4741dfa1b57015e605f800":
+        "c435d8a2959d64b1635342c27709069c55d7e8444ee67497ac1460b7005dca8b",  # general-video
+    "bcb82c3d30343b432a3746b8604700455deccce2ab31fc41f2965b5ad9229324":
+        "6bab3048e7eaa162398f6ecd74f641d8ebab72053033c531d6dccdeecb4c6e1a",  # hyperframes-animation
+    "45de26fc7048afee5534bb5a2c86e68d890f98e5b7306b0f29734e1d43ff3116":
+        "f36ea95a2669a360c40196bab1341c5f976bb9a4e46b05cfa3f7edd47eba6b10",  # hyperframes-creative
+    "031f6384eb71b83f866715ccf401c8ff22929ad8f656f563d40ec9845f8c643b":
+        "65913862ff79a2f5fde403b7c80ff2c2af7a6ff675626bd4c5bcaf761b8f6efd",  # media-use
+    "35f59d99fe9a9aae37a1d0a381f04ac2e05fdbafd4a162c47023e89e20ff7ea3":
+        "0e97b6e458c5e877eca2b1fa069625cc155351c24b97d4e7d970f7e4c7b5a386",  # pr-to-video
+    "ab8be384bc9c971ca20f3e3634f3e882165098d58d8d620689eb245c70d3f6dd":
+        "0cbbbb62dc4047f6ff90b2c3b15838709040818db9908d31fcea3951deff61ed",  # product-launch-video
+    "0a8a647b43eebc6dc4afaca37ce02086546c1c403316b74cb447be9fa64c1649":
+        "1e07890d4bcaeb8a100abe61c93a0089e634eb0a3ef9f1401e3e1bd42985a5b6",  # remotion-to-hyperframes
+    "0b638048d373a7ab165f25d05a3d5a8aca95ab5a4718e71c3d1db0df8ba1cae3":
+        "62ad23154cffc25aee4768ac2f405c1e1fb2d9beb1077229cd8750ef34fd6cf0",  # talking-head-recut
+}
+
+
 class PolicyError(ValueError):
     pass
 
@@ -98,10 +122,7 @@ def claude_managed_skill(name: str, relative: str, payload: bytes) -> bytes:
         return payload.replace(" Use ПЕРШИМ на будь-яке прохання зробити відео чи reel.".encode(), b"", 1)
     if name not in HYPERFRAMES_SKILLS:
         return payload
-    if name == "media-use" and relative in {
-        "scripts/lib/bundled-sfx-provider.mjs", "scripts/lib/bundled-sfx-provider.test.mjs",
-        "scripts/resolve.test.mjs",
-    }:
+    if name == "media-use" and relative == "scripts/lib/bundled-sfx-provider.mjs":
         return payload.replace(b"npx hyperframes skills update media-use", b"normal kit update or repair of media-use").replace(
             b"hyperframes skills update media-use", b"normal kit update or repair of media-use")
     if not relative.endswith(".md"):
@@ -475,11 +496,11 @@ def reconcile_entries(
         elif live is None and name == "manifest.json":
             # The skill inventory belongs to the kit, not to the owner: a missing
             # manifest.json is reinstalled whatever release the baseline remembers
-            # (skill-doctor refuses to finish without it; Chuck and Christoph,
+            # (skill-doctor refuses to finish without it; two agents,
             # 19.09.2026, stayed on an old kit because their baseline named a
             # third revision and the absence read as a conflict).
             action = "install"
-        elif desired == previous:
+        elif desired == previous or desired == ONLY_TESTS_LEFT.get(previous, ""):
             # A missing skill stays the owner's removal.
             action = "preserve-absence" if live is None else "preserve"
         else:
@@ -599,7 +620,7 @@ def seed_baseline(
     """First baseline, or the missing part of one, for an agent installed before baselines existed.
 
     Without one, every kit skill that changed since the install reads as an owner
-    edit and stops install-core inside the window (Юрій, 07.10.2026: 34 skills on a
+    edit and stops install-core inside the window (one agent, 07.10.2026: 34 skills on a
     kit of 14.08). A skill whose live bytes equal the trusted old kit's render is the
     kit's and takes the new version; a skill changed outside the kit is seeded only
     by the owner's explicit choice: keep the live copy or take the kit's. Anything
