@@ -28,10 +28,12 @@ UPSTREAM_SERVER_SHA256 = (
 )
 UPSTREAM_PACKAGE_START = "bun install --no-summary 1>&2 && bun server.ts"
 GOLDEN_SERVER_SHA256 = (
-    "d3b9959a8693b5b8d4cf69aa5d150dcdfb756a303845bd0af4ae46e5915363b3"
+    "f6db9cd8e1df04b35db19fd34ee49ac851be94cd716b6302c7103e1e3e5a35ea"
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # 6a04f71c1a29 Google Chat as a second window of the same agent (#742)
+        "d3b9959a8693b5b8d4cf69aa5d150dcdfb756a303845bd0af4ae46e5915363b3",
         # b0a5de772417 A «✅» sends, «tomorrow at ten» goes by itself, one level of helpers; n
         "002dcc72388923a46fe6a000642806e225795698205e001d2e4d531d7fa82940",
         # 7ff416452338 The owner's «✅» in a group wakes the agent; three false refusals gone

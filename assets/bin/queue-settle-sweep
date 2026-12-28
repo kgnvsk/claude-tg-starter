@@ -193,13 +193,13 @@ def limit_menu_shown(text: str | None) -> bool:
 
 
 def limit_incident() -> dict | None:
-    """The limit watcher's open incident, read as the receiver reads it: a regular file of at most 1 MiB; None otherwise."""
+    """The limit watcher's open incident, read as the receiver reads it: a regular file of at most 16 MiB; None otherwise."""
     path = AGENT_ROOT / "logs/claude-limit-recovery.json"
     try:
-        if not stat.S_ISREG(path.lstat().st_mode) or path.lstat().st_size > 1_048_576:
+        if not stat.S_ISREG(path.lstat().st_mode) or path.lstat().st_size > 16 * 1024 * 1024:
             return None
         with path.open("rb") as handle:
-            incident = json.loads(handle.read(1_048_577))["incident"]
+            incident = json.loads(handle.read(16 * 1024 * 1024 + 1))["incident"]
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     if not isinstance(incident, dict) or incident.get("resolved") or incident.get("expired"):

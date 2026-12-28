@@ -33,7 +33,9 @@ _NOTICE_SPEC.loader.exec_module(_NOTICE_MODULE)
 
 
 STATE_SCHEMA_VERSION = 1
-MAX_STATE_BYTES = 1024 * 1024
+# One agent's program asked the model 13 600 times in a day (28.12.2026), a transcript each: past the former 1 MiB the
+# watch fell silent, and the next kit update stopped at --initialize with the bot down.
+MAX_STATE_BYTES = 16 * 1024 * 1024
 MAX_ANCESTRY_EVENTS = 20_000
 MAX_CONTEXT_BYTES = 8 * 1024 * 1024
 MAX_INCREMENT_BYTES = 64 * 1024 * 1024
@@ -1412,6 +1414,7 @@ def initialize_state(projects_dir: Path, state_path: Path) -> int:
     """Explicitly baseline regular transcripts at their current byte offsets."""
     projects_dir = Path(projects_dir)
     transcripts: dict[str, dict[str, int]] = {}
+    followed_since_ns = (_now_ms() - IDLE_TRANSCRIPT_MS) * 1_000_000
     try:
         projects_stat = projects_dir.lstat()
         if not stat.S_ISDIR(projects_stat.st_mode):
@@ -1437,8 +1440,8 @@ def initialize_state(projects_dir: Path, state_path: Path) -> int:
                     continue
                 transcript = directory_path / name
                 transcript_stat = transcript.lstat()
-                if not stat.S_ISREG(transcript_stat.st_mode):
-                    continue
+                if not stat.S_ISREG(transcript_stat.st_mode) or transcript_stat.st_mtime_ns < followed_since_ns:
+                    continue  # idle: the first tick would drop it, and a month of them could outgrow the state
                 relative = transcript.relative_to(projects_dir).as_posix()
                 transcripts[relative] = _baseline_transcript(
                     transcript,
