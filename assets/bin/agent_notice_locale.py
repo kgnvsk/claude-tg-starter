@@ -486,6 +486,26 @@ ENGLISH_NOTICES.update({
     "menu.restart": "Restart the bot normally",
 })
 # agent-rules: one conversation's rules too long to pass on whole (a hand-edited set); {size} is filled in.
+# Google Chat as a second window of the agent (modules/google-chat).
+RUSSIAN_NOTICES.update({
+    "google-chat.linked": "Готово: теперь я и здесь. Память, доступы и задачи те же, что в Telegram. Пиши как обычно.",
+    "google-chat.waiting": "Доступа ко мне пока нет. Просьба уже у владельца. Как только доступ откроют, напиши мне ещё раз.",
+    "google-chat.stranger": "В Google Chat мне пишет {who}, доступа пока нет. Открыть? Напиши роль: сотрудник или суперадмин. Номер для доступа: {id}",
+    "google-chat.lost": "Google Chat не отвечает ({error}): туда я сейчас не пишу и оттуда не слышу. Telegram работает как всегда. Напиши «проверь Google Chat», и я найду причину.",
+})
+POLISH_NOTICES.update({
+    "google-chat.linked": "Gotowe: teraz jestem też tutaj. Pamięć, dostępy i zadania są te same co w Telegramie. Pisz jak zwykle.",
+    "google-chat.waiting": "Nie masz jeszcze do mnie dostępu. Prośba jest już u właściciela. Gdy dostęp zostanie otwarty, napisz do mnie ponownie.",
+    "google-chat.stranger": "W Google Chat pisze do mnie {who}, dostępu jeszcze nie ma. Otworzyć? Podaj rolę: pracownik czy superadmin. Numer do dostępu: {id}",
+    "google-chat.lost": "Google Chat nie odpowiada ({error}): teraz tam nie piszę i niczego stamtąd nie słyszę. Telegram działa jak zawsze. Napisz «sprawdź Google Chat», a znajdę przyczynę.",
+})
+ENGLISH_NOTICES.update({
+    "google-chat.linked": "Done: I'm here too now. The same memory, access and tasks as in Telegram. Write as usual.",
+    "google-chat.waiting": "You don't have access to me yet. The owner already has your request. Once it's open, write to me again.",
+    "google-chat.stranger": "{who} is writing to me in Google Chat and has no access yet. Open it? Name the role: employee or superadmin. Number for access: {id}",
+    "google-chat.lost": "Google Chat does not answer ({error}): I can't write there or hear anything from it now. Telegram works as always. Write \"check Google Chat\" and I'll find the cause.",
+})
+
 RUSSIAN_NOTICES["rules.overflow"] = ("⚠️ Правила одной из бесед агента слишком длинные, чтобы передать их целиком ({size} знаков). "
                                      "Агент читает их из файла. Разделите эти правила: часть процедур можно перенести в навыки.")
 POLISH_NOTICES["rules.overflow"] = ("⚠️ Zasady jednej z rozmów agenta są zbyt długie, by przekazać je w całości ({size} znaków). "

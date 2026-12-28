@@ -4,11 +4,16 @@ A local API is opt-in. Invalid configuration never falls back to Telegram's clou
 that would log the same bot into a second receiver after the operator's cutover.
 """
 from pathlib import Path
+import hashlib
+import hmac
+import http.client
 import json
 import os
 import re
+import secrets
 import stat
 from urllib.parse import urlsplit
+from urllib.request import ProxyHandler, build_opener, getproxies, proxy_bypass
 
 CLOUD_API = 'https://api.telegram.org'
 
@@ -29,7 +34,28 @@ def setting(name, state_dir=None):
     return ''
 
 
+def google_chat_door():
+    """Google Chat as a second window (modules/google-chat): while the bot runs, its receiver takes what this program
+    sends, for only it knows the people and rooms there; Telegram's own passes on to Telegram. None when the owner never
+    turned it on, the bot is away, or somebody else answers on that port: the door proves itself before it gets the key.
+    None too where a proxy would carry the caller's words to this computer and back."""
+    try:
+        if getproxies().get('http') and not proxy_bypass('127.0.0.1'):
+            return None
+        door = json.loads((Path.home() / '.local/state/novsky-google-chat/door.json').read_text(encoding='utf-8'))
+        base, asked = f"http://127.0.0.1:{int(door['port'])}", secrets.token_hex(16)
+        with build_opener(ProxyHandler({})).open(f'{base}/door/{asked}', timeout=2) as answer:
+            proof = answer.read(200).decode('ascii')
+        return base if hmac.compare_digest(proof, hmac.new(door['key'].encode(), asked.encode(), hashlib.sha256).hexdigest()) else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException):
+        return None
+
+
 def api_base(state_dir=None):
+    return (google_chat_door() if state_dir is None else None) or configured_base(state_dir)
+
+
+def configured_base(state_dir=None):
     raw = setting('TELEGRAM_API_BASE', state_dir) or CLOUD_API
     if raw in (CLOUD_API, CLOUD_API + '/'):
         return CLOUD_API
@@ -43,7 +69,7 @@ def api_base(state_dir=None):
 
 
 def is_local():
-    return api_base() != CLOUD_API
+    return configured_base() != CLOUD_API
 
 
 def local_file_root():

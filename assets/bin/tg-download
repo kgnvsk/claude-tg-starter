@@ -108,7 +108,7 @@ def main(argv):
         ext = re.sub(r"[^A-Za-z0-9]", "", file["file_path"].rsplit(".", 1)[-1])[:10] if "." in file["file_path"] else ""
         unique = re.sub(r"[^A-Za-z0-9_-]", "", str(file.get("file_unique_id") or ""))[:100] or "dl"
         stem = f"{int(time.time() * 1000)}-{unique}"
-        if base != "https://api.telegram.org":
+        if file["file_path"].startswith("/"):  # the agent's own Bot API server names a file of this computer
             try:
                 helper = runpy.run_path(str(Path(__file__).resolve().with_name('telegram-api')))
                 with helper['open_local_file'](file['file_path']) as source:

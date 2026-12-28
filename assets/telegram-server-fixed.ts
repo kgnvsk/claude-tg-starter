@@ -1547,6 +1547,25 @@ async function updateAccess(args: string[]): Promise<void> {
 const PERMISSION_REPLY_RE = /^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$/i
 
 const bot = new Bot(TOKEN, { client: { apiRoot: TELEGRAM_API.base, ...(TELEGRAM_API.localRoot ? { timeoutSeconds: 1800 } : {}) } })
+// Google Chat as a second window of this agent (modules/google-chat), once its owner turned it on: the module joins the
+// people and rooms there to this same bot. Off, absent or broken, nothing here changes and Telegram works as before.
+type GoogleChat = { transform: (prev: any, method: string, payload: any, signal?: any) => Promise<any>; file: (path: string) => Promise<Response> }
+const googleChat: Promise<GoogleChat | null> | null = SUPPRESS || !existsSync(join(homedir(), '.local/state/novsky-google-chat/on.json')) ? null
+  : (async () => {
+    const folder = execFileSync(join(homedir(), 'bin/kit-module'), ['path', 'google-chat'], { encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    const { openGoogleChat } = await import(pathToFileURL(join(folder, 'gateway.ts')).href)
+    return openGoogleChat({ token: TOKEN, owner: OWNER_CHAT_ID, upstream: TELEGRAM_API.base,
+      me: () => bot.isInited() ? bot.botInfo : undefined, allowed: () => loadAccess().allowFrom, say: ownerNotice }) as GoogleChat
+  })().catch(error => {
+    process.stderr.write(`telegram channel: Google Chat is off until the next start: ${error}\n`)
+    return null
+  })
+if (googleChat) {
+  bot.api.config.use(async (prev, method, payload, signal) => {
+    const chat = await googleChat
+    return chat ? chat.transform(prev, method, payload, signal) : prev(method, payload, signal)
+  })
+}
 // grammY's stop() confirms its last tried update without waiting for middleware.
 // Track the current handler so shutdown cannot acknowledge an update before it
 // reaches durable inbound storage. A rejected handler stays tracked until the
@@ -7948,6 +7967,9 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
         const completion = resultDelivery(chat_id, threadId != null ? String(threadId) : null,
           origin.targets, args.phase ?? 'final', args.task_id)
         completion.offered_id = origin.offered_id
+        // With Google Chat open too, the answer goes to the window, and the thread, of the request it answers.
+        const asked = completion.targets.at(-1)?.delivery_id ?? completion.offered_id
+        if (typeof googleChat !== 'undefined' && googleChat && asked) Object.assign(topicParams, { answers: Number(asked.split(':')[1]) })
         const localReply = typeof isNoomanDelivery === 'function' &&
           (isNoomanDelivery(origin.offered_id) || origin.targets.some(t => isNoomanDelivery(t.delivery_id)))
         if (!localReply) checkPause() // before consuming any file continuation or task notice retry
@@ -10264,6 +10286,13 @@ async function saveTelegramDownload(file: TelegramDownloadFile, expectedSize = f
   mkdirSync(INBOX_DIR, { recursive: true, mode: 0o700 })
   if (lstatSync(INBOX_DIR).isSymbolicLink()) throw new Error('Telegram inbox is not a plain folder')
   const path = join(realpathSync(INBOX_DIR), `${Date.now()}-${randomBytes(12).toString('hex')}.${ext}`)
+  if (file.file_path.startsWith('gchat/') && typeof googleChat !== 'undefined') {
+    const response = await (await googleChat)?.file(file.file_path)
+    if (!response?.ok) throw new Error('Google Chat file download failed')
+    writeFileSync(path, '', { flag: 'wx', mode: 0o600 })
+    await Bun.write(path, response)
+    return path
+  }
   if (!TELEGRAM_API.localRoot) {
     const response = await fetch(`${TELEGRAM_API.base}/file/bot${TOKEN}/${file.file_path}`, {
       signal: AbortSignal.timeout(TELEGRAM_FETCH_TIMEOUT_MS), redirect: 'error',
@@ -11468,6 +11497,7 @@ async function handleInbound(
           ...(threadId != null ? { thread_id: String(threadId) } : {}),
           conversation_key: conversationKey,
           ...(msgId != null ? { message_id: String(msgId) } : {}),
+          ...(msgId != null && msgId > 5_000_000_000_000 ? { window: 'google-chat' } : {}),
           user: from.username ?? String(from.id),
           user_id: String(from.id),
           ts: new Date((ctx.message?.date ?? 0) * 1000).toISOString(),
