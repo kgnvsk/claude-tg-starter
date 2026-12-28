@@ -2133,6 +2133,33 @@ class CapabilityStore {
       return !there;
     }).immediate();
   }
+  addCompanyMemoryToFullDefault(now) {
+    this.db.transaction(() => {
+      if (this.db.query("SELECT 1 FROM corporate_capability_settings WHERE key='company_memory_full_default'").get() != null)
+        return;
+      if (this.db.query(`SELECT 1 FROM conversation_jobs WHERE state IN ('leased','prompt_submitted')
+          OR (runtime_policy_key IS NOT NULL AND state IN ('queued','result_persisted','outbound_sending')) LIMIT 1`).get() != null || this.db.query("SELECT 1 FROM corporate_policy_previews WHERE subject=? AND state='pending' AND expires_at>=? LIMIT 1").get(AGENT_DEFAULT_SUBJECT, now) != null)
+        return;
+      const older = this.db.query(`SELECT policy.grants_json AS grantsJson,memory.resource_id AS memory FROM corporate_policies policy
+        JOIN corporate_policy_previews command ON command.subject=policy.subject AND command.state='approved'
+          AND command.base_version=policy.version-1 AND command.expires_at-command.created_at<=60000
+        JOIN corporate_resources memory ON memory.active=1 AND memory.connector='memory'
+          AND json_extract(memory.config_json,'$.corporateKey')='company' AND memory.created_at>policy.updated_at
+        WHERE policy.subject=? ORDER BY memory.created_at LIMIT 1`).get(AGENT_DEFAULT_SUBJECT);
+      if (older != null) {
+        const preview = this.createPolicyPreview({
+          subject: AGENT_DEFAULT_SUBJECT,
+          requestedBy: this.primaryOwnerId,
+          expiresAt: now + 60000,
+          proposedGrants: [...JSON.parse(older.grantsJson), { capabilityId: "memory.company.read", resourceId: older.memory }]
+        }, now);
+        const approved = this.approvePolicyPreview(preview.token, this.primaryOwnerId, now);
+        if (!approved.ok)
+          throw new Error(`company memory not added to the agent default: ${approved.reason}`);
+      }
+      this.db.query("INSERT INTO corporate_capability_settings(key,value) VALUES('company_memory_full_default',?)").run(String(now));
+    }).immediate();
+  }
   workDefaultsSetting(option) {
     if (option === undefined) {
       return this.db.query("SELECT value FROM corporate_capability_settings WHERE key='work_defaults'").get()?.value === "1";

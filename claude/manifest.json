@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "b0a5de77241751a801be6fb5e768c09b642226f0",
+  "sourceRevision": "b0506e0f633bf8fd9bf16d3937407b4edd4a0520",
   "sourceDirty": false,
   "features": [
     "browser"
@@ -131,13 +131,13 @@
     "modules/telegram-corporate/branch-access.ts": "e4d2b841f9c2a162e363286b7386b47070aebd20a18e91c2b885b9e758ce64e5",
     "modules/telegram-corporate/broker.ts": "55fe796704df290a54fc2aa1c2fb3e19d466ee85ec568a711ffd0d703f2e9bb2",
     "modules/telegram-corporate/capabilities.ts": "75dbb7a992d94202fbda92977c67d1f8c5af3114a422d500eab0271f7def92a1",
-    "modules/telegram-corporate/capability-store.ts": "aa51f5b10b8bc4f2357a28f19725e6506517f61d11c4b2be5b14c48fc7912c7a",
+    "modules/telegram-corporate/capability-store.ts": "43df4542a757f930a4b40b100e182c4f9b74cf734a6bc9df0c418703f5776a50",
     "modules/telegram-corporate/chat-policy.ts": "e995fe00e40e420d5b0e455668a2d64e94f12d75a1c2bdfd94da6a48e8b4e63c",
     "modules/telegram-corporate/codex-profile.ts": "a2b9e91604757878b781a7f0d751c178244a2441b898e82ae6b3cf9c11b40b0e",
     "modules/telegram-corporate/codex-worker.ts": "c3e86a21b547a197a382d005a71aa46494b79f55f95c77e69302660c3b55af14",
     "modules/telegram-corporate/delegated-integrations.ts": "136c3ee487a8e36301835ad265a2e9663336b23513e06868c0b0561053e8b777",
     "modules/telegram-corporate/group-action.ts": "7f91db5d2ceae03543fc9af6ab88c2b059e2295330d84168016899df2a3aec26",
-    "modules/telegram-corporate/index.ts": "bab4f7fd9e9d734522d965dfc3f57ad70e2adb04cb8ef801fc06ce493b09f68b",
+    "modules/telegram-corporate/index.ts": "c2f6cae339b4002716372b4c5f262f347631e985a1038062213442362acf42bb",
     "modules/telegram-corporate/integration-readiness.ts": "204de32a94ecf7a7bf283e84db1a94223be27cb597338984bb0324c92abeeae8",
     "modules/telegram-corporate/live-engines.ts": "8b107f7d7ed6a5bebfe1cb7a34d14c0e5016d101995dbc7a3d10aa6de6fecddd",
     "modules/telegram-corporate/live-session.ts": "5f4e5f2cc6687e657bec8a8e8e5d560e13318c5357ae51e50d332ee651d7c10e",
@@ -231,7 +231,7 @@
     "installer/local.py": "ebdba3706e15a1f1843e66150493a3f51a6866a6c92390b491ec0ecdb06a9ce6",
     "installer/setup.py": "d950735dde0ed1cdd9a96edd5e52b2573ce4691c938c47b4b56a39176af39e8b",
     "plugin-contract.json": "c5ea9ff8efabb69e2ec79e9082f7fbd3ee6b389376a22227702e446a49ba94d3",
-    "resources/native/access.js": "029d41bc228373b3ec68c5a236bfe2c895c8d1e0cefb60f95ed1ed7babe17c92",
+    "resources/native/access.js": "7d1bd23381c8d16964d49bdc561d102c49fc4b2039bbd02103612c4dd22334fc",
     "workspace/CLAUDE.md": "049410896d264e07ad2ea725cb7d7bc8e4d694c12712f04d6c368fc4907837d3",
     "workspace/NOVSKY.md": "38931c1fbda667437fd59ad86b5dbe2bbbe3854af092221cda658a97b474148d",
     "workspace/OWNER.md": "739b3bb0b79f8abd5facfb14e19372371216402b183c6c7eb3969c0e0e995d33",
