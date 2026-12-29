@@ -7,7 +7,7 @@
     "local-foundation-v1"
   ],
   "source": "codex/starter/product.json",
-  "sourceRevision": "d8a3f2e142b6b03d746a2de30c256e270b866efb",
+  "sourceRevision": "cf439aebb6bd08287dc73abb3a4df4289abd0553",
   "sourceDirty": false,
   "features": [
     "browser"
@@ -135,7 +135,7 @@
     "modules/telegram-corporate/chat-policy.ts": "e995fe00e40e420d5b0e455668a2d64e94f12d75a1c2bdfd94da6a48e8b4e63c",
     "modules/telegram-corporate/codex-profile.ts": "a2b9e91604757878b781a7f0d751c178244a2441b898e82ae6b3cf9c11b40b0e",
     "modules/telegram-corporate/codex-worker.ts": "c3e86a21b547a197a382d005a71aa46494b79f55f95c77e69302660c3b55af14",
-    "modules/telegram-corporate/delegated-integrations.ts": "136c3ee487a8e36301835ad265a2e9663336b23513e06868c0b0561053e8b777",
+    "modules/telegram-corporate/delegated-integrations.ts": "1cedd1d2f4a28720ad60bc3869543f6aef4292e2ff9b025bea2b181e0b375fd8",
     "modules/telegram-corporate/group-action.ts": "7f91db5d2ceae03543fc9af6ab88c2b059e2295330d84168016899df2a3aec26",
     "modules/telegram-corporate/index.ts": "c549d77740c1ab5fa5b03b39429f4ea384de0e876bb349c44bb6d94f538b6217",
     "modules/telegram-corporate/integration-readiness.ts": "204de32a94ecf7a7bf283e84db1a94223be27cb597338984bb0324c92abeeae8",
