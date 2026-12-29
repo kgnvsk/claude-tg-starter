@@ -982,6 +982,10 @@ def record_access_event(event: dict) -> None:
 def allow_chat(data: dict, requester: str, chat_id: str, name: str) -> str:
     if requester not in unique(data.get("admins", [])):
         raise SystemExit("Дію відхилено: користувач не є адміністратором")
+    # Only a person belongs here: a group in this list stays silent for everyone but the owner.
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", chat_id):
+        raise SystemExit(f"Дію відхилено: {chat_id} — не Telegram ID людини. Групу чи канал підключає адміністратор агента: "
+                         "прибирає звідти бота й додає знову сам, від свого імені, не анонімно (в канал — адміністратором)")
     refuse_pinned(data, f"team:{chat_id}")
     allowed = unique(data.get("allowFrom", []))
     if chat_id in allowed:

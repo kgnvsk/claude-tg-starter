@@ -1,8 +1,8 @@
 # Оновлення Novsky Starter
 
-- Реліз: `2026-12-29.cf439aebb6bd`
+- Реліз: `2026-12-29.1ac69e0d0035`
 - Продукт: `starter` — Novsky Starter
-- Ревізія вихідного комплекту: `cf439aebb6bd08287dc73abb3a4df4289abd0553`
+- Ревізія вихідного комплекту: `1ac69e0d0035261b406c065f18e6be3e463b1309`
 - Дата релізу: `2026-12-29`
 - Режим оновлення: `reconcile-existing`; пакет дозволено застосовувати лише до
   того самого `productId`.
@@ -19,7 +19,20 @@
 не перелік можливостей цього продукту. Заголовки можуть стосуватися інших
 продуктів; точний склад цього пакета наведено нижче.
 
-    Google sign-in waits until the owner turns model training off (#746)
+    Google sign-in step: say that memory search goes through OpenAI
+    Google sign-in step: ask about OpenAI API data sharing too
+    Measure the receiver's instructions with the Google Chat line in them
+    fix: render video edits with a single available CPU
+    Keep the webhook's secret word out of the Instagram check's error
+    Updates: a deleted helper stays deleted, and the steps after update.sh run
+    Read a video without cuts
+    Scheduled tasks: the failure is told, and a report goes once the account has quota
+    An invisible line separator no longer locks sending in the owner's name
+    The secretary answers a second question together with the first
+    A new topic during an update no longer stops it
+    Company chats: letters with paragraphs, whole confirmation cards, a corrected call
+    Refuse a group's number in the list of people
+    Five receiver fixes lost with the old line
 
 Перелік складено з комітів комплекту між попереднім релізом і цим. Ревізію для
 `git` беріть із поля «Ревізія вихідного комплекту» вище: мітка релізу — це не

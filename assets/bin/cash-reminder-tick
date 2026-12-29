@@ -500,7 +500,9 @@ failure_reason() {
       reset=$(limit_reset_text "$out")
       printf 'вичерпано ліміт Claude%s' "${reset:+, він скинеться о $reset}" ;;
     *)
-      last=$(printf '%s' "$out" | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-160)
+      # The line goes whole: cut at 160 bytes it ended inside a letter, and Telegram refused the notice for good.
+      last=$(printf '%s' "$out" | grep -v '^[[:space:]]*$' | tail -n 1)
+      [ "${#last}" -le 3500 ] || last="останній рядок виводу завеликий для повідомлення"
       printf 'помилка виконання%s' "${last:+ — $last}" ;;
   esac
 }
@@ -895,9 +897,10 @@ run_agent_task() {
   # Only a first run with a later occurrence to take the batch waits (Codex, 05.12.2026, second round). A retry
   # (run_occurrence's attempt 2, whether its mark could be written or not) is the one run its batch was promised and goes
   # as before: an empty answer from the wait would release the batch unread. A one-shot task or the last slot of a finite
-  # repeat, its record already settled, has no later occurrence to give it.
+  # repeat, its record already settled, has no later occurrence to give it. Nor does a try made because the account has
+  # quota again (limit_ended_early): the wait it would keep is over.
   if [ -n "$pending" ] && [ -z "$held" ] && [ -s "$observed" ] && [ -f "$file" ] &&
-     [ "${attempt:-1}" != 2 ] && limit_hold "$pending"; then
+     [ "${attempt:-1}" != 2 ] && [ ! -e "${check_journal:-}/early-try" ] && limit_hold "$pending"; then
     # No look either: a look may move its mark, and what it found is given after the reset, with the batch.
     log_message "check $(basename "$file"): Claude limit; what the look found waits until $(date -d "@$(cat "$pending/limit-hold" 2>/dev/null)" '+%F %H:%M' 2>/dev/null || cat "$pending/limit-hold" 2>/dev/null), no run now"
     [ "$quiet" -eq 1 ] && return 3
@@ -1044,6 +1047,9 @@ ${prompt}"
   err=$(mktemp "${check_journal:-${TMPDIR:-/tmp}}/stderr.XXXXXX") || err=""
   # The run opens it from its own folder.
   case "$err" in ""|/*) ;; *) err="$PWD/$err" ;; esac
+  # The limit that refused this run before does not explain what stops it now, unless a limit refuses it again.
+  local waited=""
+  [ -z "${check_journal:-}" ] || { waited=$(cat "$check_journal/limit-reset" 2>/dev/null); rm -f "$check_journal/limit-reset"; }
   # A task started from the live session must not settle that session's pending
   # request with its own sends: it runs without the service's delivery binding.
   queue_lend
@@ -1066,6 +1072,7 @@ $out"
     if [ -n "${check_journal:-}" ] && [ "$rc" != 124 ] && [[ "$(failure_reason "$rc" "$out")" == "вичерпано ліміт Claude"* ]]; then
       local reset
       reset=$(limit_reset_epoch "$out")
+      is_uint "$reset" || reset="$waited"
       is_uint "$reset" && atomic_text "$check_journal/limit-reset" "$reset"
       # What the look found waits for that reset too, an hour of the real time at most (limit_hold): the tick may have
       # run for minutes before this run.
@@ -1658,6 +1665,7 @@ clock_time() {
 # the owner's timezone, the owner gets one list of both for the past day, when there is anything.
 failure_digest() {
   local owner stamp="$REM_DIR/.owner-alerts/digest.date" before out day text resp class after retry_at
+  local f="" epoch="" run_mode="" task_id=""  # send_text reads them to put the list into the chat's history
   owner=$(owner_chat_id)
   [ -n "$owner" ] || return 0
   retry_at=$(cat "$stamp.retry" 2>/dev/null) || retry_at=""
@@ -1724,7 +1732,7 @@ for journal in [*Path(rem, ".run-delivery").glob("*"), *Path(rem, ".quiet-runs")
         continue
     if state == "agent_failed":
         try:
-            reason = (journal / "failure.txt").read_text(encoding="utf-8").strip().split(": ", 1)[-1].rstrip(".")
+            reason = (journal / "failure.txt").read_text(encoding="utf-8", errors="replace").strip().split(": ", 1)[-1].rstrip(".")
         except OSError:
             reason = say("schedule.digest_error", "помилка виконання")
     elif state == "blocked":
@@ -1742,8 +1750,11 @@ for source in Path(rem).glob("*.rem"):
             and not (header(source, "TASK") == "memory-review" and header(source, "CHECK") == review_check)):
         missed.append((int(epoch), header(source, "TASK") or source.stem))
 lines = []
+# One message holds the whole list, so its lines share the 4096 characters of one; the notice has each reason whole.
+room = 4000 // min(20, max(1, len(failed) + len(missed)))
 for task, runs in sorted(failed.items(), key=lambda item: -max(run[0] for run in item[1])):
-    reason = max(runs)[1]
+    reason, width = max(runs)[1], max(20, min(160, room - len(task) - 100))
+    reason = reason if len(reason) <= width else reason[:width - 1] + "…"
     unheard = sum(run[2] for run in runs)
     lines.append(say("schedule.digest_failed", "• «{task}» — не виконано {count} раз; остання причина: {reason}",
                      task=task, count=len(runs), reason=reason)
@@ -1968,7 +1979,10 @@ deliver_saved_run() {
     local retry_at tick_now
     tick_now="${NOW_EPOCH:-$(date +%s)}"
     retry_at=$(cat "$journal/retry-at" 2>/dev/null) || retry_at=""
-    is_uint "$retry_at" && [ "$tick_now" -lt "$(decimal_value "$retry_at")" ] && return 0
+    if is_uint "$retry_at" && [ "$tick_now" -lt "$(decimal_value "$retry_at")" ]; then
+      limit_ended_early "$journal" && retry_limited_run "$journal" 1
+      return 0
+    fi
     retry_limited_run "$journal"
     return 0
   fi
@@ -2295,10 +2309,22 @@ retry_dead_run() {
   run_occurrence "$journal" "$source" "$(message_body "$source")" 2 "$late"
 }
 
+# A limit can end before the reset it named: another account, or more bought (one agent, 11.10.2026: the account was
+# switched, and the reports waited for the old one's reset). While a run waits, the account's own quota is read once a
+# tick, without a model run; only a plain «available» counts. The figures can lag behind a refusal, so a try the limit
+# refuses again waits on as before, its one retry after the reset still owed, and the next try comes an hour later.
+limit_ended_early() {
+  local tried
+  tried=$(cat "$1/early-try" 2>/dev/null) && is_uint "$tried" || tried=0
+  [ "$tick_now" -ge "$(( $(decimal_value "$tried") + 3600 ))" ] || return 1
+  [ -n "${CLAUDE_QUOTA:-}" ] || CLAUDE_QUOTA=$("$HOME/bin/provider-quota" claude "$HOME" 2>/dev/null) || CLAUDE_QUOTA=unknown
+  [ "$CLAUDE_QUOTA" = '{"available":true}' ]
+}
+
 # A retry-safe run that a Claude limit refused runs once, after the reset and outside its quiet hours. Its result
-# opens with a line saying when it was due.
+# opens with a line saying when it was due. With 1 it is a try before the reset (limit_ended_early).
 retry_limited_run() {
-  local journal="$1" source="$1/source.rem" late due
+  local journal="$1" attempt="${2:-2}" source="$1/source.rem" late due
   local f chat thread_id epoch task_id run_mode=1 quiet_run="" quiet_run_key="" check_cmd="" check_key=""
   [ ! -e "$journal/retried" ] && [ -f "$source" ] && [ "$(header_value "$source" RETRY_SAFE)" = 1 ] || {
     atomic_text "$journal/state" uncertain
@@ -2334,9 +2360,10 @@ retry_limited_run() {
     return 0
   fi
   first_line "$journal/name" wait_name
+  [ "$attempt" = 2 ] || atomic_text "$journal/early-try" "$tick_now" || return 0
   atomic_text "$journal/state" running || return 0
-  log_message "retrying scheduled run $(basename "$journal") once: its Claude limit has reset"
-  run_occurrence "$journal" "$source" "$(message_body "$source")" 2 "$late"
+  log_message "retrying scheduled run $(basename "$journal") once: its Claude limit has ended"
+  run_occurrence "$journal" "$source" "$(message_body "$source")" "$attempt" "$late"
   [ -n "$repeating" ] || return 0
   local outcome=""
   first_line "$journal/state" outcome

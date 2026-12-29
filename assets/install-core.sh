@@ -1297,6 +1297,7 @@ MANAGED_RENDERED_FILES=("$H/CLAUDE.md" "$MANAGED_CLAUDE" "$MANAGED_PRODUCT" "$AC
 managed_bin=()
 while IFS= read -r -d '' source; do
   destination="$H/bin/$(basename "$source")"
+  [ -e "$destination" ] || [ -L "$destination" ] || continue  # the owner deleted it, and the update plan leaves it so
   MANAGED_RENDERED_FILES+=("$destination")
   managed_bin+=("$destination")
   if grep -q '{{[A-Z_]*}}' "$source"; then

@@ -1079,7 +1079,7 @@ type CorporateGatewayRuntime = {
     albumId: string
     createdAt: number
   }): boolean
-  unstick(conversationKey: string): Promise<'cancelled' | 'released' | 'idle'>
+  unstick(conversationKey: string, actorUserId?: string): Promise<'cancelled' | 'released' | 'idle'>
   releaseBlockedJob?(conversationKey: string, jobId: string, actorUserId?: string, outcome?: 'happened'): Promise<'released' | 'idle' | 'owner_only' | 'no_unknown_action'>
   releaseOutcomes?: readonly string[]
   closeBlockedJob?(conversationKey: string, jobId: string, actorUserId?: string): Promise<'closed' | 'idle' | 'owner_only'>
@@ -1258,8 +1258,12 @@ function coalesceInboundBurst(row: PendingInboundRow): PendingInboundRow {
   const recordingAuthors = new Set(isRecording(meta) ? [meta.forward_from ?? ''] : [])
   let hasTranscripts = ['voice', 'audio'].includes(meta.transcribed_from ?? '')
   let bytes = Buffer.byteLength(head.params.content ?? '', 'utf8')
+  // Every request of the owner in a group opens with the receiver's note, up to its first empty line.
+  const typed = (text: string) => text.startsWith('Authenticated primary owner request in Telegram ')
+    ? text.slice(text.indexOf('\n\n') + 2) : text
   // The part folded last, and the parts that go on from the one before them with no newline.
-  let previous = { meta, text: head.params.content ?? '' }
+  let previous = { meta, text: typed(head.params.content ?? '') }
+  const noted = previous.text !== (head.params.content ?? '')
   const glued = new Set<string>()
   const folded: { row: PendingInboundRow, meta: Record<string, string> }[] = []
   const followers = MSG_DB.query(
@@ -1333,7 +1337,8 @@ function coalesceInboundBurst(row: PendingInboundRow): PendingInboundRow {
     // A part of exactly the longest length was cut by length, mostly inside a word: the sender's own words read
     // on with nothing in between. Any other cut was made at a sentence or a space and gets the usual newline.
     if (continues && author === '' && previous.text.length === TELEGRAM_TEXT_MAX_CHARS) glued.add(next.delivery_id)
-    ;(author === '' ? own : quotes).push({ id: next.delivery_id, text: words })
+    // The rest of a split text goes on without the note its first part has.
+    ;(author === '' ? own : quotes).push({ id: next.delivery_id, text: noted && continues ? typed(words) : words })
     authors.add(author)
     if (isRecording(nextMeta)) recordingAuthors.add(author)
     if (nextTranscribed) hasTranscripts = true
@@ -1341,7 +1346,7 @@ function coalesceInboundBurst(row: PendingInboundRow): PendingInboundRow {
     if (nextMeta.attachment_file_id !== undefined) fileIds.push(nextMeta.attachment_file_id)
     if (nextMeta.attachment_file_id !== undefined) fileNames.push(nextMeta.attachment_name ?? '')
     folded.push({ row: next, meta: nextMeta })
-    previous = { meta: nextMeta, text: words }
+    previous = { meta: nextMeta, text: typed(words) }
   }
   if (!folded.length) return row
   const mergedMeta: Record<string, string> = { ...meta }
@@ -2389,13 +2394,20 @@ function gate(ctx: Context): GateResult {
 // «Orders.xlsx до мене не дійшов: він надісланий окремим повідомленням без тегу»).
 const CONTINUATION_WINDOW_MS = 60_000
 const DOCUMENT_CONTINUATION_WINDOW_MS = 10 * 60_000
-const lastAddressed = new Map<string, { at: number, messageId: number }>()
+const lastAddressed = new Map<string, { at: number, messageId: number, date: number }>()
 function continuesOwnMention(ctx: Context, now = Date.now()): number | undefined {
   const message = ctx.message
-  if ((!message?.photo && !message?.document && !message?.video && !message?.video_note)
-    || message.sender_chat || message.media_group_id) return undefined
+  if (!message || message.sender_chat || message.media_group_id) return undefined
+  const media = message.photo || message.document || message.video || message.video_note
+  // Words written at once after the mention are the rest of it: a detail, or the second half of a text over 4096
+  // characters. A forward, a command, an answer or a word to somebody else is not the rest of anything.
+  if (!media && (!message.text || message.forward_origin || message.external_reply
+    || (message.reply_to_message && !message.reply_to_message.forum_topic_created)
+    || message.entities?.some(entity => ['mention', 'text_mention', 'bot_command'].includes(entity.type)))) return undefined
   const threadId = message.is_topic_message === true ? message.message_thread_id : undefined
   const last = lastAddressed.get(inboundSenderKey(String(ctx.chat!.id), threadId, String(ctx.from!.id)))
+  // By Telegram's own time: chatter that waited out a restart together with the mention arrives in the same second.
+  if (!media) return last && message.date - last.date <= INBOUND_BURST_WINDOW_MS / 1000 ? last.messageId : undefined
   const window = message.document ? DOCUMENT_CONTINUATION_WINDOW_MS : CONTINUATION_WINDOW_MS
   return last && now - last.at < window ? last.messageId : undefined
 }
@@ -2510,8 +2522,10 @@ function isMentioned(ctx: Context, extraPatterns?: string[]): boolean {
     }
   }
 
-  // Reply to one of our messages counts as an implicit mention.
-  if (ctx.message?.reply_to_message?.from?.username === botUsername) return true
+  // Reply to one of our messages counts as an implicit mention. Every post of a topic replies to the service message
+  // that opened it: in a topic the bot opened, people's words to each other are not addressed to it.
+  const answered = ctx.message?.reply_to_message
+  if (answered?.from?.username === botUsername && !answered.forum_topic_created) return true
 
   // Let non-technical users address the bot by its visible first name instead
   // of requiring an @username. Unicode boundaries keep short names from
@@ -9495,7 +9509,8 @@ bot.command('unstick', async (ctx, next) => {
     return
   }
   const result = corporate
-    ? await corporate.unstick(allowed.conversationKey)
+    // The owner may release anybody's request, a member only their own.
+    ? await corporate.unstick(allowed.conversationKey, allowed.senderId === OWNER_CHAT_ID ? undefined : allowed.senderId)
     : 'idle'
   await ctx.reply(formatCorporateUnstick(result), inboundTopicOptions(ctx))
 })
@@ -10239,7 +10254,7 @@ bot.on('message', async (ctx, next) => {
 
 async function readTelegramFileResponse(response: Response, expectedSize?: number): Promise<Buffer> {
   const limit = 20 * 1024 * 1024
-  if (!response.ok || !response.body) throw new Error('Telegram file download failed')
+  if (!response.ok || !response.body) throw new Error(`Telegram file download failed: HTTP ${response.status}`)
   const length = response.headers.get('content-length')
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
@@ -10981,8 +10996,9 @@ async function routeInbound(
         if (addressesBot(ctx, loadAccess())) await refuse('transcription_failed', corporateVoiceUnrecognized())
         return
       }
-      // A forwarded recording is someone else's voice: its author comes first.
-      corporateText = ctx.message?.forward_origin
+      // A forwarded recording is someone else's voice: its author comes first. A caption, often the task itself,
+      // comes before what was said, as in the owner's chat; text already names the author there.
+      corporateText = ctx.message?.caption ? `${text}\n${transcript}` : ctx.message?.forward_origin
         ? `Переслано від ${forwardOrigin(ctx.message.forward_origin)}:\n${transcript}` : transcript
     } else if (ctx.chat?.type !== 'private') {
       // Nothing was said in this message, so what was said just before it in the
@@ -11032,10 +11048,10 @@ async function routeInbound(
       ...(ctx.message?.forward_origin ? { forwarded: true as const } : {}),
       createdAt: Date.now(),
     })
-    // A group mention is noted for the file its author posts right after it (continuesOwnMention).
+    // A group mention is noted for the file or the words its author sends right after it (continuesOwnMention).
     if (!unaddressed && continues == null && lateSender && msgId != null && ctx.chat?.type !== 'private') {
       if (lastAddressed.size > 1024) lastAddressed.clear()
-      lastAddressed.set(lateSender, { at: Date.now(), messageId: msgId })
+      lastAddressed.set(lateSender, { at: Date.now(), messageId: msgId, date: ctx.message!.date })
     }
     const health = corporate.health()
     if (health.admissionState !== 'active') {
@@ -11543,10 +11559,10 @@ async function handleInbound(
     }
     const durableDirect = process.env.TG_TRANSPORT !== 'daemon'
     if (continues != null) notification.params.meta.continues_message_id = String(continues)
-    else if (sender && msgId != null && ctx.chat?.type !== 'private') {
+    else if (!unaddressed && sender && msgId != null && ctx.chat?.type !== 'private') {
       // ponytail: a flat cap; an entry older than a minute is never read again.
       if (lastAddressed.size > 1024) lastAddressed.clear()
-      lastAddressed.set(sender, { at: Date.now(), messageId: msgId })
+      lastAddressed.set(sender, { at: Date.now(), messageId: msgId, date: ctx.message!.date })
     }
     if (durableDirect) {
       try {

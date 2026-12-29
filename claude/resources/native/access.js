@@ -5157,8 +5157,8 @@ function exactKeys3(value, keys) {
   const expected = [...keys].sort();
   return actual.length === expected.length && actual.every((key, index2) => key === expected[index2]);
 }
-function text2(value, max = 2000, allowLeadingDash = false) {
-  if (typeof value !== "string" || value.length === 0 || value.length > max || /[\0\r\n]/.test(value) || !allowLeadingDash && value.startsWith("-"))
+function text2(value, max = 2000, allowLeadingDash = false, paragraphs = false) {
+  if (typeof value !== "string" || value.length === 0 || value.length > max || (paragraphs ? /\0/ : /[\0\r\n]/).test(value) || !allowLeadingDash && value.startsWith("-"))
     return null;
   return value;
 }
@@ -5195,10 +5195,10 @@ function scrub(value) {
   return value.replace(/[\w.+-]+@[\w.-]+\.\w+/g, "<email>").replace(/\/[\w./-]*\/(gog|home|claude)[\w./-]*/g, "<path>").replace(/\b(ya29|1\/\/|AIza)[\w.-]+/g, "<token>").split(`
 `).map((line) => line.trim()).filter((line) => line.length > 0).join("; ");
 }
-function optionalFlag(args, flag, value, max = 200) {
+function optionalFlag(args, flag, value, max = 200, paragraphs = false) {
   if (value == null)
     return true;
-  const valid = text2(value, max);
+  const valid = text2(value, max, false, paragraphs);
   if (valid == null)
     return false;
   args.push(flag, valid);
@@ -5938,7 +5938,7 @@ class GoogleAdapter {
         return null;
       const to = text2(args.to, 2000);
       const subject = text2(args.subject, 998, true);
-      const body = text2(args.body, 1e4, true);
+      const body = text2(args.body, 1e4, true, true);
       if (to == null || subject == null || body == null || mailAttachments(args.attachments)?.length !== attach.length)
         return null;
       const result = ["send", "--to", to, "--subject", subject, "--body", body];
@@ -5964,7 +5964,7 @@ class GoogleAdapter {
         if (summary == null || from == null || to == null)
           return null;
         const result = ["create", calendarId, "--summary", summary, "--from", from, "--to", to];
-        if (!optionalFlag(result, "--attendees", args.attendee, 254) || !optionalFlag(result, "--description", args.description, 4000))
+        if (!optionalFlag(result, "--attendees", args.attendee, 254) || !optionalFlag(result, "--description", args.description, 4000, true))
           return null;
         if (args.withMeet === true)
           result.push("--with-meet");
@@ -5980,7 +5980,7 @@ class GoogleAdapter {
         if (eventId == null)
           return null;
         const result = ["update", calendarId, eventId];
-        if (!optionalFlag(result, "--summary", args.summary, 998) || !optionalFlag(result, "--from", args.from, 64) || !optionalFlag(result, "--to", args.to, 64) || !optionalFlag(result, "--add-attendee", args.attendee, 254) || !optionalFlag(result, "--description", args.description, 4000))
+        if (!optionalFlag(result, "--summary", args.summary, 998) || !optionalFlag(result, "--from", args.from, 64) || !optionalFlag(result, "--to", args.to, 64) || !optionalFlag(result, "--add-attendee", args.attendee, 254) || !optionalFlag(result, "--description", args.description, 4000, true))
           return null;
         if (args.withMeet === true)
           result.push("--with-meet");
@@ -6030,7 +6030,7 @@ class GoogleAdapter {
         if (tasklistId == null || title == null)
           return null;
         const result = ["add", tasklistId, "--title", title];
-        if (!optionalFlag(result, "--due", args.due, 64) || !optionalFlag(result, "--notes", args.notes, 4000))
+        if (!optionalFlag(result, "--due", args.due, 64) || !optionalFlag(result, "--notes", args.notes, 4000, true))
           return null;
         return result;
       }
@@ -6043,7 +6043,7 @@ class GoogleAdapter {
         if (tasklistId == null || taskId == null)
           return null;
         const result = ["update", tasklistId, taskId];
-        if (!optionalFlag(result, "--title", args.title, 1024) || !optionalFlag(result, "--due", args.due, 64) || !optionalFlag(result, "--notes", args.notes, 4000))
+        if (!optionalFlag(result, "--title", args.title, 1024) || !optionalFlag(result, "--due", args.due, 64) || !optionalFlag(result, "--notes", args.notes, 4000, true))
           return null;
         return result.length > 3 ? result : null;
       }

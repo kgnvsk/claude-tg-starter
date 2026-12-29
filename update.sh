@@ -17,6 +17,9 @@
 # creates restart-hold.until, drains every worker, and invokes this script with
 # CLAUDE_UPDATE_MAINTENANCE=1. Direct execution is intentionally refused.
 set -euo pipefail
+# Started from a script that bash reads on stdin (ssh host 'bash -s' < steps.sh), a program here that looks at stdin, as
+# ffmpeg does, would eat the steps after this one.
+exec </dev/null
 
 [ "$(id -u)" -eq 0 ] || { echo "FATAL: цей скрипт потрібно запускати від root" >&2; exit 1; }
 # BEGIN owner freeze preflight
