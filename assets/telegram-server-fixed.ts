@@ -183,7 +183,8 @@ function isOwnerLoginCode(chatId: string, senderId: string, chatType: string, te
       && Number.isSafeInteger(flow.since_ms) && Number.isSafeInteger(flow.expires_at)
       && flow.since_ms <= now && now <= flow.expires_at
       && flow.expires_at - flow.since_ms <= 600_000
-      && createHash('sha256').update(code[1]!).digest('hex') === flow.state_sha256
+      // Claude Code's short link (December 2026) has no state: its marker holds the hash of an empty one, and Claude judges the code.
+      && [code[1]!, ''].some(state => createHash('sha256').update(state).digest('hex') === flow.state_sha256)
   } catch { return false /* Unrecognized input continues through the ordinary gate. */ }
 }
 // End owner service control input
