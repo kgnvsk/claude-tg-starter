@@ -32,6 +32,11 @@ GOLDEN_SERVER_SHA256 = (
 )
 PREVIOUS_GOLDEN_SERVER_SHA256S = frozenset(
     {
+        # Four earlier receivers with only the sign-in code fix, put on agents by hand on 29.12.2026.
+        "e097f3ddf9268b29c32b759195d02f367433d60bbbda2eedc48feeb0c8afa5c9",
+        "8da581c81883f58e9c4349311698478e83f9828ce39ee1e23b3620fb975720a0",
+        "d09b93f92dd1f11b34291403e1b87f7711d1f24cde7224c6c7fa2ac70406415e",
+        "ac0e263afd77281b7a1b58d656f5dda1f61ca14529d3d8cc4e79f7bb78ff60d3",
         # 2a9f658eef08 Google Chat after the first live agent (#743)
         "f6db9cd8e1df04b35db19fd34ee49ac851be94cd716b6302c7103e1e3e5a35ea",
         # 6a04f71c1a29 Google Chat as a second window of the same agent (#742)
