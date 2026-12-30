@@ -513,7 +513,8 @@ def notice_fields(prompt: str) -> dict[str, str] | None:
     fields: dict[str, str] = {}
     rest = body.group(1)
     while rest.strip():
-        opened = re.match(r"\s*<([a-z][a-z0-9_-]{0,63})>", rest)
+        # The CLI may put a marker of its own with a line of text before an element: <artifact-content-…/> and a warning.
+        opened = re.match(r"\s*(?:<[a-z][a-z0-9_-]*/>[^<]*)*<([a-z][a-z0-9_-]{0,63})>", rest)
         name = opened.group(1) if opened else None
         if name is None or name in fields or prompt.count(f"<{name}>") != 1 or prompt.count(f"</{name}>") != 1:
             return None

@@ -89,6 +89,9 @@ PROTECTED_DENY_RULES = (
     "CronList",
     "ScheduleWakeup",
     "RemoteTrigger",
+    # Yield holds the turn open while background work runs, and the receiver hands over the next message only when the
+    # turn is over: one agent, 30.12.2026, heard no chat for 13 minutes. The finished work wakes the session anyway.
+    "Yield",
 )
 DEPRECATED_DENY_RULES = (
     "Write({H}/.claude/channels/telegram/.env)",

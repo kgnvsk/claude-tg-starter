@@ -33,7 +33,8 @@
       "CronDelete",
       "CronList",
       "ScheduleWakeup",
-      "RemoteTrigger"
+      "RemoteTrigger",
+      "Yield"
     ]
   },
   "model": "claude-opus-5-6",
